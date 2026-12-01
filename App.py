@@ -616,6 +616,8 @@ MONTH_OPTIONS = {
         'label': 'Tháng 11/2026',
         'year': 2026, 'month': 11,
         'folder': 'Thang11',
+        # CV 26 (T11) mục 3: khóa MCP ngày 25 tháng T-1 (CV 22 T10 là ngày 28)
+        'mcp_lock_day': 25,
         # CV 26 (T11): ASO_Focus = danh sách SP Tết (theo mã SP), chỉ tiêu 20 ASO/ĐDKD
         'aso_focus_codes': [
             '03NM00980', '03NM00981', '03NM00984', '03NM00798', '03NM00797', '03NM00982',
@@ -672,6 +674,48 @@ MONTH_OPTIONS = {
         },
         'holidays': set(),
         'sup': True,  # tab 🔒 TRACKING SALE SUP — CV 483/026/484/485/486/487
+    },
+    'Thang12': {
+        'label': 'Tháng 12/2026',
+        'year': 2026, 'month': 12,
+        'folder': 'Thang12',
+        # CV 36 (T12): khóa mẫu số MCP ngày 25 tháng T-1
+        'mcp_lock_day': 25,
+        # CV 36: Turnover, PC_BT, PC_ON, ASO_ALL, LPPC trừ ngành Tea = Trà Búp Non Tea 365 (Group STD SKU), KHÔNG phải Phúc Long
+        'exclude_tea365': True,
+        # CV 36: ASO_Focus Trận Xanh = tất cả SP Coffee (Sub Division 'Coffee'), MOQ từng SKU; chỉ tiêu 32% MCP (làm tròn lên)
+        'aso_focus_coffee': True,
+        'aso_focus_mcp_pct': 0.32,
+        'aso_focus_pat': r'',
+        'aso_focus_name': 'ASO_Focus - Trận Xanh (Coffee các loại)',
+        'aso_focus_short': 'Coffee',
+        'aso_focus_card': 'Coffee',
+        # CV 36: ASO_Focus_2 Trận Vàng = Trà Bupnon TEA365 lài vị chanh 450ml (2 mã) + 500ml, 35 ASO/ĐDKD
+        'aso_focus2_codes': ['08TR00055', '08TR00045', '08TR00038'],
+        'aso_focus2_pat': r'',
+        'aso_focus2_name': 'ASO_Focus_2 - Trận Vàng (Tea365 lài vị chanh)',
+        'aso_focus2_short': 'Tea365 lài chanh',
+        'aso_focus2_card': 'Tea365 chanh',
+        'aso_focus2_target': 35,
+        'aso_focus2_dual': True,  # MOQ nhóm 8.2 Tea 365: ≥12 chai/đơn (cả nhóm) & ≥6 chai/mã
+        'no_mbs_cat': True,
+        'mbs_brand_name': 'HỘI VIÊN TẾT 2027',
+        'pc_on_pat': r'b[uú]p\s*non|bup\s*non|tea\s*365|tea365',
+        'pc_on_name': 'PC_ON - Đơn hàng ≥1 line MOQ (L1 ON)',
+        'aso_all_name': 'ASO_ALL - Bao phủ tổng SP Masan (OFF & ON)',
+        'pc_bt_exclude_meat': False,
+        'lppc_moc': 4.3,
+        'salary': {
+            'TURNOVER': '95%: 4.508.000đ | 100%: 6.440.000đ',
+            'PC_BT': '100%: 2.400.000đ',
+            'LPPC': 'Mức 1 (4,3): 1.980.000đ | Mức 2 (4,7): 2.200.000đ',
+            'ASO_ALL': '100%: 1.100.000đ',
+            'ASO_FOCUS': '90%: 880.000đ | 100%: 1.100.000đ (Coffee các loại – 32% MCP)',
+            'ASO_FOCUS_2': '90%: 720.000đ | 100%: 900.000đ (Tea365 lài vị chanh)',
+            'PC_ON': '100%: 1.500.000đ',
+            'LPPC_MEAT': '100%: 400.000đ',
+        },
+        'holidays': set(),
     },
 }
 
@@ -953,9 +997,10 @@ def _norm_mcp_cols(mcp):
 
 
 def _mcp_lock_28(mcp, ref_date):
-  """CV lương mục 6.3: mẫu số KPI chốt vào ngày 28 tháng T-1 → bỏ CH trên Data_MCP có
-  Created_date sau 23:59:59 ngày 28 tháng trước tháng của ref_date. CH thiếu ngày tạo vẫn giữ.
-  Ghi lại mcp.attrs['lock28'] = (ngày chốt, số CH bị bỏ)."""
+  """CV lương mục 6.3: mẫu số KPI chốt vào ngày khóa tháng T-1 → bỏ CH trên Data_MCP có
+  Created_date sau 23:59:59 ngày khóa của tháng trước tháng của ref_date. CH thiếu ngày tạo vẫn giữ.
+  Ngày khóa = 'mcp_lock_day' trong MONTH_OPTIONS của tháng T (CV 22 T10: 28; CV 26 từ T11, CV 36 T12: 25);
+  tháng không khai báo → 28. Ghi lại mcp.attrs['lock28'] = (ngày chốt, số CH bị bỏ)."""
   if mcp is None or mcp.empty or ref_date is None:
     return mcp
   c_cd = next((c for c in mcp.columns
@@ -965,7 +1010,9 @@ def _mcp_lock_28(mcp, ref_date):
   try:
     first = date(ref_date.year, ref_date.month, 1)
     prev = first - timedelta(days=1)
-    lock = date(prev.year, prev.month, 28)
+    _lday = next((int(v.get('mcp_lock_day') or 28) for v in MONTH_OPTIONS.values()
+                  if v.get('year') == ref_date.year and v.get('month') == ref_date.month), 28)
+    lock = date(prev.year, prev.month, _lday)
     cd = pd.to_datetime(mcp[c_cd], errors='coerce')
     keep = cd.isna() | (cd < pd.Timestamp(lock) + pd.Timedelta(days=1))
     n_drop = int((~keep).sum())
@@ -1072,9 +1119,9 @@ def load_main_data(_month_key='Thang10'):
     df['Tên SP lower'] = df['Tên sản phẩm'].astype(str).str.lower()
   else:
     df['Tên SP lower'] = ''
-  # Mẫu số chốt ngày 28 tháng T-1 (L1 của đơn hàng ở trên vẫn map theo MCP đầy đủ)
+  # Mẫu số chốt ngày khóa (25 / 28 theo CV) tháng T-1 (L1 của đơn hàng ở trên vẫn map theo MCP đầy đủ)
   mcp = _mcp_lock_28(mcp, _df_ref_month(df))
-  # Rule KPI (user chốt 28/11): mọi KPI trừ TURNOVER chỉ tính CH có trên MCP chốt ngày 28 tháng T-1
+  # Rule KPI (user chốt 28/11): mọi KPI trừ TURNOVER chỉ tính CH có trên MCP chốt ngày khóa tháng T-1
   try:
     if 'Mã CH' in df.columns and c_out:
       _ms = set(mcp[c_out].astype(str).str.strip().str.replace(r'\.0$', '', regex=True))
@@ -3174,18 +3221,60 @@ def _rpt_order_ts(x):
   return base
 
 
-def aso_focus_codes_moq(x, codes):
+def aso_focus_codes_moq(x, codes, dual=False):
   """Dòng ĐH đúng mã SP [codes] và đạt MOQ dòng (bảng MOQ_RULES). Tên SP trên đơn ghi 'CHIN-SU'
   → đổi về 'chinsu' để khớp luật MOQ Chinsu."""
   if x is None or x.empty or 'Mã sản phẩm' not in x.columns:
     return pd.DataFrame()
   _codes = {str(c).strip().upper() for c in codes}
-  x = x[x['Mã sản phẩm'].astype(str).str.strip().str.upper().isin(_codes)].copy()
+  _in = x['Mã sản phẩm'].astype(str).str.strip().str.upper().isin(_codes)
+  if dual:
+    # Nhóm 8.2 (vd Trà Búp Non Tea 365): tổng nhóm trên đơn tính cả mã khác cùng nhóm → xét MOQ trên cả đơn
+    ok_all = moq_ok_rows(x)
+    return ok_all[ok_all['Mã sản phẩm'].astype(str).str.strip().str.upper().isin(_codes)]
+  x = x[_in].copy()
   if x.empty:
     return x
   nm = x['Tên sản phẩm'].astype(str).str.replace(r'(?i)chin-su', 'chinsu', regex=True)
   ok = x.assign(**{'Tên sản phẩm': nm}).apply(line_meets_moq, axis=1)
   return x[ok.astype(bool)]
+
+
+def moq_ok_rows(x):
+  """Dòng ĐH đạt MOQ: từng SKU (bảng 8.1) + tổng nhóm trên cùng đơn (nhóm 8.2, vd Trà Búp Non Tea 365
+  ≥12 chai/đơn & ≥6 chai/mã). Truyền đủ các dòng của đơn để tính đúng tổng nhóm."""
+  if x is None or x.empty:
+    return x
+  cols = [c for c in ('Mã NVBH', 'Mã CH', 'date', 'Mã đơn hàng') if c in x.columns]
+  d = x.copy()
+  d['_moq_key'] = d.groupby(cols, sort=False, dropna=False).ngroup() if cols else 0
+  return x[_moq_ok_lines(d).to_numpy()]
+
+
+def _is_tea365_mask(d):
+  """CV 36 (T12) 'ngành hàng Tea' = Trà Búp Non Tea 365 (Group STD SKU 'Trà Búp Non Tea 365', Sub Division
+  Refreshment Drinks) — KHÔNG phải Trà Phúc Long (Sub Division 'Tea' trên data)."""
+  m = pd.Series(False, index=d.index)
+  if 'Group STD SKU' in d.columns:
+    m |= d['Group STD SKU'].astype(str).str.contains(r'b[uú]p\s*non\s*tea\s*365', case=False, na=False, regex=True)
+  if 'Tên sản phẩm' in d.columns:
+    m |= d['Tên sản phẩm'].astype(str).str.contains(r'tea\s*365|b[uú]p\s*non|bupnon', case=False, na=False, regex=True)
+  return m
+
+
+def kpi_drop_tea365(d):
+  """Tháng có cfg 'exclude_tea365' (T12, CV 36): Turnover / PC_BT / PC_ON / ASO_ALL / LPPC bỏ dòng Tea 365."""
+  if d is None or getattr(d, 'empty', True) or not get_month_cfg().get('exclude_tea365'):
+    return d
+  return d[~_is_tea365_mask(d)]
+
+
+def aso_coffee_moq(x):
+  """CV 36 (T12) ASO_Focus Trận Xanh: dòng SP Coffee (Sub Division 'Coffee') đạt MOQ từng SKU (mục 8.1)."""
+  if x is None or x.empty or 'Sub Division' not in x.columns:
+    return pd.DataFrame()
+  c = x[x['Sub Division'].astype(str).str.strip().str.lower().eq('coffee')]
+  return moq_ok_rows(c) if not c.empty else c
 
 
 def aso_focus_both_done(x, both):
@@ -3232,13 +3321,17 @@ def build_report(
   mcp_off_tgt, mcp_on_tgt = {}, {}
   mtd_off = ngay_off = mtd_on = ngay_on = pd.Series(dtype=float)
   _af_done = {}  # ASO Focus: {Mã NVBH: set Mã CH đạt Outlet Focus MTD}
+  _af_mcp_tgt = None  # T12 (CV 36): chỉ tiêu ASO_Focus = làm tròn lên (32% × số CH trên MCP chốt ngày khóa)
   _aso_ds = None  # ASO Phúc Long / Xốt Gia Vị: Doanh Số MTD các SP của báo cáo theo NV (thay cột Bình quân ngày)
 
   if df is None:
     df = pd.DataFrame()
-  # Rule KPI: trừ TURNOVER, bỏ đơn của CH không có trên MCP chốt ngày 28 tháng T-1 (CH tạo mới)
+  # Rule KPI: trừ TURNOVER, bỏ đơn của CH không có trên MCP chốt ngày khóa tháng T-1 (CH tạo mới)
   if key != 'TURNOVER' and '_mcp28' in df.columns:
     df = df[df['_mcp28'].fillna(False).astype(bool)]
+  # CV 36 (T12): PC_BT / PC_ON / ASO_ALL / LPPC trừ ngành Tea (Trà Búp Non Tea 365)
+  if key in ('PC_BT', 'PC_ON', 'ASO_ALL', 'LPPC'):
+    df = kpi_drop_tea365(df)
 
   if df.empty or 'date' not in df.columns:
     df_mtd = pd.DataFrame()
@@ -3624,8 +3717,31 @@ def build_report(
           return pd.DataFrame()
         return x[x['Mã sản phẩm'].astype(str).str.strip().str.upper().isin(_codes)]
       off_src, on_src, _all_src = _by_codes(off_src), _by_codes(on_src), _by_codes(_all_src)
+    _pct = cfg.get('aso_focus_mcp_pct')
+    if _pct and mcp_df is not None and not mcp_df.empty:
+      _c_nv = find_col(mcp_df, ['SM Code', 'Mã NVBH', 'SM code'])
+      _c_ma = find_col(mcp_df, ['Outlet_code', 'Outlet Code', 'Mã CH'])
+      if _c_nv and _c_ma:
+        _n = (mcp_df.assign(_k=mcp_df[_c_nv].astype(str).str.strip(),
+                            _m=mcp_df[_c_ma].astype(str).str.strip().str.replace(r'\.0$', '', regex=True))
+              .groupby('_k')['_m'].nunique())
+        import math
+        _af_mcp_tgt = {k: int(math.ceil(v * float(_pct) - 1e-9)) for k, v in _n.items()}
     _both = cfg.get('aso_focus_both')
-    if _both:
+    if cfg.get('aso_focus_coffee'):
+      # CV 36 (T12): CH có ≥1 dòng SP Coffee đạt MOQ trong tháng; ngày = ngày CH lần đầu đạt
+      def _aso_cf(x):
+        r = aso_coffee_moq(x)
+        if r is None or r.empty:
+          return pd.Series(dtype=int), pd.Series(dtype=int)
+        first = r.groupby(['Mã NVBH', 'Mã CH'])['date'].min().reset_index()
+        return (r.groupby('Mã NVBH')['Mã CH'].nunique(),
+                first[first['date'] == report_date].groupby('Mã NVBH')['Mã CH'].nunique())
+
+      mtd_off, ngay_off = _aso_cf(off_src)
+      mtd_on, ngay_on = _aso_cf(on_src)
+      mtd, ngay = _aso_cf(_all_src)
+    elif _both:
       # CV 26 gửi lại (T11): CH có ĐỦ các nhóm SP Tết, mỗi nhóm có ≥1 dòng đạt MOQ (Chanté ≥2 chai/túi;
       # TEA365 ≥6 chai/mã và ≥12 chai/nhóm trên đơn). Ngày = ngày CH đạt đủ nhóm cuối cùng.
       def _aso_both(x):
@@ -3686,7 +3802,7 @@ def build_report(
           ngay = first[first['first_date'] == report_date].groupby('Mã NVBH')['Mã CH'].nunique()
     elif cfg.get('aso_focus2_codes'):
       # T11: đúng mã SP + dòng đạt MOQ; ngày = ngày CH lần đầu mua đạt MOQ
-      d = aso_focus_codes_moq(df_mtd, cfg['aso_focus2_codes'])
+      d = aso_focus_codes_moq(df_mtd, cfg['aso_focus2_codes'], dual=bool(cfg.get('aso_focus2_dual')))
       if d.empty:
         mtd, ngay = pd.Series(dtype=int), pd.Series(dtype=int)
       else:
@@ -3826,6 +3942,8 @@ def build_report(
       tgt = targets.get(sm, {}).get('PC_ON', on_targets.get(sm, 0))
     else:
       tgt = targets.get(sm, {}).get(key, DEFAULT_TGT.get(key, 0))
+      if key == 'ASO_FOCUS' and _af_mcp_tgt is not None:
+        tgt = _af_mcp_tgt.get(str(sm).strip(), 0)
     raw_m = mtd.get(sm, 0)
     raw_n = ngay.get(sm, 0)
     if is_lppc:
@@ -4071,6 +4189,10 @@ def build_report(
         'Thực Hiện Ngày', 'MTD', '% MTD',
         'GAP', 'Bình quân ngày', 'ĐK',
     ]
+    if not get_month_cfg().get('aso_focus_both'):
+      # Nhóm TB Đại Sứ / CH VIP + ĐK chỉ có ở Outlet_Focus T11 (CV 32) — tháng khác (T12 Coffee) bỏ
+      ordered = [c for c in ordered if c not in (
+          'Số CH TB Đại Sứ', 'TH TB Đại Sứ', '% TH TB Đại Sứ', 'Số CH VIP', 'TH VIP', '% TH VIP', 'ĐK')]
     for c in ordered:
       if c not in df_out.columns:
         df_out[c] = 0 if c not in ('Tên NVBH', 'STT', '% MTD OFF', '% MTD ON', '% MTD', 'ĐK',
@@ -7598,6 +7720,9 @@ def build_turnover_report(df, report_date, turnover_targets, filter_nv=None):
     _remain_days = 0
   df_mtd = df[df['date'] >= date(report_date.year, report_date.month, 1)].copy()
   df_today = df[df['date'] == report_date].copy()
+  # CV 36 (T12): Turnover trừ ngành Tea (Trà Búp Non Tea 365)
+  df_mtd = kpi_drop_tea365(df_mtd)
+  df_today = kpi_drop_tea365(df_today)
 
   if nv_selected(filter_nv):
     df_mtd = filter_df_by_nv(df_mtd, 'Tên NVBH', filter_nv)
@@ -8520,11 +8645,16 @@ def build_kpi_vip_matrix(df, mcp_df, report_date, kpi_type='PC_BT', filter_nv=No
       d = d[d['L1'].astype(str).str.contains('On', case=False, na=False)].copy()
     # TOTAL: giữ cả OFF + ON
 
+  if kpi_type in ('PC_BT', 'LPPC'):
+    d = kpi_drop_tea365(d)
   cfg = get_month_cfg()
   if kpi_type == 'ASO_FOCUS' and not d.empty:
     # T11: aso_focus_both = CH phải mua ĐỦ các nhóm SP Tết (đúng rule bảng KPI chính)
     _both = cfg.get('aso_focus_both')
-    if _both:
+    if cfg.get('aso_focus_coffee'):
+      d = aso_coffee_moq(d)
+      d = d.copy() if d is not None else pd.DataFrame()
+    elif _both:
       per = aso_focus_both_done(d, _both)
       if per is None or per.empty:
         d = d.iloc[0:0].copy()
@@ -14680,6 +14810,7 @@ def build_muc_tieu_ngay(
           na=False,
       )
       x = x[~is_ex]
+      x = kpi_drop_tea365(x)
       if x.empty:
         return 0.0
       order_moq = count_moq_lines_per_order(x)
@@ -15917,7 +16048,7 @@ def build_performance_report(
         _px = _x.groupby(['Mã NVBH', 'Mã CH']).agg(
             date=('date', 'min'), ts=('ts', 'min'), **{'Tên NVBH': ('Tên NVBH', 'first')}).reset_index()
       # Trận Vàng: đúng mã SP + dòng đạt MOQ — ngày = lần đầu mua đạt MOQ (như Báo Cáo ASO)
-      _v = aso_focus_codes_moq(_m, _cfg_aso.get('aso_focus2_codes') or [])
+      _v = aso_focus_codes_moq(_m, _cfg_aso.get('aso_focus2_codes') or [], dual=bool(_cfg_aso.get('aso_focus2_dual')))
       if not _v.empty:
         _v['ts'] = _rpt_order_ts(_v)
         _pv = _v.groupby(['Mã NVBH', 'Mã CH']).agg(
@@ -16058,6 +16189,7 @@ def build_performance_report(
             na=False,
         )
         _d = _d[~_ex]
+        _d = kpi_drop_tea365(_d)
         if not _d.empty:
           order_moq = count_moq_lines_per_order(_d)
           ok = order_moq[order_moq['n_moq_lines'] >= 1]
@@ -16198,6 +16330,7 @@ def build_performance_report(
             'cao bồi|cao boi|hotdog|thịt viên|chân gà', na=False,
         )
         _dm = _dm[~_ex]
+        _dm = kpi_drop_tea365(_dm)
         if not _dm.empty:
           _om = count_moq_lines_per_order(_dm)
           _ok = _om[_om['n_moq_lines'] >= 1]
