@@ -734,26 +734,26 @@ MONTH_OPTIONS = {
         'combo_recap': {
             'cv': 'CV 531-301126', 'ky': '01/12 – 31/12/2026',
             'items': [
-                ('Combo Bev 250K – Tea 365', 'ON', '01/12 – 31/12',
+                ('Combo Bev 250K – Tea 365', None, '01/12 – 31/12',
                  'ĐH ≥ 250.000đ Bev (nước giải khát), trong đó ≥ 80.000đ Trà Búp Non Tea 365 các loại',
                  'Tặng 1 chai Wake up 247 330ml · tối đa 3 suất/ĐH',
                  'KH chỉ nhận 1 trong 2 mức Tea 365 / Wake up Amazon'),
-                ('Combo Bev 250K – Wake up Amazon', 'ON', '01/12 – 31/12',
+                ('Combo Bev 250K – Wake up Amazon', None, '01/12 – 31/12',
                  'ĐH ≥ 250.000đ Bev, trong đó ≥ 80.000đ NTL Wake up 247 Amazon 245ml (08TL00086)',
                  'Tặng 1 chai Wake up 247 330ml · tối đa 3 suất/ĐH',
                  'KH chỉ nhận 1 trong 2 mức Tea 365 / Wake up Amazon'),
-                ('Combo Bev 7 triệu – Tea 365', 'ON', '01/12 – 15/12',
+                ('Combo Bev 7 triệu – Tea 365', None, '01/12 – 15/12',
                  'ĐH ≥ 7.000.000đ Bev, trong đó ≥ 850.000đ Trà Búp Non Tea 365 các loại',
                  'Tặng 49.000đ (đã gồm VAT)', 'Chỉ áp dụng đến 15/12/2026'),
-                ('Combo MSC 800K (VIP1)', 'OFF', '01/12 – 31/12',
+                ('Combo MSC 800K (VIP1)', None, '01/12 – 31/12',
                  'ĐH ≥ 800.000đ MSC (Food+Bev+Meat) + HPC (trừ NET), trong đó ≥ 100.000đ '
                  'Omachi / Vinacafe / Wake up 247 / Búp Non Tea 365',
                  'Tặng 1 chai Tương ớt Chinsu MN 250gr · tối đa 2 suất/ĐH',
                  'T12 đổi ĐK phụ (T11: Chinsu / Nam Ngư / Kokomi / Chanté)'),
-                ('Combo Gia vị 500K – Nam Ngư STK (VIP2)', 'ON', '01/12 – 31/12',
+                ('Combo Gia vị 500K – Nam Ngư STK (VIP2)', None, '01/12 – 31/12',
                  'ĐH ≥ 500.000đ Gia vị các loại, trong đó ≥ 200.000đ Nước mắm Nam Ngư siêu tiết kiệm',
                  'Tặng 1 chai Tương ớt Chinsu MN 250gr', None),
-                ('Combo Gia vị 400K – TTT Nhị Ca (VIP3)', 'ON', '01/12 – 31/12',
+                ('Combo Gia vị 400K – TTT Nhị Ca (VIP3)', None, '01/12 – 31/12',
                  'ĐH ≥ 400.000đ Gia vị các loại, trong đó ≥ 32.000đ Nước tương Tam Thái Tử Nhị Ca',
                  'Tặng 1 chai Tương ớt Chinsu MN 250gr', None),
             ],
@@ -24053,10 +24053,12 @@ def render_combo_recap(res_off='', res_on=''):
     for ten, kenh, ky, dk, qua, luu_y in rc.get('items', []):
       st.markdown(
           f'<div style="font-weight:700;color:#1a365d;font-size:13px;margin:10px 0 2px 0;'
-          f'border-top:1px dashed #cbd5e0;padding-top:8px;">📌 {ten} · {rc.get("cv", "")} · Kênh {kenh} · {ky}</div>',
+          f'border-top:1px dashed #cbd5e0;padding-top:8px;">📌 {ten} · {rc.get("cv", "")}'
+          + (f' · Kênh {kenh}' if kenh else '') + f' · {ky}</div>',
           unsafe_allow_html=True,
       )
-      res = res_off if kenh == 'OFF' else res_on
+      # Chỉ ghi Kênh ON/OFF khi CV có ghi kênh (CV 531 T12: không ghi kênh → không note)
+      res = (res_off if kenh == 'OFF' else res_on) if kenh else ''
       html = (f'<div style="{sty}">🎯 Điều kiện: {dk}</div>'
               f'<div style="{sty}">💰 Quà tặng: {qua}</div>'
               + (f'<div style="{sty}">📊 Thực đạt kênh {kenh} (cả team): {res}</div>' if res else ''))
