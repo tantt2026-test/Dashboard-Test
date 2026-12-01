@@ -699,6 +699,35 @@ MONTH_OPTIONS = {
         'moq_match_group': True,  # MOQ dò luật theo Tên SP → Group STD SKU → Sub Division+Group+Tên (user chốt 01/12)
         'no_mbs_cat': True,
         'mbs_brand_name': 'HỘI VIÊN TẾT 2027',
+        # CV 531-301126 (CTKM Đơn hàng Combo T12) — tóm tắt hiển thị ở BÁO CÁO ĐH COMBO
+        'combo_recap': {
+            'cv': 'CV 531-301126', 'ky': '01/12 – 31/12/2026',
+            'items': [
+                ('Combo Bev 250K – Tea 365', 'ON', '01/12 – 31/12',
+                 'ĐH ≥ 250.000đ Bev (nước giải khát), trong đó ≥ 80.000đ Trà Búp Non Tea 365 các loại',
+                 'Tặng 1 chai Wake up 247 330ml · tối đa 3 suất/ĐH',
+                 'KH chỉ nhận 1 trong 2 mức Tea 365 / Wake up Amazon'),
+                ('Combo Bev 250K – Wake up Amazon', 'ON', '01/12 – 31/12',
+                 'ĐH ≥ 250.000đ Bev, trong đó ≥ 80.000đ NTL Wake up 247 Amazon 245ml (08TL00086)',
+                 'Tặng 1 chai Wake up 247 330ml · tối đa 3 suất/ĐH',
+                 'KH chỉ nhận 1 trong 2 mức Tea 365 / Wake up Amazon'),
+                ('Combo Bev 7 triệu – Tea 365', 'ON', '01/12 – 15/12',
+                 'ĐH ≥ 7.000.000đ Bev, trong đó ≥ 850.000đ Trà Búp Non Tea 365 các loại',
+                 'Tặng 49.000đ (đã gồm VAT)', 'Chỉ áp dụng đến 15/12/2026'),
+                ('Combo MSC 800K (VIP1)', 'OFF', '01/12 – 31/12',
+                 'ĐH ≥ 800.000đ MSC (Food+Bev+Meat) + HPC (trừ NET), trong đó ≥ 100.000đ '
+                 'Omachi / Vinacafe / Wake up 247 / Búp Non Tea 365',
+                 'Tặng 1 chai Tương ớt Chinsu MN 250gr · tối đa 2 suất/ĐH',
+                 'T12 đổi ĐK phụ (T11: Chinsu / Nam Ngư / Kokomi / Chanté)'),
+                ('Combo Gia vị 500K – Nam Ngư STK (VIP2)', 'ON', '01/12 – 31/12',
+                 'ĐH ≥ 500.000đ Gia vị các loại, trong đó ≥ 200.000đ Nước mắm Nam Ngư siêu tiết kiệm',
+                 'Tặng 1 chai Tương ớt Chinsu MN 250gr', None),
+                ('Combo Gia vị 400K – TTT Nhị Ca (VIP3)', 'ON', '01/12 – 31/12',
+                 'ĐH ≥ 400.000đ Gia vị các loại, trong đó ≥ 32.000đ Nước tương Tam Thái Tử Nhị Ca',
+                 'Tặng 1 chai Tương ớt Chinsu MN 250gr', None),
+            ],
+            'note': 'NPP đóng đơn trước 22h ngày 04/01/2027 · Masan chốt theo đơn đã đóng · Tiền tặng đã gồm VAT',
+        },
         'pc_on_pat': r'b[uú]p\s*non|bup\s*non|tea\s*365|tea365',
         'pc_on_name': 'PC_ON - Đơn hàng ≥1 line MOQ (L1 ON)',
         'aso_all_name': 'ASO_ALL - Bao phủ tổng SP Masan (OFF & ON)',
@@ -23698,6 +23727,32 @@ def _mbsp_note_html(thuong, muc, ket_qua, luu_y=None):
   return html
 
 
+def render_combo_recap(res_off='', res_on=''):
+  """Tóm tắt chương trình ĐH Combo (format như TLTB) — nội dung theo 'combo_recap' trong cấu hình tháng."""
+  rc = get_month_cfg().get('combo_recap')
+  if not rc:
+    return
+  sty = 'color:#2f855a;font-weight:800;font-size:13.5px;margin:3px 0;'
+  with st.expander('📌 TÓM TẮT CHƯƠNG TRÌNH (bấm để thu gọn / xem hết)', expanded=False):
+    for ten, kenh, ky, dk, qua, luu_y in rc.get('items', []):
+      st.markdown(
+          f'<div style="font-weight:700;color:#1a365d;font-size:13px;margin:10px 0 2px 0;'
+          f'border-top:1px dashed #cbd5e0;padding-top:8px;">📌 {ten} · {rc.get("cv", "")} · Kênh {kenh} · {ky}</div>',
+          unsafe_allow_html=True,
+      )
+      res = res_off if kenh == 'OFF' else res_on
+      html = (f'<div style="{sty}">🎯 Điều kiện: {dk}</div>'
+              f'<div style="{sty}">💰 Quà tặng: {qua}</div>'
+              + (f'<div style="{sty}">📊 Thực đạt kênh {kenh} (cả team): {res}</div>' if res else ''))
+      if luu_y:
+        html += f'<div style="color:#718096;font-style:italic;font-size:12px;margin:2px 0 6px;">Lưu ý: {luu_y}</div>'
+      st.markdown(html, unsafe_allow_html=True)
+    if rc.get('note'):
+      st.markdown(f'<div style="color:#718096;font-style:italic;font-size:12px;margin:10px 0 4px;'
+                  f'border-top:1px dashed #cbd5e0;padding-top:6px;">ℹ️ {rc["note"]}</div>',
+                  unsafe_allow_html=True)
+
+
 def render_mbsp_recap(d, df_ct, is_tl):
   """Tóm tắt từng chương trình (mỗi chương trình 1 mục thu gọn; tiêu đề có kết quả nhanh)."""
   if df_ct is None or df_ct.empty:
@@ -28519,6 +28574,10 @@ if _nav == '📊 BÁO CÁO KPI':
           'Số Suất ON (TH Ngày / MTD)',
           f'{suat_on_n:,} / {suat_on_m:,}',
       )
+    render_combo_recap(
+        res_off=f'{total_off:,} / {target_off_total:,} CH ({pct_off_team}%) · {suat_off_m:,} suất MTD'.replace(',', '.'),
+        res_on=f'{total_on:,} / {target_on_total:,} CH ({pct_on_team}%) · {suat_on_m:,} suất MTD'.replace(',', '.'),
+    )
 
     df_eval_off = df_combo.iloc[:-1].copy()
     df_eval_off['_pct_val_off'] = (
