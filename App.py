@@ -1413,6 +1413,10 @@ def load_visit_schedule(_month_key='Thang10'):
           df['_vt_dt'] = pd.to_datetime(
               df['Ngày VT thực tế'], dayfirst=True, errors='coerce'
           )
+        # Bỏ vị trí trống CDGT-SMVL (vd 10KF1326-CDGT-SMVL) khỏi mọi báo cáo dùng lịch VT
+        for _c in ('Tên NVBH', 'Mã NVBH'):
+          if _c in df.columns:
+            df = df[~df[_c].astype(str).map(_is_cdgt_smvl)]
         return df
       except Exception:
         continue
