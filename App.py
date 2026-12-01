@@ -3999,8 +3999,12 @@ def build_report(
       tgt = targets.get(sm, {}).get('PC_ON', on_targets.get(sm, 0))
     else:
       tgt = targets.get(sm, {}).get(key, DEFAULT_TGT.get(key, 0))
+      # User chốt 01/12: chỉ tiêu tính lương lấy theo file Target_KPI; chỉ khi file chưa có
+      # ASO_Focus cho NV thì mới tự tính (làm tròn lên 32% MCP)
       if key == 'ASO_FOCUS' and _af_mcp_tgt is not None:
-        tgt = _af_mcp_tgt.get(str(sm).strip(), 0)
+        _tf = pd.to_numeric(targets.get(sm, {}).get(key), errors='coerce')
+        if pd.isna(_tf) or float(_tf) <= 0:
+          tgt = _af_mcp_tgt.get(str(sm).strip(), 0)
     raw_m = mtd.get(sm, 0)
     raw_n = ngay.get(sm, 0)
     if is_lppc:
