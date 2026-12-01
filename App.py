@@ -8197,6 +8197,9 @@ def render_aso_focus_vip_html(df, title=''):
   groups = ('LẺ', 'VIP3', 'VIP5', 'VIPSI')
   if df is None or getattr(df, 'empty', True):
     return '<p style="color:#718096;">Không có dữ liệu ASO Focus theo nhóm VIP.</p>'
+  _on = 'MCP Kênh ON' in df.columns  # T12 Trận Xanh: Total MCP | MCP LẺ | MCP Kênh ON + nhóm Kênh ON
+  if _on:
+    groups = groups + ('Kênh ON',)
 
   th = (
       'background-color:#2b6cb0 !important;color:#ffffff !important;'
@@ -8233,8 +8236,11 @@ def render_aso_focus_vip_html(df, title=''):
       '<thead><tr>',
       f'<th rowspan="2" style="{th}position:sticky;left:0;z-index:8;min-width:{stt_w}px;max-width:{stt_w}px;">STT</th>',
       f'<th rowspan="2" style="{th}position:sticky;left:{stt_w}px;z-index:8;min-width:{name_w}px;">Tên NVBH</th>',
-      f'<th rowspan="2" style="{th}">CT Total</th>',
+      f'<th rowspan="2" style="{th}">{"Total MCP" if _on else "CT Total"}</th>',
   ]
+  if _on:
+    html.append(f'<th rowspan="2" style="{th}">MCP LẺ<br>(OFF)</th>')
+    html.append(f'<th rowspan="2" style="{th}">MCP<br>Kênh ON</th>')
   for g in groups:
     html.append(f'<th colspan="2" style="{th}">{g}</th>')
   html += [
@@ -8293,6 +8299,9 @@ def render_aso_focus_vip_html(df, title=''):
     html.append(_cell(row.get('STT', ''), 0, stt_w, align='center'))
     html.append(_cell(row.get('Tên NVBH', ''), stt_w, name_w, align='left'))
     html.append(_cell(row.get('CT Total', 0)))
+    if _on:
+      html.append(_cell(row.get('MCP LẺ', 0)))
+      html.append(_cell(row.get('MCP Kênh ON', 0)))
     for g in groups:
       html.append(_cell(row.get(f'TH {g}', 0)))
       html.append(_cell(row.get(f'MTD {g}', 0)))
@@ -8525,6 +8534,18 @@ def build_kpi_vip_matrix(df, mcp_df, report_date, kpi_type='PC_BT', filter_nv=No
   groups, ma_to_g, nv_list, nv_ma, _, ma_to_freq = _vip_base_maps(
       mcp_df, filter_nv, channel=_ch
   )
+  # T12 Trận Xanh (user chốt 01/12): thêm nhóm 'Kênh ON' (CH MCP ON) → CT Total = Total MCP (OFF + ON)
+  _aso_on = (kpi_type == 'ASO_FOCUS' and bool(get_month_cfg().get('aso_focus_coffee')))
+  if _aso_on:
+    _g_on, _m_on, _nv_on, _nvma_on, _, _ = _vip_base_maps(mcp_df, filter_nv, channel='ON')
+    groups = tuple(groups) + ('Kênh ON',)
+    ma_to_g = dict(ma_to_g)
+    nv_ma = {k: set(v) for k, v in nv_ma.items()}
+    for _nv, _mas in _nvma_on.items():
+      for _ma in _mas:
+        ma_to_g[_ma] = 'Kênh ON'
+        nv_ma.setdefault(_nv, set()).add(_ma)
+    nv_list = sorted(set(nv_list) | set(_nv_on))
   LPPC_CT = {'LẺ': 4.7, 'VIP3': 5.0, 'VIP5': 6.0, 'VIPSI': 5.0}
   is_aso = kpi_type in ('ASO_FOCUS', 'ASO_FOCUS_2')
 
@@ -8849,6 +8870,9 @@ def build_kpi_vip_matrix(df, mcp_df, report_date, kpi_type='PC_BT', filter_nv=No
         row[f'MTD {g}'] = mtd
         mtd_total += mtd
       row['CT Total'] = ct_total
+      if _aso_on:
+        row['MCP LẺ'] = int(ct_nv_g['LẺ'].get(nv, 0) or 0)
+        row['MCP Kênh ON'] = int(ct_nv_g['Kênh ON'].get(nv, 0) or 0)
       row['MTD Total'] = mtd_total
       row['% MTD'] = f'{round(mtd_total / ct_total * 100, 1) if ct_total else 0.0}%'
     else:
@@ -8918,6 +8942,9 @@ def build_kpi_vip_matrix(df, mcp_df, report_date, kpi_type='PC_BT', filter_nv=No
       tot[f'MTD {g}'] = int(df_out[f'MTD {g}'].sum())
       mtd_t += tot[f'MTD {g}']
     tot['CT Total'] = ct_t
+    if _aso_on:
+      tot['MCP LẺ'] = int(df_out['MCP LẺ'].sum())
+      tot['MCP Kênh ON'] = int(df_out['MCP Kênh ON'].sum())
     tot['MTD Total'] = mtd_t
     tot['% MTD'] = f'{round(mtd_t / ct_t * 100, 1) if ct_t else 0.0}%'
   else:
@@ -28183,6 +28210,10 @@ if _nav == '📊 BÁO CÁO KPI':
               'ASO_FOCUS': 'CT Total = tổng CH MCP OFF | TH & MTD theo nhóm (không CT nhóm) | MTD Total | % = MTD Total/CT Total',
               'ASO_FOCUS_2': 'CT Total = tổng CH MCP OFF | TH & MTD theo nhóm (không CT nhóm) | MTD Total | % = MTD Total/CT Total',
           }
+          if selected_kpi == 'ASO_FOCUS' and 'MCP Kênh ON' in _vip_kpi.columns:
+            _ttl_map['ASO_FOCUS'] = 'ASO FOCUS TRẬN XANH THEO NHÓM KH (LẺ OFF / VIP3 / VIP5 / VIPSI / KÊNH ON)'
+            _cap_map['ASO_FOCUS'] = ('Total MCP = tổng CH MCP (OFF + ON) | MCP LẺ = CH Kênh OFF không phải VIP | '
+                                     'MCP Kênh ON = CH Kênh ON | % = MTD Total / Total MCP')
           if selected_kpi in ('ASO_FOCUS', 'ASO_FOCUS_2'):
             st.markdown(
                 render_aso_focus_vip_html(
