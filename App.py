@@ -700,6 +700,7 @@ MONTH_OPTIONS = {
         'no_mbs_cat': True,
         'mbs_brand_name': 'HỘI VIÊN TẾT 2027',
         # CV 531-301126 (CTKM Đơn hàng Combo T12) — tóm tắt hiển thị ở BÁO CÁO ĐH COMBO
+        'combo_rule': 'cv531',  # luật tính ĐH Combo T12 (ĐK chính + ĐK phụ CV 531) — xem _combo_t12_order_ok
         'combo_recap': {
             'cv': 'CV 531-301126', 'ky': '01/12 – 31/12/2026',
             'items': [
@@ -9592,6 +9593,50 @@ def _combo_t11_order_ok(d):
   return (p1 | p23 | p4 | p5).fillna(False)
 
 
+def _combo_t12_order_ok(d):
+  """CV 531-301126 (T12) — khác T11 (CV 482) ở:
+    • VIP1 (OFF): ĐK phụ ≥100.000đ đổi sang Omachi / Vinacafe / Wake up 247 / Búp Non Tea 365
+      (T11: Chinsu / Nam Ngư / Kokomi / Chanté); ĐK chính giữ ĐH ≥800.000đ MSC + HPC (trừ NET)
+    • Thêm Combo Bev 7 triệu: ĐH ≥7.000.000đ Bev, trong đó ≥850.000đ Tea 365 → tặng 49.000đ (01–15/12);
+      quà là tiền nên KHÔNG cần dòng quà trên đơn — đủ điều kiện là tính
+    • Bev 250K (Tea 365 / Wake up Amazon) và Gia vị 500K / 400K giữ như T11.
+  Trả về (ok_có_quà, ok_bev_7tr) theo từng dòng."""
+  if d is None or d.empty or 'Mã đơn hàng' not in d.columns or '_line_sales' not in d.columns:
+    z = pd.Series(False, index=d.index if d is not None else None)
+    return z, z
+  sp = d['Tên SP lower'].astype(str) if 'Tên SP lower' in d.columns else pd.Series('', index=d.index)
+  sub = d['Sub Division'].astype(str) if 'Sub Division' in d.columns else pd.Series('', index=d.index)
+  code = d['Mã sản phẩm'].astype(str).str.strip().str.upper() if 'Mã sản phẩm' in d.columns else pd.Series('', index=d.index)
+  v = pd.to_numeric(d['_line_sales'], errors='coerce').fillna(0)
+  is_net = sp.str.contains(r'\bnet\b', regex=True, na=False)
+  is_beer = sub.str.contains('Beer|Bia', case=False, na=False)
+  msc = ~is_net & ~is_beer
+  core4 = sp.str.contains(r'omachi|vinacafe|\bvcf\b|wake\s*-?\s*up\s*247|b[uú]p\s*non|bupnon|tea\s*365', regex=True, na=False)
+  bev = sub.str.contains('Refreshment', case=False, na=False)
+  tea = sp.str.contains(r'b[uú]p\s*non|bupnon|tea\s*365', regex=True, na=False)
+  wk_amz = (code == '08TL00086') | (
+      sp.str.contains('wake', na=False) & sp.str.contains('amazon', na=False) & sp.str.contains('245', na=False))
+  season = sub.str.contains('Seasoning', case=False, na=False)
+  nn_stk = sp.str.contains(r'nam ng[uư]', regex=True, na=False) & sp.str.contains(r'si[eê]u\s*ti[eế]t\s*ki[eệ]m', regex=True, na=False)
+  ttt2 = sp.str.contains(r'tam\s*th[aá]i\s*t[uử]', regex=True, na=False) & sp.str.contains(r'nh[iị]\s*ca', regex=True, na=False)
+  gift = d['_line_combo'].astype(bool) if '_line_combo' in d.columns else pd.Series(False, index=d.index)
+  chinsu_gift = gift & d.apply(_is_chinsu_250_gift, axis=1)
+  wk_gift = gift & ~chinsu_gift
+
+  o = d['Mã đơn hàng'].astype(str)
+  s = lambda m: (v * m).groupby(o).transform('sum')
+  has = lambda m: m.groupby(o).transform('any')
+  p1 = has(chinsu_gift) & (s(msc) >= 800000) & (s(msc & core4) >= 100000)
+  p23 = has(wk_gift) & (s(bev) >= 250000) & ((s(tea) >= 80000) | (s(wk_amz) >= 80000))
+  p4 = has(chinsu_gift) & (s(season) >= 500000) & (s(nn_stk) >= 200000)
+  p5 = has(chinsu_gift) & (s(season) >= 400000) & (s(ttt2) >= 32000)
+  in_15 = pd.Series(True, index=d.index)
+  if 'date' in d.columns:
+    in_15 = pd.to_datetime(d['date'], errors='coerce').dt.day.fillna(99).le(15)
+  p7m = (s(bev) >= 7000000) & (s(tea) >= 850000) & in_15
+  return (p1 | p23 | p4 | p5).fillna(False), p7m.fillna(False)
+
+
 def build_mcp_channel_map(mcp_df):
   """Map Mã CH → 'OFF' | 'ON' từ Data_MCP (L1 / Loại hình KD)."""
   ch_map = {}
@@ -9653,7 +9698,8 @@ def tag_combo_orders_t10(df_mtd, mcp_df=None):
     d['_line_combo'] = d.apply(_line_t09, axis=1)
   else:
     d['_line_combo'] = d.apply(
-        is_combo_line_t11 if get_month_key() == 'Thang11' else is_combo_line_t10, axis=1)
+        is_combo_line_t11 if (get_month_key() == 'Thang11' or get_month_cfg().get('combo_rule') == 'cv531')
+        else is_combo_line_t10, axis=1)
 
   if 'Mã đơn hàng' not in d.columns:
     for c in ['Order No', 'OrderNo', 'Số đơn', 'Order ID', 'Mã ĐH', 'Doc No']:
@@ -9699,6 +9745,10 @@ def tag_combo_orders_t10(df_mtd, mcp_df=None):
     if get_month_key() == 'Thang11':
       # CV 482 (T11): ĐK chính + ĐK phụ theo từng chương trình
       d['is_combo'] = d['is_combo'] & _combo_t11_order_ok(d)
+    elif get_month_cfg().get('combo_rule') == 'cv531':
+      # CV 531 (T12): ĐK chính + ĐK phụ; Combo Bev 7 triệu (tặng tiền) không cần dòng quà
+      _ok, _p7m = _combo_t12_order_ok(d)
+      d['is_combo'] = (d['is_combo'] & _ok) | _p7m
     else:
       min_req = np.where(is_on, 300000.0, 800000.0)
       d['is_combo'] = d['is_combo'] & (order_sales >= min_req)
@@ -9742,7 +9792,8 @@ def tag_all_orders_with_combo_flag(df_day, mcp_df=None):
     d['_line_combo'] = d.apply(_line_t09, axis=1)
   else:
     d['_line_combo'] = d.apply(
-        is_combo_line_t11 if get_month_key() == 'Thang11' else is_combo_line_t10, axis=1)
+        is_combo_line_t11 if (get_month_key() == 'Thang11' or get_month_cfg().get('combo_rule') == 'cv531')
+        else is_combo_line_t10, axis=1)
 
   if 'Mã đơn hàng' not in d.columns:
     for c in ['Order No', 'OrderNo', 'Số đơn', 'Order ID', 'Mã ĐH', 'Doc No']:
@@ -21233,7 +21284,7 @@ def build_combo_miss_detail(df_rpt, report_date, df_master, channel, filter_nv=N
 
     # ĐK chính thấp nhất theo kênh: T10 OFF 800k / ON 300k | T11 (CV 482) OFF 800k / ON 250k
     min_sales = 800000.0 if str(channel).upper() == 'OFF' else (
-        250000.0 if get_month_key() == 'Thang11' else 300000.0)
+        250000.0 if (get_month_key() == 'Thang11' or get_month_cfg().get('combo_rule') == 'cv531') else 300000.0)
     rd = report_date.date() if hasattr(report_date, 'date') else report_date
     month_start = date(rd.year, rd.month, 1)
     # Chuẩn hoá cột date → date thuần để so sánh MTD
