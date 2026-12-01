@@ -31699,6 +31699,14 @@ SUP12_MEAT = '🌭 ĐDKD · Thưởng ASO Thịt chế biến (CV 550)'
 SUP12_BIA = '🍺 ĐDKD · Thưởng đầu thùng Bia (CV 029)'
 SUP12_TB = '🖼️ ĐDKD · Thưởng Trưng bày (CV 543 · 551 · 552)'
 SUP12_TLX = '🧧 ĐDKD · Thắp lửa xuân – CH đổi phiếu (CV 544)'
+SUP12_GV = '🧂 ĐDKD · Thưởng đầu thùng Gia vị (CV 553)'
+SUP12_PL = '🍵 GSBH · Thưởng vùng ASM đạt chỉ tiêu Trà Phúc Long (CV 151)'
+# CV 553: nhóm SP Gia vị áp dụng = KPI_OBJ_CATLOG (TARGETACTUAL) = Group STD SKU (RPT)
+_SUP12_GV_CATS = ['Hạt nêm Chinsu', 'Hạt nêm Chinsu Ngọt Thanh', 'Hạt nêm Chinsu siêu tiết kiệm', 'Dầu Hào Chinsu',
+                  'Xốt Chinsu', 'Xốt nhà hàng Chinsu', 'Nước mắm Nam Ngư Nhãn Vàng', 'Nước chấm Nam Ngư pha sẵn',
+                  'Nước mắm Nam Ngư Chai thủy tinh']
+_SUP12_GV_RATE, _SUP12_GV_CAP = 7000, 1500000
+_SUP12_PL_THUONG = 5000000  # CV 151: 5.000.000đ/vùng ASM (quy về trục GSBH)
 _SUP12_CAP = 2340000  # trần thưởng mỗi ngành hàng / ĐDKD / tháng (CV 029, 550)
 _SUP12_BIA_ONTOP = ['08BI00096', '08BI00082', '08BI00088']  # Red Ruby Light / Maxwell: thưởng thêm 4.000đ/thùng
 _SUP12_MEAT_EXCL = r'da\s*heo.*m[aắ]m\s*t[oỏ]i'  # Snack da heo Ponnie mắm tỏi 27gr không tính ASO
@@ -31711,7 +31719,7 @@ _SUP12_TB = [
 if get_month_cfg().get('sup') == 't12':
   SUP_PROGRAMS = [
       ('SUP_TONG', SUP12_TONG), ('SUP_HPC', SUP12_HPC), ('SUP_MEAT', SUP12_MEAT), ('SUP_BIA', SUP12_BIA),
-      ('SUP_TB', SUP12_TB), ('SUP_TLX', SUP12_TLX),
+      ('SUP_GV', SUP12_GV), ('SUP_TB', SUP12_TB), ('SUP_TLX', SUP12_TLX), ('SUP_PL', SUP12_PL),
   ]
 
 
@@ -31881,11 +31889,34 @@ def sup12_calc_tlx(d):
   return pd.DataFrame(rows), det, p
 
 
+def sup12_calc_gv(d):
+  """CV 553: ĐDKD đạt ≥100% chỉ tiêu lương (đầu tháng) nhóm Gia vị áp dụng → 7.000đ/thùng, tối đa 1.500.000đ."""
+  tg = _sup_targets('Seasoning', cats=_SUP12_GV_CATS)
+  cs = {c.strip().lower() for c in _SUP12_GV_CATS}
+  g = d[d['_grp'].str.lower().isin(cs)] if not d.empty else d
+  act = g.groupby('_nv')['_v'].sum().to_dict() if not g.empty else {}
+  thung = g.groupby('_nv')['_chan'].sum().to_dict() if not g.empty else {}
+  det = pd.DataFrame(columns=['Tên NVBH', 'Mã KH', 'Tên KH', 'Nhóm SP', 'DS', 'Số thùng'])
+  if not g.empty:
+    det = (g.groupby(['_nv', '_ma', '_ten', '_grp']).agg(DS=('_v', 'sum'), th=('_chan', 'sum')).reset_index()
+           .rename(columns={'_nv': 'Tên NVBH', '_ma': 'Mã KH', '_ten': 'Tên KH', '_grp': 'Nhóm SP', 'th': 'Số thùng'}))
+    det['Số thùng'] = det['Số thùng'].round(1)
+  rows = []
+  for n in _sup_roster(d, tg):
+    t, a, th = float(tg.get(n, 0)), float(act.get(n, 0)), float(thung.get(n, 0))
+    p = _sup_pct(a, t)
+    ok = t > 0 and p >= 100
+    rows.append({'Tên NVBH': n, 'Chỉ tiêu Gia vị': t, 'Thực đạt Gia vị': a, '% đạt': p,
+                 'Chỉ tiêu còn thiếu': max(0.0, t - a), 'Số thùng': round(th, 1),
+                 'Thưởng': min(_SUP12_GV_CAP, round(th * _SUP12_GV_RATE)) if ok else 0})
+  return pd.DataFrame(rows), det
+
+
 def render_sup12(_prog, _d, _d_all):
   """Tab 🎁 TRACKING THƯỞNG tháng 12/2026."""
   if _prog == SUP12_TONG:
     parts = {'HPC': sup12_calc_hpc(_d, _d_all)[0], 'Meat ASO': sup12_calc_meat(_d)[0], 'Bia': sup12_calc_bia(_d)[0],
-             'Trưng bày': sup12_calc_tb(_d)[0], 'Thắp lửa xuân': sup12_calc_tlx(_d)[0]}
+             'Gia vị': sup12_calc_gv(_d)[0], 'Trưng bày': sup12_calc_tb(_d)[0], 'Thắp lửa xuân': sup12_calc_tlx(_d)[0]}
     names = sorted({n for p in parts.values() if not p.empty for n in p['Tên NVBH']})
     rows = []
     for n in names:
@@ -31898,11 +31929,12 @@ def render_sup12(_prog, _d, _d_all):
       r['Thưởng'] = tot
       rows.append(r)
     _t = pd.DataFrame(rows)
-    _sup_note('Tổng hợp các chương trình thưởng ĐDKD tháng 12/2026 (CV 029 · 543 · 544 · 550 · 551 · 552)',
+    _sup_note('Tổng hợp các chương trình thưởng ĐDKD tháng 12/2026 (CV 029 · 543 · 544 · 550 · 551 · 552 · 553)',
               'Theo từng công văn — xem từng báo cáo trong tab',
               f'{int((_t["Thưởng"] > 0).sum()) if not _t.empty else 0}/{len(_t)} ĐDKD có thưởng → '
               f'tổng {format_number_vn(_t["Thưởng"].sum() if not _t.empty else 0)}đ',
-              luu_y='Trần 2.340.000đ/ĐDKD/ngành hàng (Bia, HPC, Meat); CV 543 và 544 nằm ngoài trần này.')
+              luu_y='Trần 2.340.000đ/ĐDKD/ngành hàng (Bia, HPC, Meat, Gia vị); CV 543 và 544 nằm ngoài trần này. '
+                    'Thưởng vùng ASM Trà Phúc Long (CV 151) là thưởng GSBH — xem báo cáo riêng.')
     _sup_summary(_t, sum_cols=[c for c in _t.columns if c.startswith('Thưởng')], kq_key='sup12_tong_kq',
                  groups=[('THÔNG TIN ĐDKD', 2), ('THƯỞNG DỰ KIẾN THEO CHƯƠNG TRÌNH', len(parts)), ('TỔNG', 1)])
 
@@ -31955,6 +31987,39 @@ def render_sup12(_prog, _d, _d_all):
     _sup_summary(_t, sum_cols=[c for c in _t.columns if c != 'Tên NVBH'], kq_key='sup12_tb_kq')
     _sup_detail('CHI TIẾT CỬA HÀNG THEO CHƯƠNG TRÌNH TRƯNG BÀY', _det, 'sup12_tb_d',
                 extra=[('Chương trình', 'Chương trình'), ('Kết quả CT', 'Kết quả')])
+
+  elif _prog == SUP12_GV:
+    _t, _det = sup12_calc_gv(_d)
+    _sup_note('Thưởng đầu thùng nhóm Gia vị — Hạt nêm Chinsu (thường / Ngọt Thanh / siêu tiết kiệm), Dầu hào Chinsu, '
+              'Xốt Chinsu, Xốt nhà hàng Chinsu, NM Nam Ngư Nhãn Vàng, Nước chấm Nam Ngư pha sẵn, '
+              'NM Nam Ngư chai thủy tinh (CV 553)',
+              'ĐDKD đạt ≥100% chỉ tiêu lương (đầu tháng) của nhóm SP áp dụng → 7.000đ/thùng — tối đa 1.500.000đ/ĐDKD',
+              (f'team {format_number_vn(_t["Thực đạt Gia vị"].sum())}đ / {format_number_vn(_t["Chỉ tiêu Gia vị"].sum())}đ '
+               f'({_sup_pct(_t["Thực đạt Gia vị"].sum(), _t["Chỉ tiêu Gia vị"].sum())}%) · '
+               f'{_t["Số thùng"].sum():g} thùng · {int((_t["Thưởng"] > 0).sum())}/{len(_t)} ĐDKD có thưởng → '
+               f'{format_number_vn(_t["Thưởng"].sum())}đ') if not _t.empty else 'chưa có data',
+              luu_y='Chỉ tiêu = TARGET SO tháng 12 (file TARGETACTUAL BY STD SKU) của 9 nhóm SP áp dụng · '
+                    'Thùng = Tổng chẵn trên đơn · ĐDKD nghỉ việc trong tháng không được thưởng · '
+                    'NPP đóng đơn trước 22h 04/01/2027.')
+    _sup_summary(_t, sum_cols=['Chỉ tiêu Gia vị', 'Thực đạt Gia vị', 'Chỉ tiêu còn thiếu', 'Số thùng', 'Thưởng'],
+                 pct={'% đạt': ('Thực đạt Gia vị', 'Chỉ tiêu Gia vị')}, kq_key='sup12_gv_kq')
+    _sup_detail('CHI TIẾT CỬA HÀNG MUA GIA VỊ (THEO NHÓM SP)', _det, 'sup12_gv_d', extra=[('Nhóm SP', 'Nhóm SP')], money=('DS',))
+
+  elif _prog == SUP12_PL:
+    _t, info = sup_calc_pl(_d, _d_all, report_date)
+    _ok = bool(info['tg']) and info['pct'] >= 100
+    _sup_note('Thưởng vùng ASM đạt chỉ tiêu tất cả SP Trà Phúc Long — nhóm KH Type_Outlet VIP3 / VIP5 / VIPSI (CV 151)',
+              'Vùng ASM đạt ≥100% chỉ tiêu → 5.000.000đ/vùng ASM, quy về trục GSBH (chi cùng kỳ lương)',
+              f'{format_number_vn(info["tg"])}đ (NPP {info["ship"]}, giá RTL +VAT) / '
+              f'{format_number_vn(info["act"])}đ ({info["pct"]}%) → '
+              f'{format_number_vn(_SUP12_PL_THUONG if _ok else 0)}đ/vùng ASM'
+              + ('' if info['tg'] else ' · ⚠️ chưa có file chỉ tiêu (CHI TIEU THUONG PHUC LONG.xlsx)'),
+              luu_y='Vùng ASM Trương Minh Vũ chỉ có NPP Minh Phát Thành (KF1326) → xét theo cả NPP: thực đạt = DS '
+                    + ' + '.join(f'team {k} {format_number_vn(v)}đ' for k, v in info['parts'].items())
+                    + (f' (⚠️ {info["note"]})' if info['note'] else '')
+                    + '. Thưởng cho GSBH, không chia cho ĐDKD — bảng dưới chỉ là DS đóng góp của từng ĐDKD team đang xem.')
+    # thưởng thuộc GSBH → bảng ĐDKD chỉ hiện DS đóng góp
+    _sup_summary(_t.drop(columns=['Thưởng']) if not _t.empty else _t, sum_cols=['DS Trà Phúc Long'])
 
   elif _prog == SUP12_TLX:
     _t, _det, _p = sup12_calc_tlx(_d)
