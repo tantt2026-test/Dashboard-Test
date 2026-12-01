@@ -701,6 +701,13 @@ MONTH_OPTIONS = {
         'mbs_brand_name': 'HỘI VIÊN TẾT 2027',
         # CV 531-301126 (CTKM Đơn hàng Combo T12) — tóm tắt hiển thị ở BÁO CÁO ĐH COMBO
         # CV 549-301126 — HVDN Masan_Nhãn hàng trọng điểm T12 (báo cáo 'HỘI VIÊN TẾT 2027' / Data_Brand)
+        # CV 549: 4 nhãn trọng điểm Hội viên T12 (T11: Chanté / Chinsu / Kokomi / Nam Ngư) — (key, tên, regex)
+        'hv_brands': [
+            ('omachi', 'Omachi', r'omachi'),
+            ('wake up 247', 'Wake up 247', r'wake\s*-?\s*up\s*247|wakeup\s*247'),
+            ('bupnon tea365', 'Bupnon TEA365', r'b[uú]p\s*non|bupnon|tea\s*365'),
+            ('vinacafe', 'Vinacafe', r'vinacaf'),
+        ],
         'hv_recap': {
             'cv': 'CV 549-301126', 'ky': '01/12 – 31/12/2026',
             'items': [
@@ -14067,6 +14074,19 @@ MBS_T11_BRANDS = ('chanté', 'chinsu', 'kokomi', 'nam ngư')
 MBS_T11_LEVELS = ((105, 'Mức 3', 2.0), (100, 'Mức 2', 1.5), (95, 'Mức 1', 1.2))
 
 
+def hv_brand_cfg():
+  """4 nhãn nhiệm vụ Hội viên của tháng đang xem: list (key, tên hiển thị, regex) hoặc None (= T11 mặc định)."""
+  try:
+    return get_month_cfg().get('hv_brands') or None
+  except Exception:
+    return None
+
+
+def hv_brand_names():
+  _hb = hv_brand_cfg()
+  return [d for _, d, _ in _hb] if _hb else ['Nam Ngư', 'Chinsu', 'Kokomi', 'Chanté']
+
+
 def is_mbs_t11_member(member_type):
   return str(member_type or '').strip().upper().replace(' ', '') in (
       'BRAND_VIP', 'BRAND_VIPDAISU')
@@ -14091,6 +14111,39 @@ def mbs_t11_eval(df_outlet, member_type, actual, target, col_brand='_brand', col
   b = df_outlet[col_brand].astype(str).str.strip().str.lower()
   act = pd.to_numeric(df_outlet[col_actual], errors='coerce').fillna(0)
   by_brand = act.groupby(b).sum()
+  _hb = hv_brand_cfg()
+  if _hb:
+    # T12 (CV 549): 4 nhãn trọng điểm theo cấu hình tháng; dò tên nhãn bằng regex; VIP Đại sứ xét theo nhãn (không lọc FOCUS)
+    _BR = tuple(k for k, _, _ in _hb)
+    _disp = {k: dn for k, dn, _ in _hb}
+    by_norm = {k: 0.0 for k in _BR}
+    for bk, bv in by_brand.items():
+      for k, _, rx in _hb:
+        if re.search(rx, str(bk), re.I):
+          by_norm[k] += float(bv)
+          break
+    ds4 = float(sum(by_norm.values()))
+    mt = str(member_type).strip().upper().replace(' ', '')
+    if mt == 'BRAND_VIPDAISU':
+      mission = all(by_norm[k] >= 150000 for k in _BR)
+      gap = sum(max(0.0, 150000 - by_norm[k]) for k in _BR)
+      brand_da_mua = ', '.join(_disp[k] for k in _BR if by_norm[k] >= 150000)
+      brand_chua = ', '.join(_disp[k] for k in _BR if by_norm[k] < 150000)
+    else:
+      mission = ds4 >= 500000
+      gap = max(0.0, 500000 - ds4)
+      brand_da_mua = ', '.join(_disp[k] for k in _BR if by_norm[k] > 0)
+      brand_chua = ', '.join(_disp[k] for k in _BR if by_norm[k] <= 0)
+    pct = (actual / target * 100) if target > 0 else 0.0
+    muc, rate = '', 0.0
+    if mission:
+      for lim, name, r in MBS_T11_LEVELS:
+        if pct >= lim:
+          muc, rate = name, r
+          break
+    if with_gap:
+      return mission, ds4, muc, rate, round(actual * rate / 100), brand_da_mua, brand_chua, (0.0 if mission else gap)
+    return mission, ds4, muc, rate, round(actual * rate / 100), brand_da_mua, brand_chua
   # Gộp biến thể tên nhãn về key chuẩn
   by_norm = {k: 0.0 for k in MBS_T11_BRANDS}
   for bk, bv in by_brand.items():
@@ -15364,8 +15417,15 @@ class _CsnHV:
     })
     o = o[o['ma'].isin(self.hv.keys()) & o['dt'].notna()]
 
+    _hb = hv_brand_cfg()
+
     def _br(s):
       s = str(s).lower()
+      if _hb:  # T12: 4 nhãn trọng điểm CV 549
+        for _k, dn, rx in _hb:
+          if re.search(rx, s, re.I):
+            return dn
+        return None
       for k, v in _CSN_BRANDS.items():
         if k in s:
           return v
@@ -15384,7 +15444,7 @@ class _CsnHV:
   def state(self, upto, fallback=True):
     """{ma: (actual, đạt HV)} tính đến hết ngày upto."""
     mtd, pb = self._upto(upto)
-    brands = sorted(set(_CSN_BRANDS.values()))
+    brands = sorted(set(hv_brand_names())) if hv_brand_cfg() else sorted(set(_CSN_BRANDS.values()))
     out = {}
     for k, v in self.hv.items():
       a = float(mtd.get(k, 0) or 0)
@@ -25993,8 +26053,10 @@ if _nav == '📊 BÁO CÁO KPI':
               ' &nbsp;|&nbsp; Mức 2 (≥100% CT, 1,5%): <b>' + str(int(_lv.get('Mức 2', 0))) + '</b> KH'
               ' &nbsp;|&nbsp; Mức 3 (≥105% CT, 2%): <b>' + str(int(_lv.get('Mức 3', 0))) + '</b> KH'
               '<br><span style="font-size:11.5px;color:#2f855a;">Điểm thưởng = % thưởng × Actual (DS thực đạt'
+              + (f' của CH). VIP: tổng DS 4 nhãn ({", ".join(hv_brand_names())}) ≥ 500.000 | '
+                 'VIP Đại sứ: đủ 4 nhãn, mỗi nhãn ≥ 150.000.</span></div>' if hv_brand_cfg() else
               ' của CH). VIP: tổng DS 4 nhãn (Nam Ngư gồm cả Đệ Nhị &amp; Siêu Tiết Kiệm, Chinsu, Kokomi,'
-              ' Chanté) ≥ 500.000 | VIP Đại sứ: đủ 4 nhãn, mỗi nhãn ≥ 150.000.</span></div>',
+              ' Chanté) ≥ 500.000 | VIP Đại sứ: đủ 4 nhãn, mỗi nhãn ≥ 150.000.</span></div>'),
               unsafe_allow_html=True,
           )
         try:
@@ -26162,7 +26224,7 @@ if _nav == '📊 BÁO CÁO KPI':
           '<li><b>Chưa phát sinh DS (Nhóm ' + str(_gc) + '):</b> ' + str(g5['kh'])
           + ' KH (' + str(g5['pct_kh'])
           + '%) — cần đôn đốc mở đơn ngay.</li>'
-          + ('<li><b>Đề xuất:</b> Đẩy 4 nhãn Nam Ngư · Chinsu · Kokomi · Chanté (VIP: tổng ≥ 500.000;'
+          + ('<li><b>Đề xuất:</b> Đẩy 4 nhãn ' + ' · '.join(hv_brand_names()) + ' (VIP: tổng ≥ 500.000;'
              ' VIP Đại sứ: mỗi nhãn ≥ 150.000) cho Nhóm 2 &amp; 4; kích hoạt Nhóm 6 chưa phát sinh.</li>'
              if 'Mức đạt' in df_detail.columns else
              '<li><b>Đề xuất:</b> Ưu tiên đẩy nhiệm vụ Brand NEW ≥ 200.000 cho'
