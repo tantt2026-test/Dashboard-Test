@@ -3816,6 +3816,9 @@ def build_report(
     # Số CH TB Đại Sứ / Số CH VIP theo NV (cột ngay sau Tên NVBH)
     _tb_ds_nv = tb_daisu_outlets_by_nv()
     _vip_nv = vip_outlets_by_nv(mcp_df, as_sets=True)
+    # CH đang TB Đại Sứ mà là VIP3/VIP5/VIPSI → chỉ tính ở nhóm TB Đại Sứ, bỏ khỏi nhóm VIP
+    _tb_all = {_norm_ma_ch(x) for _s in _tb_ds_nv.values() for x in _s}
+    _vip_nv = {nv: (s - _tb_all) for nv, s in _vip_nv.items()}
 
   results = []
   for sm in all_sms:
