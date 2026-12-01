@@ -7530,6 +7530,10 @@ def _filter_df_for_kpi_order_detail(df, kpi_type):
     return frame[frame['Tên SP lower'].str.contains(pat, na=False, regex=True)].copy()
 
   if kt == 'ASO_FOCUS':
+    if cfg.get('aso_focus_coffee'):
+      # T12 (CV 36): dòng SP Coffee đạt MOQ — đúng rule bảng KPI chính
+      _cf = aso_coffee_moq(d)
+      return _cf.copy() if _cf is not None and not _cf.empty else d.iloc[0:0].copy()
     _both = cfg.get('aso_focus_both')
     if _both:
       # Chỉ giữ dòng thuộc các mã SP trong 2 nhóm Tết (chi tiết ĐH)
