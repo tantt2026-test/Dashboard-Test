@@ -700,6 +700,25 @@ MONTH_OPTIONS = {
         'no_mbs_cat': True,
         'mbs_brand_name': 'HỘI VIÊN TẾT 2027',
         # CV 531-301126 (CTKM Đơn hàng Combo T12) — tóm tắt hiển thị ở BÁO CÁO ĐH COMBO
+        # CV 549-301126 — HVDN Masan_Nhãn hàng trọng điểm T12 (báo cáo 'HỘI VIÊN TẾT 2027' / Data_Brand)
+        'hv_recap': {
+            'cv': 'CV 549-301126', 'ky': '01/12 – 31/12/2026',
+            'items': [
+                ('Nhóm KH_HVDN_T12_VIP Đại sứ', 'BRAND_VIPDAISU',
+                 'DS tích lũy (sau VAT) mọi SP Masan ≥ 95% chỉ tiêu DS tháng · VÀ đủ 4 nhãn trọng điểm '
+                 '(Omachi, Wake up 247, Bupnon TEA365, Vinacafe), mỗi nhãn ≥ 150.000đ',
+                 'KH trong DS Đại sứ T12 (tham gia bất kỳ Cuộc thi ảnh Đại sứ ngành hàng T12)'),
+                ('Nhóm KH_HVDN_T12_VIP', 'BRAND_VIP',
+                 'DS tích lũy (sau VAT) mọi SP Masan ≥ 95% chỉ tiêu DS tháng · VÀ ≥ 500.000đ từ 1 hoặc nhiều '
+                 'SP thuộc 4 nhãn trọng điểm (Omachi, Wake up 247, Bupnon TEA365, Vinacafe)',
+                 'Các KH hội viên còn lại'),
+            ],
+            'muc': 'Điểm = Hệ số × DS được tính thưởng · Mức 1 (≥95% CT): ×1.2 · Mức 2 (≥100%): ×1.5 · '
+                   'Mức 3 (≥105%): ×2.0 · 100 điểm = 1đ (cấn trừ đơn hàng sau)',
+            'note': ('Chỉ tiêu DS tháng = CT Wincare (nếu ≥ 3 triệu) hoặc 140% DS bình quân 06–09/2026 (nếu BQ ≥ 3 triệu) · '
+                     'DS 13 SP trọng yếu bị chặn trần (không CT: tối đa 1 MOQ; có CT: Roundup(115%×CT/MOQ)×MOQ) · '
+                     'KH mới phải đăng ký hội viên trong kỳ · Đóng đơn trước 22h 04/01/2027 · Công bố điểm 05–10/01/2027'),
+        },
         'combo_rule': 'cv531',  # luật tính ĐH Combo T12 (ĐK chính + ĐK phụ CV 531) — xem _combo_t12_order_ok
         'combo_recap': {
             'cv': 'CV 531-301126', 'ky': '01/12 – 31/12/2026',
@@ -23778,6 +23797,59 @@ def _mbsp_note_html(thuong, muc, ket_qua, luu_y=None):
   return html
 
 
+def render_hv_recap(df_brand, filter_nv=None):
+  """Tóm tắt chương trình Hội viên (format như TLTB) — nội dung 'hv_recap' trong cấu hình tháng;
+  dòng thực đạt đếm KH theo Mức đạt / Điểm thưởng dự kiến của file Data_Brand."""
+  rc = get_month_cfg().get('hv_recap')
+  if not rc:
+    return
+  d = df_brand.copy() if df_brand is not None else pd.DataFrame()
+  c_nv = find_col(d, ['SM Name', 'SM name', 'Tên NVBH']) if not d.empty else None
+  if c_nv and nv_selected(filter_nv):
+    d = filter_df_by_nv(d, c_nv, filter_nv)
+  c_ma = find_col(d, ['Outlet Code', 'Mã KH', 'Outlet_code']) if not d.empty else None
+  c_pl = find_col(d, ['Member type', 'Phân loại KH']) if not d.empty else None
+  c_md = find_col(d, ['Mức đạt']) if not d.empty else None
+  c_pt = find_col(d, ['Điểm thưởng dự kiến của OUTLET', 'Điểm thưởng dự kiến']) if not d.empty else None
+  kh = pd.DataFrame()
+  if c_ma and c_pl and c_md:
+    agg = {'pl': (c_pl, 'first'), 'md': (c_md, 'max')}
+    if c_pt:
+      agg['pt'] = (c_pt, 'max')
+    _d = d.assign(**{c_md: pd.to_numeric(d[c_md], errors='coerce').fillna(0)})
+    if c_pt:
+      _d[c_pt] = pd.to_numeric(_d[c_pt], errors='coerce').fillna(0)
+    kh = _d.groupby(c_ma).agg(**agg)
+  sty = 'color:#2f855a;font-weight:800;font-size:13.5px;margin:3px 0;'
+  with st.expander('📌 TÓM TẮT CHƯƠNG TRÌNH (bấm để thu gọn / xem hết)', expanded=False):
+    for ten, code, tieu_chi, doi_tuong in rc.get('items', []):
+      res = ''
+      head = f'📌 {ten} · {rc.get("cv", "")} · {rc.get("ky", "")}'
+      if not kh.empty:
+        g = kh[kh['pl'].astype(str).str.strip().str.upper() == code]
+        n = len(g)
+        m1, m2, m3 = (int((g['md'] == i).sum()) for i in (1, 2, 3))
+        dat = m1 + m2 + m3
+        tien = float(g['pt'].sum()) / 100 if 'pt' in g.columns else 0.0
+        res = (f'KH đạt {dat}/{format_number_vn(n)} (Mức 1: {m1} · Mức 2: {m2} · Mức 3: {m3}) → '
+               f'thưởng dự kiến {format_number_vn(tien)}đ')
+        head += f' · Đạt {dat}/{format_number_vn(n)} KH · {format_number_vn(tien)}đ'
+      st.markdown(
+          f'<div style="font-weight:700;color:#1a365d;font-size:13px;margin:10px 0 2px 0;'
+          f'border-top:1px dashed #cbd5e0;padding-top:8px;">{head}</div>',
+          unsafe_allow_html=True,
+      )
+      html = (f'<div style="{sty}">🎯 Điều kiện: {tieu_chi}</div>'
+              f'<div style="{sty}">💰 Mức thưởng: {rc.get("muc", "")}</div>'
+              + (f'<div style="{sty}">📊 Thực đạt (theo file Data_Brand): {res}</div>' if res else ''))
+      html += f'<div style="color:#718096;font-style:italic;font-size:12px;margin:2px 0 6px;">Đối tượng: {doi_tuong}</div>'
+      st.markdown(html, unsafe_allow_html=True)
+    if rc.get('note'):
+      st.markdown(f'<div style="color:#718096;font-style:italic;font-size:12px;margin:10px 0 4px;'
+                  f'border-top:1px dashed #cbd5e0;padding-top:6px;">ℹ️ {rc["note"]}</div>',
+                  unsafe_allow_html=True)
+
+
 def render_combo_recap(res_off='', res_on=''):
   """Tóm tắt chương trình ĐH Combo (format như TLTB) — nội dung theo 'combo_recap' trong cấu hình tháng."""
   rc = get_month_cfg().get('combo_recap')
@@ -25691,6 +25763,7 @@ if _nav == '📊 BÁO CÁO KPI':
         unsafe_allow_html=True,
     )
 
+    render_hv_recap(df_brand, filter_nv)
     f_thu_vt = f_thu_vt_main if selected_kpi == 'MBS_BRAND' else []
     if total_kh > 0 and f_thu_vt and 'Thứ VT' in df_detail.columns:
       thu_s = df_detail['Thứ VT'].astype(str).str.strip()
