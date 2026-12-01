@@ -982,6 +982,20 @@ def _read_sales_excel(path):
   return df.reset_index(drop=True)
 
 
+def _read_mcp_excel(path):
+  """Data_MCP: bản xuất thô (T12) có dòng 'Bộ lọc được áp dụng' + dòng trống phía trên → tự dò dòng
+  header chứa 'Outlet_code'. File header ở dòng đầu (T10/T11) đọc y như cũ."""
+  try:
+    head = pd.read_excel(path, header=None, nrows=15)
+    for i in range(len(head)):
+      vals = {str(x).strip().lower() for x in head.iloc[i].tolist() if pd.notna(x)}
+      if 'outlet_code' in vals:
+        return pd.read_excel(path, header=i) if i else pd.read_excel(path)
+  except Exception:
+    pass
+  return pd.read_excel(path)
+
+
 def _norm_mcp_cols(mcp):
   """Data_MCP mẫu mới (T11) không còn cột 'VIP MCH' — nhóm VIP (LẺ / VIP3 / VIP5 / VIPSI) nằm ở
   'Type Outlet2' / 'Type Outlet' → tạo lại cột 'VIP MCH' cho mọi báo cáo dùng chung."""
@@ -1069,7 +1083,7 @@ def load_main_data(_month_key='Thang10'):
       df = df.drop_duplicates(subset=_dedup_cols, keep='first')
   except Exception:
     pass
-  mcp = _norm_mcp_cols(pd.read_excel(MCP_PATH))
+  mcp = _norm_mcp_cols(_read_mcp_excel(MCP_PATH))
 
   rename = {}
   for c in df.columns:
@@ -26159,7 +26173,7 @@ if _nav == '📊 BÁO CÁO KPI':
           help='Tắt: MTD = ngày BC | Bật: MTD = luỹ kế 01 → ngày BC',
       )
       df_vip_ds = build_turnover_vip_ds(
-          df, mcp, report_date, filter_nv=filter_nv, full_month=bool(_fm_to),
+          kpi_drop_tea365(df), mcp, report_date,  # T12: trừ Tea365 như bảng Turnover filter_nv=filter_nv, full_month=bool(_fm_to),
           turnover_targets=turnover_targets,
       )
       if df_vip_ds is not None and not df_vip_ds.empty:
