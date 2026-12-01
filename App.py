@@ -733,29 +733,32 @@ MONTH_OPTIONS = {
         'combo_rule': 'cv531',  # luật tính ĐH Combo T12 (ĐK chính + ĐK phụ CV 531) — xem _combo_t12_order_ok
         'combo_recap': {
             'cv': 'CV 531-301126', 'ky': '01/12 – 31/12/2026',
+            # Kênh chỉ ghi khi CV có ghi (bản CV 531 cập nhật: cột Ghi chú – Quy định KH áp dụng)
             'items': [
-                ('Combo Bev 250K – Tea 365', None, '01/12 – 31/12',
+                ('Combo Bev 250K – Tea 365', 'ON', '01/12 – 31/12',
                  'ĐH ≥ 250.000đ Bev (nước giải khát), trong đó ≥ 80.000đ Trà Búp Non Tea 365 các loại',
                  'Tặng 1 chai Wake up 247 330ml · tối đa 3 suất/ĐH',
-                 'KH chỉ nhận 1 trong 2 mức Tea 365 / Wake up Amazon'),
-                ('Combo Bev 250K – Wake up Amazon', None, '01/12 – 31/12',
+                 'KH áp dụng: L1 Kênh On Premise · KH chỉ được tặng 1 trong 2 mức Tea 365 / Wake up Amazon'),
+                ('Combo Bev 250K – Wake up Amazon', 'ON', '01/12 – 31/12',
                  'ĐH ≥ 250.000đ Bev, trong đó ≥ 80.000đ NTL Wake up 247 Amazon 245ml (08TL00086)',
                  'Tặng 1 chai Wake up 247 330ml · tối đa 3 suất/ĐH',
-                 'KH chỉ nhận 1 trong 2 mức Tea 365 / Wake up Amazon'),
+                 'KH áp dụng: L1 Kênh On Premise · KH chỉ được tặng 1 trong 2 mức Tea 365 / Wake up Amazon'),
                 ('Combo Bev 7 triệu – Tea 365', None, '01/12 – 15/12',
                  'ĐH ≥ 7.000.000đ Bev, trong đó ≥ 850.000đ Trà Búp Non Tea 365 các loại',
                  'Tặng 49.000đ (đã gồm VAT)', 'Chỉ áp dụng đến 15/12/2026'),
-                ('Combo MSC 800K (VIP1)', None, '01/12 – 31/12',
+                ('Combo MSC 800K', None, '01/12 – 31/12',
                  'ĐH ≥ 800.000đ MSC (Food+Bev+Meat) + HPC (trừ NET), trong đó ≥ 100.000đ '
                  'Omachi / Vinacafe / Wake up 247 / Búp Non Tea 365',
                  'Tặng 1 chai Tương ớt Chinsu MN 250gr · tối đa 2 suất/ĐH',
-                 'T12 đổi ĐK phụ (T11: Chinsu / Nam Ngư / Kokomi / Chanté)'),
-                ('Combo Gia vị 500K – Nam Ngư STK (VIP2)', None, '01/12 – 31/12',
+                 'KH áp dụng: Nhóm KH nhỏ, lẻ mục tiêu T12/26 (mã KH_VIP11_T12_2026)'),
+                ('Combo Gia vị 500K – Nam Ngư STK', 'ON', '01/12 – 31/12',
                  'ĐH ≥ 500.000đ Gia vị các loại, trong đó ≥ 200.000đ Nước mắm Nam Ngư siêu tiết kiệm',
-                 'Tặng 1 chai Tương ớt Chinsu MN 250gr', None),
-                ('Combo Gia vị 400K – TTT Nhị Ca (VIP3)', None, '01/12 – 31/12',
+                 'Tặng 1 chai Tương ớt Chinsu MN 250gr',
+                 'KH áp dụng: Mục tiêu mở mới Kênh On_L2 Quán ăn Nhà hàng_NM NN STK_T12/26 (mã KH_VIP12_T12_2026)'),
+                ('Combo Gia vị 400K – TTT Nhị Ca', 'ON', '01/12 – 31/12',
                  'ĐH ≥ 400.000đ Gia vị các loại, trong đó ≥ 32.000đ Nước tương Tam Thái Tử Nhị Ca',
-                 'Tặng 1 chai Tương ớt Chinsu MN 250gr', None),
+                 'Tặng 1 chai Tương ớt Chinsu MN 250gr',
+                 'KH áp dụng: Mục tiêu mở mới Kênh On_L2 Quán ăn Nhà hàng_NT TTT IICa_T12/26 (mã KH_VIP13_T12_2026)'),
             ],
             'note': 'NPP đóng đơn trước 22h ngày 04/01/2027 · Masan chốt theo đơn đã đóng · Tiền tặng đã gồm VAT',
         },
@@ -9633,7 +9636,7 @@ def _combo_t12_order_ok(d):
       (T11: Chinsu / Nam Ngư / Kokomi / Chanté); ĐK chính giữ ĐH ≥800.000đ MSC + HPC (trừ NET)
     • Thêm Combo Bev 7 triệu: ĐH ≥7.000.000đ Bev, trong đó ≥850.000đ Tea 365 → tặng 49.000đ (01–15/12);
       quà là tiền nên KHÔNG cần dòng quà trên đơn — đủ điều kiện là tính
-    • Bev 250K (Tea 365 / Wake up Amazon) và Gia vị 500K / 400K giữ như T11.
+    • Bev 250K (Tea 365 / Wake up Amazon) chỉ KH L1 Kênh On Premise (CV 531 cập nhật); Gia vị 500K / 400K giữ như T11.
   Trả về (ok_có_quà, ok_bev_7tr) theo từng dòng."""
   if d is None or d.empty or 'Mã đơn hàng' not in d.columns or '_line_sales' not in d.columns:
     z = pd.Series(False, index=d.index if d is not None else None)
@@ -9661,7 +9664,15 @@ def _combo_t12_order_ok(d):
   s = lambda m: (v * m).groupby(o).transform('sum')
   has = lambda m: m.groupby(o).transform('any')
   p1 = has(chinsu_gift) & (s(msc) >= 800000) & (s(msc & core4) >= 100000)
-  p23 = has(wk_gift) & (s(bev) >= 250000) & ((s(tea) >= 80000) | (s(wk_amz) >= 80000))
+  # CV 531 (bản cập nhật): Bev 250K chỉ áp dụng KH L1: Kênh On Premise
+  if 'L1' in d.columns:
+    _l1 = d['L1'].astype(str).str.lower()
+    on_l1 = _l1.str.contains('on', na=False) & ~_l1.str.contains('off', na=False)
+  elif 'channel' in d.columns:
+    on_l1 = d['channel'].astype(str).str.upper().eq('ON')
+  else:
+    on_l1 = pd.Series(True, index=d.index)
+  p23 = has(wk_gift) & (s(bev) >= 250000) & ((s(tea) >= 80000) | (s(wk_amz) >= 80000)) & on_l1
   p4 = has(chinsu_gift) & (s(season) >= 500000) & (s(nn_stk) >= 200000)
   p5 = has(chinsu_gift) & (s(season) >= 400000) & (s(ttt2) >= 32000)
   in_15 = pd.Series(True, index=d.index)
@@ -24058,7 +24069,7 @@ def render_combo_recap(res_off='', res_on=''):
           unsafe_allow_html=True,
       )
       # Chỉ ghi Kênh ON/OFF khi CV có ghi kênh (CV 531 T12: không ghi kênh → không note)
-      res = (res_off if kenh == 'OFF' else res_on) if kenh else ''
+      res = ''  # số OFF/ON cả team đã có ở các ô tổng phía trên — không gán vào từng chương trình
       html = (f'<div style="{sty}">🎯 Điều kiện: {dk}</div>'
               f'<div style="{sty}">💰 Quà tặng: {qua}</div>'
               + (f'<div style="{sty}">📊 Thực đạt kênh {kenh} (cả team): {res}</div>' if res else ''))
