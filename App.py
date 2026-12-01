@@ -616,8 +616,6 @@ MONTH_OPTIONS = {
         'label': 'Tháng 11/2026',
         'year': 2026, 'month': 11,
         'folder': 'Thang11',
-        # CV 26 (T11) mục 3: khóa MCP ngày 25 tháng T-1 (CV 22 T10 là ngày 28)
-        'mcp_lock_day': 25,
         # CV 26 (T11): ASO_Focus = danh sách SP Tết (theo mã SP), chỉ tiêu 20 ASO/ĐDKD
         'aso_focus_codes': [
             '03NM00980', '03NM00981', '03NM00984', '03NM00798', '03NM00797', '03NM00982',
@@ -698,6 +696,7 @@ MONTH_OPTIONS = {
         'aso_focus2_card': 'Tea365 chanh',
         'aso_focus2_target': 35,
         'aso_focus2_dual': True,  # MOQ nhóm 8.2 Tea 365: ≥12 chai/đơn (cả nhóm) & ≥6 chai/mã
+        'moq_match_group': True,  # MOQ dò luật theo Tên SP → Group STD SKU → Sub Division+Group+Tên (user chốt 01/12)
         'no_mbs_cat': True,
         'mbs_brand_name': 'HỘI VIÊN TẾT 2027',
         'pc_on_pat': r'b[uú]p\s*non|bup\s*non|tea\s*365|tea365',
@@ -999,7 +998,7 @@ def _norm_mcp_cols(mcp):
 def _mcp_lock_28(mcp, ref_date):
   """CV lương mục 6.3: mẫu số KPI chốt vào ngày khóa tháng T-1 → bỏ CH trên Data_MCP có
   Created_date sau 23:59:59 ngày khóa của tháng trước tháng của ref_date. CH thiếu ngày tạo vẫn giữ.
-  Ngày khóa = 'mcp_lock_day' trong MONTH_OPTIONS của tháng T (CV 22 T10: 28; CV 26 từ T11, CV 36 T12: 25);
+  Ngày khóa = 'mcp_lock_day' trong MONTH_OPTIONS của tháng T (user chốt: T12 theo CV 36 = 25; các tháng trước giữ 28);
   tháng không khai báo → 28. Ghi lại mcp.attrs['lock28'] = (ngày chốt, số CH bị bỏ)."""
   if mcp is None or mcp.empty or ref_date is None:
     return mcp
@@ -3078,10 +3077,17 @@ def line_meets_moq(row):
   name = str(row.get('Tên sản phẩm', '') or '').lower()
   if not name or name == 'nan':
     return False
-  for pattern, min_qty, unit in MOQ_RULES:
-    if re.search(pattern, name, flags=re.IGNORECASE):
-      qty = _qty_for_moq(row, unit)
-      return qty >= min_qty
+  if _moq_group_mode():
+    _g = str(row.get('Group STD SKU', '') or '').lower()
+    _s = str(row.get('Sub Division', '') or '').lower()
+    _r = _moq_rule_multi(name, '' if _g == 'nan' else _g, '' if _s == 'nan' else _s)
+    if _r is not None:
+      return _qty_for_moq(row, _r[1]) >= _r[0]
+  else:
+    for pattern, min_qty, unit in MOQ_RULES:
+      if re.search(pattern, name, flags=re.IGNORECASE):
+        qty = _qty_for_moq(row, unit)
+        return qty >= min_qty
   # Không khớp rule nào: coi đạt nếu có số lượng > 0 (SP khác ngoài bảng)
   qty = _qty_for_moq(row, 'le') or _qty_for_moq(row, 'chan')
   return qty > 0
@@ -3096,6 +3102,8 @@ def apply_dual_moq_mask(df_order_lines):
   name = df_order_lines['Tên sản phẩm'].astype(str).str.lower()
   for grp in DUAL_MOQ_GROUPS:
     mask = name.str.contains(grp['pattern'], na=False, regex=True)
+    if _moq_group_mode() and 'Group STD SKU' in df_order_lines.columns:
+      mask = mask | df_order_lines['Group STD SKU'].astype(str).str.lower().str.contains(grp['pattern'], na=False, regex=True)
     if not mask.any():
       continue
     # sku-level already in line_meets_moq via MOQ_RULES; enforce group total
@@ -3103,6 +3111,10 @@ def apply_dual_moq_mask(df_order_lines):
     total = 0.0
     for idx in df_order_lines.index[mask]:
       total += _qty_for_moq(df_order_lines.loc[idx], unit)
+    if _moq_group_mode():
+      for idx in df_order_lines.index[mask]:
+        if _qty_for_moq(df_order_lines.loc[idx], unit) < grp['sku_min']:
+          ok.loc[idx] = False
     if total < grp['group_min']:
       ok.loc[mask] = False
   return ok
@@ -3128,6 +3140,24 @@ def _moq_qty_cols(d):
   return le.fillna(0.0), qty_chan
 
 
+def _moq_group_mode():
+  """Tháng có cfg 'moq_match_group' (T12): dò luật MOQ theo Tên SP → Group STD SKU → Sub Division+Group+Tên."""
+  try:
+    return bool(get_month_cfg().get('moq_match_group'))
+  except Exception:
+    return False
+
+
+def _moq_rule_multi(name, grp, sub):
+  """Luật MOQ khớp đầu tiên theo thứ tự: tên SP, Group STD SKU, rồi chuỗi ghép (đều lower)."""
+  r = _moq_rule_of(name) if name else None
+  if r is None and grp:
+    r = _moq_rule_of(grp)
+  if r is None and (sub or grp or name):
+    r = _moq_rule_of(f'{sub} {grp} {name}'.strip())
+  return r
+
+
 _MOQ_RULE_MEMO = {}
 
 
@@ -3151,7 +3181,16 @@ def _moq_ok_lines(d):
     nm = d['Tên sản phẩm'].map(lambda v: str(v or '').lower())
   else:
     nm = pd.Series('', index=d.index)
-  rules = nm.map(lambda s: _moq_rule_of(s) if (s and s != 'nan') else 'skip')
+  if _moq_group_mode():
+    _grp = (d['Group STD SKU'] if 'Group STD SKU' in d.columns else pd.Series('', index=d.index)).map(
+        lambda v: '' if v is None or str(v).lower() == 'nan' else str(v).lower())
+    _sub = (d['Sub Division'] if 'Sub Division' in d.columns else pd.Series('', index=d.index)).map(
+        lambda v: '' if v is None or str(v).lower() == 'nan' else str(v).lower())
+    rules = pd.Series([
+        _moq_rule_multi(s, g, b) if (s and s != 'nan') else 'skip'
+        for s, g, b in zip(nm, _grp, _sub)], index=d.index, dtype=object)
+  else:
+    rules = nm.map(lambda s: _moq_rule_of(s) if (s and s != 'nan') else 'skip')
   is_skip = rules.map(lambda r: isinstance(r, str))
   has_rule = rules.map(lambda r: isinstance(r, tuple))
   r_min = rules.map(lambda r: r[0] if isinstance(r, tuple) else 0).astype(float)
@@ -3163,11 +3202,15 @@ def _moq_ok_lines(d):
   nm2 = d['Tên sản phẩm'].astype(str).str.lower()
   for grp in DUAL_MOQ_GROUPS:
     m = nm2.str.contains(grp['pattern'], na=False, regex=True)
+    if _moq_group_mode() and 'Group STD SKU' in d.columns:
+      m = m | d['Group STD SKU'].astype(str).str.lower().str.contains(grp['pattern'], na=False, regex=True)
     if not m.any():
       continue
     q = qty_chan if grp['unit'] == 'chan' else qty_le
     tot = q.where(m, 0.0).groupby(d['_moq_key'], sort=False).transform('sum')
     ok = ok & ~(m & (tot < grp['group_min']))
+    if _moq_group_mode():
+      ok = ok & ~(m & (q < grp['sku_min']))
   return ok
 
 
@@ -4189,8 +4232,8 @@ def build_report(
         'Thực Hiện Ngày', 'MTD', '% MTD',
         'GAP', 'Bình quân ngày', 'ĐK',
     ]
-    if not get_month_cfg().get('aso_focus_both'):
-      # Nhóm TB Đại Sứ / CH VIP + ĐK chỉ có ở Outlet_Focus T11 (CV 32) — tháng khác (T12 Coffee) bỏ
+    if get_month_cfg().get('aso_focus_coffee'):
+      # T12 (CV 36, Coffee): không còn nhóm TB Đại Sứ / CH VIP + ĐK của Outlet_Focus T11 → bỏ cột
       ordered = [c for c in ordered if c not in (
           'Số CH TB Đại Sứ', 'TH TB Đại Sứ', '% TH TB Đại Sứ', 'Số CH VIP', 'TH VIP', '% TH VIP', 'ĐK')]
     for c in ordered:
