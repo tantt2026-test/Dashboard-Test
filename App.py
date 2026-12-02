@@ -818,7 +818,12 @@ def _ss_name():
   return _ss_name_m(get_month_key())
 
 
+_MONTH_KEY_OVERRIDE = None  # tạm đổi tháng khi cần đọc data tháng khác (vd Weekly Trái Tuyến theo tháng)
+
+
 def get_month_key():
+  if _MONTH_KEY_OVERRIDE:
+    return _MONTH_KEY_OVERRIDE
   # Ô chọn tháng (đổi trên Streamlit) có giá trị ngay đầu lượt chạy → cả lượt dùng đúng tháng mới
   try:
     _lab = st.session_state.get('month_select_box')
@@ -5827,7 +5832,7 @@ def build_cov_vip_comments(df, title='COV MCP OFF VIP', timegone_pct=None):
   return f'<div class="note-box" style="margin:8px 0 14px 0;">{"".join(lines)}</div>'
 
 
-def build_weekly_trend_comments(df, title, pct_prefix='% COV'):
+def build_weekly_trend_comments(df, title, pct_prefix='% COV', lower_better=False):
   """Nhận xét tăng/giảm theo % từng tháng cho bảng Weekly multi-month.
 
   - So sánh Tháng T với T-1, T-2, T-3 (nếu có)
@@ -5926,6 +5931,7 @@ def build_weekly_trend_comments(df, title, pct_prefix='% COV'):
   lines.append(f'<div style="font-weight:800;color:#034ea2;margin-bottom:6px;">📊 NHẬN XÉT TĂNG/GIẢM — {title}</div>')
   lines.append(f'<div style="font-size:12.5px;color:#2d3748;margin-bottom:4px;">Tháng T = <b>{t_lab}</b> | So với: {", ".join(prev_labs)}</div>')
   lines.append('<ul style="margin:0;padding-left:18px;line-height:1.55;font-size:13px;">')
+  _c_up, _c_dn = ('#c53030', '#228b22') if lower_better else ('#228b22', '#c53030')
   for lab in prev_labs:
     up = sorted(up_vs[lab], key=lambda x: -x[1])[:5]
     down = sorted(down_vs[lab], key=lambda x: x[1])[:5]
@@ -5933,15 +5939,17 @@ def build_weekly_trend_comments(df, title, pct_prefix='% COV'):
     down_s = ', '.join(f'{n} ({d:+.1f})' for n, d in down) if down else '—'
     lines.append(
         f'<li><b>T ({t_lab}) vs {lab}:</b> '
-        f'<span style="color:#228b22;font-weight:700;">Tăng:</span> {up_s} · '
-        f'<span style="color:#c53030;font-weight:700;">Giảm:</span> {down_s}</li>'
+        f'<span style="color:{_c_up};font-weight:700;">Tăng:</span> {up_s} · '
+        f'<span style="color:{_c_dn};font-weight:700;">Giảm:</span> {down_s}</li>'
     )
+  if lower_better:
+    trend_up, trend_down = trend_down, trend_up
   # Nhãn 3 tháng (đến T-1)
   base_labs_all = month_labs[:-1]
   last3_labs = base_labs_all[-3:] if len(base_labs_all) >= 3 else base_labs_all
   last3_label = ' → '.join(last3_labs) if last3_labs else '—'
-  tu = ', '.join(f'{n} ({a:.1f}→{b:.1f})' for n, a, b in sorted(trend_up, key=lambda x: -(x[2]-x[1]))[:5]) or '—'
-  td_ = ', '.join(f'{n} ({a:.1f}→{b:.1f})' for n, a, b in sorted(trend_down, key=lambda x: (x[2]-x[1]))[:5]) or '—'
+  tu = ', '.join(f'{n} ({a:.1f}→{b:.1f})' for n, a, b in sorted(trend_up, key=lambda x: -abs(x[2]-x[1]))[:5]) or '—'
+  td_ = ', '.join(f'{n} ({a:.1f}→{b:.1f})' for n, a, b in sorted(trend_down, key=lambda x: -abs(x[2]-x[1]))[:5]) or '—'
   lines.append(
       f'<li><b>Xu hướng 3 tháng gần nhất</b> <span style="color:#4a5568;">({last3_label}, chốt T-1)</span>: '
       f'<span style="color:#228b22;font-weight:700;">Cải thiện:</span> {tu} · '
@@ -6810,6 +6818,211 @@ def build_weekly_trai_tuyen_mtd(df_rpt, df_visit, mcp_df, report_date, filter_nv
   df_out = pd.concat([df_out, pd.DataFrame([tot])], ignore_index=True)
   return df_out
 
+
+
+def _month_key_for_ym(y, m):
+  for _k, _v in MONTH_OPTIONS.items():
+    if int(_v.get('year', 0) or 0) == int(y) and int(_v.get('month', 0) or 0) == int(m):
+      return _k
+  return None
+
+
+def _has_visit_file(month_key):
+  _fd = os.path.join('data', MONTH_OPTIONS.get(month_key, {}).get('folder', month_key))
+  try:
+    for f in os.listdir(_fd):
+      fl = f.lower().replace(' ', '')
+      if 'lichvieng' in fl and fl.endswith(('.xlsx', '.xls', '.xlsm')):
+        return True
+  except Exception:
+    pass
+  return False
+
+
+def _trai_tuyen_month_df(month_key, as_of, filter_nv=None):
+  """Bảng ĐH Trái Tuyến MTD của 1 tháng bất kỳ (đọc RPT + MCP + Lịch VT của chính tháng đó)."""
+  global _MONTH_KEY_OVERRIDE
+  if not _has_visit_file(month_key):
+    return None
+  _old = _MONTH_KEY_OVERRIDE
+  _MONTH_KEY_OVERRIDE = month_key
+  try:
+    try:
+      _refresh_paths()
+    except Exception:
+      pass
+    _d, _mcp = load_prepared_core(month_key)
+    _vis = load_visit_schedule(month_key)
+    if _vis is None or getattr(_vis, 'empty', True):
+      return None
+    return build_weekly_trai_tuyen_mtd(_d, _vis, _mcp, as_of, filter_nv=filter_nv)
+  finally:
+    _MONTH_KEY_OVERRIDE = _old
+    try:
+      _refresh_paths()
+    except Exception:
+      pass
+
+
+@st.cache_data(ttl=3600, show_spinner=False)
+def _trai_tuyen_month_df_cached(month_key, as_of, nv_key):
+  return _trai_tuyen_month_df(month_key, as_of, filter_nv=list(nv_key) if nv_key else None)
+
+
+def build_weekly_trai_tuyen_months(df_cur_mtd, months, report_date, filter_nv=None):
+  """Bảng ĐH Trái Tuyến theo tháng (format như PC/SM/DAY): mỗi tháng Số ĐH TT | Tổng PC | % ĐH TT.
+  Tháng hiện tại = df_cur_mtd (cộng dồn đầu tháng → ngày BC); tháng cũ = full tháng, đọc data tháng đó.
+  Tháng không có file Lịch VT → '—'."""
+  y_cur, m_cur = _weekly_cur()
+  nv_key = tuple(sorted(str(v).strip() for v in (filter_nv if isinstance(filter_nv, list) else [filter_nv]))) \
+      if nv_selected(filter_nv) else ()
+  per = {}
+  for y, m in months:
+    lab = f'{m:02d}/{y}'
+    if (y, m) == (y_cur, m_cur):
+      per[lab] = df_cur_mtd
+      continue
+    mk = _month_key_for_ym(y, m)
+    if not mk:
+      per[lab] = None
+      continue
+    last = (date(y + 1, 1, 1) if m == 12 else date(y, m + 1, 1)) - timedelta(days=1)
+    try:
+      per[lab] = _trai_tuyen_month_df_cached(mk, last, nv_key)
+    except Exception:
+      per[lab] = None
+
+  def _body(d):
+    if d is None or getattr(d, 'empty', True) or 'Tên NVBH' not in d.columns:
+      return None
+    return d[~d['Tên NVBH'].astype(str).str.upper().str.contains('TOTAL|TỔNG', na=False, regex=True)]
+
+  cur_lab = f'{m_cur:02d}/{y_cur}'
+  names = []
+  _cb = _body(per.get(cur_lab))
+  if _cb is not None:
+    names = [str(x).strip() for x in _cb['Tên NVBH']]
+  if not names:
+    for lab, d in per.items():
+      b = _body(d)
+      if b is not None:
+        names += [str(x).strip() for x in b['Tên NVBH'] if str(x).strip() not in names]
+  if not names:
+    return pd.DataFrame()
+
+  rows = {n: {'Tên NVBH': n} for n in names}
+  tot = {'STT': '-', 'Tên NVBH': f'SS {_ss_name()} Total'}
+  labs = [f'{m:02d}/{y}' for y, m in months]
+  for lab in labs:
+    b = _body(per.get(lab))
+    c_tt, c_pc, c_pct = f'Số ĐH TT|{lab}', f'Tổng PC|{lab}', f'% ĐH TT|{lab}'
+    if b is None:
+      continue  # tháng chưa có file Lịch VT → không hiện cột
+    mp = {str(r['Tên NVBH']).strip(): r for _, r in b.iterrows()}
+    s_tt = s_pc = 0
+    for n in names:
+      r = mp.get(n)
+      tt = int(pd.to_numeric(r.get('Số ĐH Trái Tuyến', 0), errors='coerce') or 0) if r is not None else 0
+      pc = int(pd.to_numeric(r.get('Tổng PC', 0), errors='coerce') or 0) if r is not None else 0
+      s_tt += tt
+      s_pc += pc
+      rows[n].update({c_tt: tt, c_pc: pc, c_pct: f'{round(tt / pc * 100, 1) if pc else 0.0}%'})
+      rows[n]['_v|' + lab] = round(tt / pc * 100, 1) if pc else 0.0
+    tot.update({c_tt: s_tt, c_pc: s_pc, c_pct: f'{round(s_tt / s_pc * 100, 1) if s_pc else 0.0}%'})
+
+  df_out = pd.DataFrame(list(rows.values()))
+  _sk = f'_v|{cur_lab}'
+  if _sk in df_out.columns:
+    df_out = df_out.sort_values(_sk, ascending=False, kind='stable').reset_index(drop=True)
+  df_out = df_out.drop(columns=[c for c in df_out.columns if str(c).startswith('_')], errors='ignore')
+  df_out.insert(0, 'STT', range(1, len(df_out) + 1))
+  df_out = pd.concat([df_out, pd.DataFrame([tot])], ignore_index=True)
+  return df_out
+
+
+def render_weekly_trai_tuyen_months_html(df):
+  """Render bảng Trái Tuyến theo tháng — header 2 tầng giống PC/SM/DAY."""
+  if df is None or df.empty:
+    return '<p>Không có dữ liệu ĐH Trái Tuyến.</p>'
+  months = []
+  for c in df.columns:
+    if isinstance(c, str) and '|' in c:
+      lab = c.split('|', 1)[1]
+      if lab not in months:
+        months.append(lab)
+  th = ('background-color:#1a365d !important;color:#ffffff !important;font-weight:800 !important;'
+        'text-align:center !important;border:1px solid #90cdf4 !important;padding:6px 5px;font-size:11px;white-space:nowrap;')
+  th_month = ('background-color:#c53030 !important;color:#ffffff !important;font-weight:900 !important;'
+              'text-align:center !important;border:1px solid #9b2c2c !important;padding:8px 5px;font-size:12px;')
+  th_sub = ('background-color:#2c5282 !important;color:#ffffff !important;font-weight:700 !important;'
+            'text-align:center !important;border:1px solid #90cdf4 !important;padding:5px 4px;font-size:10px;white-space:nowrap;')
+  td = 'border:1px solid #bce2f5 !important;padding:5px 6px;font-size:11px;text-align:center !important;white-space:nowrap;'
+  td_tot = ('background-color:#1a365d !important;color:#ffffff !important;font-weight:900 !important;'
+            'text-align:center !important;border:1px solid #2b6cb0 !important;padding:6px 5px;font-size:11px;')
+
+  def _pct_style(val):
+    try:
+      v = float(str(val).replace('%', ''))
+    except Exception:
+      return '', ''
+    if v >= 10:
+      return ('pct-red', 'background-color:#fc8181 !important;color:#742a2a !important;font-weight:800 !important;')
+    if v >= 5:
+      return ('pct-red', 'background-color:#fed7d7 !important;color:#742a2a !important;font-weight:700 !important;')
+    return ('pct-green', 'background-color:#c6f6d5 !important;color:#22543d !important;font-weight:700 !important;')
+
+  max_name = 12
+  for n in df['Tên NVBH'].astype(str):
+    max_name = max(max_name, len(n))
+  name_w = max(140, min(280, max_name * 9 + 24))
+  sticky_stt_h = f'{th}position:sticky;left:0;z-index:6;min-width:44px;max-width:44px;'
+  sticky_ten_h = f'{th}position:sticky;left:44px;z-index:6;min-width:{name_w}px;'
+  sticky_stt_c = f'{td}position:sticky;left:0;z-index:4;min-width:44px;text-align:center;'
+  sticky_ten_c = f'{td}position:sticky;left:44px;z-index:4;min-width:{name_w}px;text-align:left !important;font-weight:600;'
+  sticky_stt_t = f'{td_tot}position:sticky;left:0;z-index:5;min-width:44px;text-align:center;'
+  sticky_ten_t = f'{td_tot}position:sticky;left:44px;z-index:5;min-width:{name_w}px;text-align:left !important;'
+  subs = ('Số ĐH TT', 'Tổng PC', '% ĐH TT')
+  html = [
+      '<div style="overflow-x:auto;-webkit-overflow-scrolling:touch;margin-bottom:12px;">',
+      '<table class="custom-kpi-table" style="border-collapse:separate;border-spacing:0;width:max-content;min-width:100%;">',
+      '<thead><tr>',
+      f'<th rowspan="2" style="{sticky_stt_h}">STT</th>',
+      f'<th rowspan="2" style="{sticky_ten_h}">Tên NVBH</th>',
+  ]
+  for lab in months:
+    html.append(f'<th colspan="3" style="{th_month}">{lab}</th>')
+  html.append('</tr><tr>')
+  for _ in months:
+    for sub in subs:
+      html.append(f'<th style="{th_sub}">{sub}</th>')
+  html.append('</tr></thead><tbody>')
+  for pos, (_, row) in enumerate(df.iterrows()):
+    is_tot = 'TOTAL' in str(row.get('Tên NVBH', '')).upper()
+    bg = '#e6f4fc' if pos % 2 == 0 else '#ffffff'
+    html.append('<tr' + (' class="row-total"' if is_tot else '') + '>')
+    if is_tot:
+      html.append(f'<td class="row-total-cell" style="{sticky_stt_t}">{row.get("STT", "")}</td>')
+      html.append(f'<td class="row-total-cell" style="{sticky_ten_t}">{row.get("Tên NVBH", "")}</td>')
+    else:
+      html.append(f'<td style="{sticky_stt_c}background-color:{bg} !important;">{row.get("STT", "")}</td>')
+      html.append(f'<td style="{sticky_ten_c}background-color:{bg} !important;">{row.get("Tên NVBH", "")}</td>')
+    for lab in months:
+      for sub in subs:
+        val = row.get(f'{sub}|{lab}', '')
+        if pd.isna(val):
+          val = ''
+        if sub == '% ĐH TT':
+          cls, st_c = _pct_style(val)
+          extra = ' row-total-cell' if is_tot else ''
+          base = td_tot if is_tot else td
+          html.append(f'<td data-colored="1" class="{cls}{extra}" style="{base}{st_c}">{val}</td>')
+        elif is_tot:
+          html.append(f'<td class="row-total-cell" style="{td_tot}">{val}</td>')
+        else:
+          html.append(f'<td style="{td}background-color:{bg} !important;">{val}</td>')
+    html.append('</tr>')
+  html.append('</tbody></table></div>')
+  return ''.join(html)
 
 
 def render_weekly_trai_tuyen_html(df):
@@ -28151,7 +28364,7 @@ if _nav == '📊 BÁO CÁO KPI':
     # ---- Tổng hợp ĐH Trái Tuyến MTD ----
     st.markdown(
         '<h4 style="color:#034ea2;font-weight:800;margin:16px 0 6px 0;">'
-        'ĐH Trái Tuyến MTD (đầu tháng → ngày BC)</h4>',
+        'ĐH Trái Tuyến theo tháng (Tháng hiện tại: đầu tháng → ngày BC)</h4>',
         unsafe_allow_html=True,
     )
     try:
@@ -28171,17 +28384,34 @@ if _nav == '📊 BÁO CÁO KPI':
       st.error('Lỗi tổng hợp ĐH Trái Tuyến MTD: ' + str(e))
       st.exception(e)
       df_trai_mtd = pd.DataFrame()
-    if df_trai_mtd is None or df_trai_mtd.empty:
-      st.warning('Chưa có dữ liệu ĐH Trái Tuyến MTD (cần file lịch VT + RPT).')
-    else:
-      st.markdown(render_weekly_trai_tuyen_html(df_trai_mtd), unsafe_allow_html=True)
-      st.download_button(
-          '📥 Tải CSV ĐH Trái Tuyến MTD',
-          data=df_trai_mtd.to_csv(index=False).encode('utf-8-sig'),
-          file_name=f'Weekly_TraiTuyen_MTD_{report_date.strftime("%Y%m%d")}.csv',
-          mime='text/csv',
-          key='dl_weekly_trai_mtd',
+    try:
+      df_trai_m = build_weekly_trai_tuyen_months(
+          df_trai_mtd, _weekly_months(sales_hist=sales_hist, df_rpt=df), report_date, filter_nv=filter_nv
       )
+    except Exception as e:
+      st.error('Lỗi ĐH Trái Tuyến theo tháng: ' + str(e))
+      df_trai_m = pd.DataFrame()
+    if df_trai_m is None or df_trai_m.empty:
+      st.warning('Chưa có dữ liệu ĐH Trái Tuyến (cần file lịch VT + RPT).')
+    else:
+      st.markdown(render_weekly_trai_tuyen_months_html(df_trai_m), unsafe_allow_html=True)
+      st.download_button(
+          '📥 Tải CSV ĐH Trái Tuyến theo tháng',
+          data=df_trai_m.to_csv(index=False).encode('utf-8-sig'),
+          file_name=f'Weekly_TraiTuyen_Thang_{report_date.strftime("%Y%m%d")}.csv',
+          mime='text/csv',
+          key='dl_weekly_trai_m',
+      )
+      try:
+        st.markdown(
+            build_weekly_trend_comments(df_trai_m, 'ĐH TRÁI TUYẾN (% ĐH TT thấp là tốt)', pct_prefix='% ĐH TT', lower_better=True),
+            unsafe_allow_html=True,
+        )
+      except Exception as _e_cmt:
+        st.caption(f'Nhận xét Trái Tuyến: {_e_cmt}')
+    if df_trai_mtd is not None and not df_trai_mtd.empty:
+      with st.expander('Chi tiết tháng hiện tại — Check DS bổ sung · LPPC BQ'):
+        st.markdown(render_weekly_trai_tuyen_html(df_trai_mtd), unsafe_allow_html=True)
 
     st.markdown(
         """
