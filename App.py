@@ -25160,14 +25160,6 @@ if _nav == '📊 BÁO CÁO KPI':
         else []
     )
 
-    if not default_sum_thu_list and report_date:
-      wday = report_date.weekday()
-      if wday in [0, 3]:
-        default_sum_thu_list = ['25']
-      elif wday in [1, 4]:
-        default_sum_thu_list = ['36']
-      elif wday in [2, 5]:
-        default_sum_thu_list = ['47']
 
     def update_sum_params():
       st.query_params['sum_thu'] = (
@@ -25188,7 +25180,7 @@ if _nav == '📊 BÁO CÁO KPI':
           '',
           thu_opts,
           default=valid_sum_thu,
-          key='sum_thu_input',
+          key='sum_thu_input', placeholder='Tất cả Thứ',
           on_change=update_sum_params,
           label_visibility='collapsed',
       )
@@ -25219,11 +25211,11 @@ if _nav == '📊 BÁO CÁO KPI':
       default_metrics = (
           [x.strip() for x in saved_metrics.split(',') if x.strip()]
           if saved_metrics
-          else metric_opts
+          else []
       )
       valid_metrics = [m for m in default_metrics if m in metric_opts]
-      if not valid_metrics:
-        valid_metrics = metric_opts
+      if len(valid_metrics) == len(metric_opts):
+        valid_metrics = []
 
       def update_metric_params():
         st.query_params['sum_metrics'] = (
@@ -25237,7 +25229,7 @@ if _nav == '📊 BÁO CÁO KPI':
           metric_opts,
           default=valid_metrics,
           format_func=lambda o: _sum_bn.title() if (_sum_bn and o == 'MBS Brand') else o,
-          key='sum_metrics_input',
+          key='sum_metrics_input', placeholder='Tất cả chỉ số',
           on_change=update_metric_params,
           label_visibility='collapsed',
       )
@@ -25249,7 +25241,7 @@ if _nav == '📊 BÁO CÁO KPI':
         if st.session_state.sum_thu_input
         else ''
     )
-    st.query_params['sum_metrics'] = ','.join(selected_metrics)
+    st.query_params['sum_metrics'] = ','.join(st.session_state.get('sum_metrics_input') or [])
 
     try:
       _tg = get_targets()
@@ -26241,9 +26233,9 @@ if _nav == '📊 BÁO CÁO KPI':
               _nhom_col_opts = ['Nhóm 1', 'Nhóm 2', 'Nhóm 3', 'Nhóm 4', 'Nhóm 5', 'Nhóm 6']
               _nhom_cols_sel = st.multiselect(
                   '', options=_nhom_col_opts,
-                  default=_nhom_col_opts,
+                  default=[],
                   key='hv_nhom_cols_display',
-                  placeholder='Chọn cột Nhóm hiển thị',
+                  placeholder='Tất cả Nhóm',
                   label_visibility='collapsed',
               )
             with _c_b:
@@ -26255,9 +26247,9 @@ if _nav == '📊 BÁO CÁO KPI':
               _metric_opts = ['Tổng KH', '% Đạt', 'Đạt NV', '% Đạt NV', 'Actual', 'Target', '% TH', 'Điểm thưởng DK']
               _metric_cols_sel = st.multiselect(
                   '', options=_metric_opts,
-                  default=_metric_opts,
+                  default=[],
                   key='hv_metric_cols_display',
-                  placeholder='Chọn cột chỉ số hiển thị',
+                  placeholder='Tất cả chỉ số',
                   label_visibility='collapsed',
               )
             # Thứ tự cột chuẩn
@@ -26268,7 +26260,7 @@ if _nav == '📊 BÁO CÁO KPI':
                 'Đạt NV', '% Đạt NV',
                 'Actual', 'Target', '% TH', 'Điểm thưởng DK',
             ]
-            _selected = set(['STT', 'Tên NVBH']) | set(_nhom_cols_sel or []) | set(_metric_cols_sel or [])
+            _selected = set(['STT', 'Tên NVBH']) | set(_nhom_cols_sel or _nhom_col_opts) | set(_metric_cols_sel or _metric_opts)
             # % Đạt gắn với Nhóm 1: nếu chọn Nhóm 1 mà không chọn % Đạt thì vẫn giữ nếu user chọn % Đạt trong metric
             _cols_show = [c for c in _order if c in _selected]
 
@@ -29030,7 +29022,7 @@ if _nav == '📊 BÁO CÁO KPI':
       # mặc định chọn sẵn ngày T-1 (nếu ngày đó có đơn); bỏ chọn = cả tháng
       _t1 = default_date_t_minus_1.strftime('%d/%m/%Y')
       miss_f_ngay = st.multiselect(
-          'miss_ngay', _miss_days, default=[_t1] if _t1 in _miss_days else [], placeholder='Tất cả ngày',
+          'miss_ngay', _miss_days, default=[], placeholder='Tất cả ngày',
           key='combo_miss_ngay_list', label_visibility='collapsed',
       )
     with f5:
@@ -30355,8 +30347,8 @@ if _nav == '🗺️ MCP VISIT':
       selected_total_cols = st.multiselect(
           'Bỏ chọn để ẩn cột:',
           total_all_cols,
-          default=default_total_cols,
-          key='mcp_total_cols_input',
+          default=[] if list(default_total_cols) == list(total_all_cols) else default_total_cols,
+          key='mcp_total_cols_input', placeholder='Tất cả cột',
       )
     st.query_params['mcp_total_cols'] = ','.join(selected_total_cols)
     if not selected_total_cols:
@@ -30415,8 +30407,8 @@ if _nav == '🗺️ MCP VISIT':
       selected_mcp_cols = st.multiselect(
           'Bỏ chọn để ẩn cột:',
           all_cols_mcp,
-          default=default_cols_mcp,
-          key='mcp_cols_input',
+          default=[] if list(default_cols_mcp) == list(all_cols_mcp) else default_cols_mcp,
+          key='mcp_cols_input', placeholder='Tất cả cột',
       )
     st.query_params['mcp_cols'] = ','.join(selected_mcp_cols)
     if not selected_mcp_cols:
@@ -30583,12 +30575,12 @@ if _nav == '📦 TRACKING MBS - CAT':
       selected_cat_cols = st.multiselect(
           'Bỏ chọn để ẩn cột:',
           all_cols_cat,
-          default=default_cols_cat,
-          key='cat_cols_input',
+          default=[] if list(default_cols_cat) == list(all_cols_cat) else default_cols_cat,
+          key='cat_cols_input', placeholder='Tất cả cột',
       )
     st.query_params['cat_cols'] = ','.join(selected_cat_cols)
 
-    render_mbs_data_table(df_f, selected_cat_cols)
+    render_mbs_data_table(df_f, selected_cat_cols or all_cols_cat)
     st.caption(f'Hiển thị: {len(df_f):,} / {len(df_cat):,} dòng')
 
     render_mbs_data_summary(df_cat_summary, 'DATA_CAT SUMMARY')
@@ -30745,12 +30737,12 @@ if _nav == BRAND_NAV:
       selected_brand_cols = st.multiselect(
           'Bỏ chọn để ẩn cột:',
           all_cols_brand,
-          default=default_cols_brand,
-          key='brand_cols_input',
+          default=[] if list(default_cols_brand) == list(all_cols_brand) else default_cols_brand,
+          key='brand_cols_input', placeholder='Tất cả cột',
       )
     st.query_params['brand_cols'] = ','.join(selected_brand_cols)
 
-    render_mbs_data_table(df_f, selected_brand_cols)
+    render_mbs_data_table(df_f, selected_brand_cols or all_cols_brand)
     st.caption(f'Hiển thị: {len(df_f):,} / {len(df_brand):,} dòng')
 
     render_mbs_data_summary(df_brand_summary, 'DATA_BRAND SUMMARY')
@@ -30902,12 +30894,12 @@ if _nav == '📋 DSKH_Combo OFF':
       selected_off_cols = st.multiselect(
           'Bỏ chọn để ẩn cột:',
           all_cols_off,
-          default=default_cols_off,
-          key='off_cols_input',
+          default=[] if list(default_cols_off) == list(all_cols_off) else default_cols_off,
+          key='off_cols_input', placeholder='Tất cả cột',
       )
     st.query_params['off_cols'] = ','.join(selected_off_cols)
 
-    render_mbs_data_table(df_off_f, selected_off_cols)
+    render_mbs_data_table(df_off_f, selected_off_cols or all_cols_off)
     st.caption(f'Hiển thị: {len(df_off_f):,} / {len(df_combo_off):,} cửa hàng')
 
 # ----- TAB DSKH_Combo ON -----
@@ -31057,12 +31049,12 @@ if _nav == '📋 DSKH_Combo ON':
       selected_on_cols = st.multiselect(
           'Bỏ chọn để ẩn cột:',
           all_cols_on,
-          default=default_cols_on,
-          key='on_cols_input',
+          default=[] if list(default_cols_on) == list(all_cols_on) else default_cols_on,
+          key='on_cols_input', placeholder='Tất cả cột',
       )
     st.query_params['on_cols'] = ','.join(selected_on_cols)
 
-    render_mbs_data_table(df_on_f, selected_on_cols)
+    render_mbs_data_table(df_on_f, selected_on_cols or all_cols_on)
     st.caption(f'Hiển thị: {len(df_on_f):,} / {len(df_combo_on):,} cửa hàng')
 
 
