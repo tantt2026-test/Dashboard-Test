@@ -25734,13 +25734,13 @@ if _nav == '📊 BÁO CÁO KPI':
           nhom_filter = st.multiselect(
               '',
               options=[1, 2, 3, 4, 5, 6],
-              default=[1, 2, 3, 4, 5, 6],
+              default=[],
               format_func=lambda x: groups[x]['name'],
-              key='mbs_cat_nhom_filter',
+              key='mbs_cat_nhom_filter', placeholder='Tất cả nhóm',
               label_visibility='collapsed',
           )
 
-      nhom_selected = _ms_value('mbs_cat_nhom_filter', [1, 2, 3, 4, 5, 6])
+      nhom_selected = (_ms_value('mbs_cat_nhom_filter', []) or [1, 2, 3, 4, 5, 6])
       if not nhom_selected:
         nhom_selected = [1, 2, 3, 4, 5, 6]
 
@@ -26070,13 +26070,13 @@ if _nav == '📊 BÁO CÁO KPI':
           st.multiselect(
               '',
               options=[1, 2, 3, 4, 5, 6],
-              default=[1, 2, 3, 4, 5, 6],
+              default=[],
               format_func=lambda x: groups[x]['name'],
-              key='mbs_brand_nhom_filter',
+              key='mbs_brand_nhom_filter', placeholder='Tất cả nhóm',
               label_visibility='collapsed',
           )
 
-      nhom_selected = _ms_value('mbs_brand_nhom_filter', [1, 2, 3, 4, 5, 6])
+      nhom_selected = (_ms_value('mbs_brand_nhom_filter', []) or [1, 2, 3, 4, 5, 6])
       if not nhom_selected:
         nhom_selected = [1, 2, 3, 4, 5, 6]
 
