@@ -29705,7 +29705,7 @@ def render_mbs_data_table(df_show, selected_cols):
             f'background-color:{bg} !important;{sh}'
         )
 
-      if '%' in str(col):
+      if '%' in str(col) and 'chỉ tiêu' not in col_lower:
         # % DS / % MTD: style màu phải thắng zebra sticky bg
         cls = color_pct_class(sval) or ''
         style = color_pct_bg(sval) or ''
@@ -29742,7 +29742,7 @@ def render_mbs_data_table(df_show, selected_cols):
         align = 'left' if any(
             x in col_lower for x in ['name', 'tên', 'sm name', 'nhóm', 'nhom', 'ch']
         ) else 'center'
-        if 'doanh số' in col_lower or 'doanhso' in col_lower.replace(' ', '') or 'điểm thưởng' in col_lower:
+        if 'doanh số' in col_lower or 'chỉ tiêu' in col_lower or 'doanhso' in col_lower.replace(' ', '') or 'điểm thưởng' in col_lower:
           align = 'right'
         if col in widths:
           key = next((k for k, w, c in freeze if c == col), None)
