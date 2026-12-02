@@ -30778,7 +30778,7 @@ if _nav == '📦 TRACKING MBS - CAT':
     df_f = filter_by_thu_multi(df_f, col_thu, f_thu)
     df_cat_summary = build_mbs_data_summary(df_f, 'CAT')
     for col in df_f.columns:
-      if 'doanh số' in col.lower() or 'doanhso' in col.lower().replace(
+      if 'doanh số' in col.lower() or 'chỉ tiêu' in col.lower() or 'doanhso' in col.lower().replace(
           ' ', ''
       ):
         df_f[col] = pd.to_numeric(df_f[col], errors='coerce').apply(
@@ -30940,7 +30940,7 @@ if _nav == BRAND_NAV:
     df_f = filter_by_thu_multi(df_f, col_thu, f_thu)
     df_brand_summary = build_mbs_data_summary(df_f, 'BRAND')
     for col in df_f.columns:
-      if 'doanh số' in col.lower() or 'doanhso' in col.lower().replace(
+      if 'doanh số' in col.lower() or 'chỉ tiêu' in col.lower() or 'doanhso' in col.lower().replace(
           ' ', ''
       ):
         df_f[col] = pd.to_numeric(df_f[col], errors='coerce').apply(
