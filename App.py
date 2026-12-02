@@ -6966,7 +6966,7 @@ def render_weekly_trai_tuyen_months_html(df):
     except Exception:
       return '', ''
     if v >= 10:
-      return ('pct-red', 'background-color:#fc8181 !important;color:#742a2a !important;font-weight:800 !important;')
+      return ('pct-red', 'background-color:#feb2b2 !important;color:#742a2a !important;font-weight:800 !important;')
     if v >= 5:
       return ('pct-red', 'background-color:#fed7d7 !important;color:#742a2a !important;font-weight:700 !important;')
     return ('pct-green', 'background-color:#c6f6d5 !important;color:#22543d !important;font-weight:700 !important;')
@@ -7060,7 +7060,7 @@ def render_weekly_trai_tuyen_html(df):
     except Exception:
       return '', ''
     if v >= 10:
-      return ('pct-red', 'background-color:#fc8181 !important;color:#742a2a !important;font-weight:800 !important;')
+      return ('pct-red', 'background-color:#feb2b2 !important;color:#742a2a !important;font-weight:800 !important;')
     if v >= 5:
       return ('pct-red', 'background-color:#fed7d7 !important;color:#742a2a !important;font-weight:700 !important;')
     return ('pct-green', 'background-color:#c6f6d5 !important;color:#22543d !important;font-weight:700 !important;')
