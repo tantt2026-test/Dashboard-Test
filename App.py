@@ -700,6 +700,7 @@ MONTH_OPTIONS = {
         'no_mbs_cat': True,
         'mbs_brand_name': 'HỘI VIÊN DOANH NHÂN MASAN – NHÃN HÀNG TRỌNG ĐIỂM',  # tên theo CV 549
         'hv_short': 'HỘI VIÊN DOANH NHÂN',
+        'mbs_menu_label': 'BÁO CÁO HỘI VIÊN',  # tên ngắn ở menu báo cáo (user chốt 03/12)
         'hv_cap': True,  # CV 549: chặn trần DS 13 SP trọng yếu (file RAW TRACKING CAP TRẦN; chưa có → file tháng trước)
         'hide_reports': ('TEA_BATTLE',),  # Kế hoạch tác chiến Trà Búp Non là báo cáo T10
         'sup': 't12',  # tab 🎁 TRACKING THƯỞNG — CV 029 / 543 / 544 / 550 / 551 / 552
@@ -24988,7 +24989,7 @@ with f2:
       if _code == 'MBS_CAT' and _cfg.get('no_mbs_cat'):
         continue
       if _code == 'MBS_BRAND' and _cfg.get('mbs_brand_name'):
-        _lab = f"BÁO CÁO {_cfg['mbs_brand_name']}"
+        _lab = _cfg.get('mbs_menu_label') or f"BÁO CÁO {_cfg['mbs_brand_name']}"
       _items.append((re.sub(r'^\d+\.\s*', '', _lab), _code))
     kpi_map = {f'{i}. {lab}': code for i, (lab, code) in enumerate(_items, 1)}
   selected_name = st.selectbox(
