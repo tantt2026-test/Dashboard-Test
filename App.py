@@ -642,6 +642,9 @@ MONTH_OPTIONS = {
         'aso_focus2_pat': r'(?=.*h[aạ]t\s*n[eê]m)(?=.*ng[oọ]t\s*thanh)(?=.*x[uư][oơ]ng\s*h[aầ]m\s*c[oô]\s*[dđ][aặ]c)(?=.*(?<!\d)(?:170|400|900)\s*g)',
         # T11: Báo Cáo ASO Trà Phúc Long (vị trí số 9) — CH phát sinh mua SP Phúc Long (không xét MOQ);
         # 20 ASO/ĐDKD
+        # User chốt 03/12/2026: T11 loại Trà Phúc Long khỏi các chỉ số KPI lương (Turnover, PC_BT, PC_ON,
+        # ASO_ALL, LPPC…); riêng báo cáo ASO Trà Phúc Long vẫn tính SP Phúc Long
+        'exclude_phuclong': True,
         'aso_pl': {'name': 'BÁO CÁO ASO TRÀ PHÚC LONG', 'moq': 0, 'target': 20},
         # T11: Báo Cáo ASO Xốt Gia Vị (vị trí số 10) — đúng mã Combo Xốt mỹ vị CHIN-SU của CV 483, CH phát sinh
         # ≥ 1 hộp là đạt ASO (thưởng CV 483 cần ≥ 2 hộp/ĐH); chỉ tiêu 15 ASO/ĐDKD
@@ -679,8 +682,9 @@ MONTH_OPTIONS = {
         'folder': 'Thang12',
         # CV 36 (T12): khóa mẫu số MCP ngày 25 tháng T-1
         'mcp_lock_day': 25,
-        # CV 36: Turnover, PC_BT, PC_ON, ASO_ALL, LPPC trừ ngành Tea = Trà Búp Non Tea 365 (Group STD SKU), KHÔNG phải Phúc Long
-        'exclude_tea365': True,
+        # CV 36: Turnover, PC_BT, PC_ON, ASO_ALL, LPPC trừ ngành Tea = Trà Phúc Long (Sub Division 'Tea');
+        # Trà Búp Non Tea 365 vẫn tính bình thường (user chốt 03/12/2026)
+        'exclude_phuclong': True,
         # CV 36: ASO_Focus Trận Xanh = tất cả SP Coffee (Sub Division 'Coffee'), MOQ từng SKU; chỉ tiêu 32% MCP (làm tròn lên)
         'aso_focus_coffee': True,
         'aso_focus_mcp_pct': 0.32,
@@ -3381,22 +3385,22 @@ def moq_ok_rows(x):
   return x[_moq_ok_lines(d).to_numpy()]
 
 
-def _is_tea365_mask(d):
-  """CV 36 (T12) 'ngành hàng Tea' = Trà Búp Non Tea 365 (Group STD SKU 'Trà Búp Non Tea 365', Sub Division
-  Refreshment Drinks) — KHÔNG phải Trà Phúc Long (Sub Division 'Tea' trên data)."""
+def _is_phuclong_mask(d):
+  """Trà Phúc Long = Sub Division 'Tea' trên data (hoặc tên SP có 'Phúc Long'). Trà Búp Non Tea 365
+  (Sub Division Refreshment Drinks) KHÔNG thuộc nhóm này."""
   m = pd.Series(False, index=d.index)
-  if 'Group STD SKU' in d.columns:
-    m |= d['Group STD SKU'].astype(str).str.contains(r'b[uú]p\s*non\s*tea\s*365', case=False, na=False, regex=True)
+  if 'Sub Division' in d.columns:
+    m |= d['Sub Division'].astype(str).str.strip().str.lower().eq('tea')
   if 'Tên sản phẩm' in d.columns:
-    m |= d['Tên sản phẩm'].astype(str).str.contains(r'tea\s*365|b[uú]p\s*non|bupnon', case=False, na=False, regex=True)
+    m |= d['Tên sản phẩm'].astype(str).str.contains(r'ph[uú]c\s*long', case=False, na=False, regex=True)
   return m
 
 
-def kpi_drop_tea365(d):
-  """Tháng có cfg 'exclude_tea365' (T12, CV 36): Turnover / PC_BT / PC_ON / ASO_ALL / LPPC bỏ dòng Tea 365."""
-  if d is None or getattr(d, 'empty', True) or not get_month_cfg().get('exclude_tea365'):
+def kpi_drop_phuclong(d):
+  """Tháng có cfg 'exclude_phuclong' (T11, T12): Turnover / PC_BT / PC_ON / ASO_ALL / LPPC bỏ dòng Trà Phúc Long."""
+  if d is None or getattr(d, 'empty', True) or not get_month_cfg().get('exclude_phuclong'):
     return d
-  return d[~_is_tea365_mask(d)]
+  return d[~_is_phuclong_mask(d)]
 
 
 def aso_coffee_moq(x):
@@ -3459,9 +3463,9 @@ def build_report(
   # Rule KPI: trừ TURNOVER, bỏ đơn của CH không có trên MCP chốt ngày khóa tháng T-1 (CH tạo mới)
   if key != 'TURNOVER' and '_mcp28' in df.columns:
     df = df[df['_mcp28'].fillna(False).astype(bool)]
-  # CV 36 (T12): PC_BT / PC_ON / ASO_ALL / LPPC trừ ngành Tea (Trà Búp Non Tea 365)
+  # T11/T12: PC_BT / PC_ON / ASO_ALL / LPPC trừ Trà Phúc Long (Tea 365 vẫn tính)
   if key in ('PC_BT', 'PC_ON', 'ASO_ALL', 'LPPC'):
-    df = kpi_drop_tea365(df)
+    df = kpi_drop_phuclong(df)
 
   if df.empty or 'date' not in df.columns:
     df_mtd = pd.DataFrame()
@@ -8066,9 +8070,9 @@ def build_turnover_report(df, report_date, turnover_targets, filter_nv=None):
     _remain_days = 0
   df_mtd = df[df['date'] >= date(report_date.year, report_date.month, 1)].copy()
   df_today = df[df['date'] == report_date].copy()
-  # CV 36 (T12): Turnover trừ ngành Tea (Trà Búp Non Tea 365)
-  df_mtd = kpi_drop_tea365(df_mtd)
-  df_today = kpi_drop_tea365(df_today)
+  # T11/T12: Turnover trừ Trà Phúc Long (Tea 365 vẫn tính)
+  df_mtd = kpi_drop_phuclong(df_mtd)
+  df_today = kpi_drop_phuclong(df_today)
 
   if nv_selected(filter_nv):
     df_mtd = filter_df_by_nv(df_mtd, 'Tên NVBH', filter_nv)
@@ -9013,7 +9017,7 @@ def build_kpi_vip_matrix(df, mcp_df, report_date, kpi_type='PC_BT', filter_nv=No
     # TOTAL: giữ cả OFF + ON
 
   if kpi_type in ('PC_BT', 'LPPC'):
-    d = kpi_drop_tea365(d)
+    d = kpi_drop_phuclong(d)
   cfg = get_month_cfg()
   if kpi_type == 'ASO_FOCUS' and not d.empty:
     # T11: aso_focus_both = CH phải mua ĐỦ các nhóm SP Tết (đúng rule bảng KPI chính)
@@ -15404,7 +15408,7 @@ def build_muc_tieu_ngay(
           na=False,
       )
       x = x[~is_ex]
-      x = kpi_drop_tea365(x)
+      x = kpi_drop_phuclong(x)
       if x.empty:
         return 0.0
       order_moq = count_moq_lines_per_order(x)
@@ -16790,7 +16794,7 @@ def build_performance_report(
             na=False,
         )
         _d = _d[~_ex]
-        _d = kpi_drop_tea365(_d)
+        _d = kpi_drop_phuclong(_d)
         if not _d.empty:
           order_moq = count_moq_lines_per_order(_d)
           ok = order_moq[order_moq['n_moq_lines'] >= 1]
@@ -16931,7 +16935,7 @@ def build_performance_report(
             'cao bồi|cao boi|hotdog|thịt viên|chân gà', na=False,
         )
         _dm = _dm[~_ex]
-        _dm = kpi_drop_tea365(_dm)
+        _dm = kpi_drop_phuclong(_dm)
         if not _dm.empty:
           _om = count_moq_lines_per_order(_dm)
           _ok = _om[_om['n_moq_lines'] >= 1]
@@ -26805,7 +26809,7 @@ if _nav == '📊 BÁO CÁO KPI':
           help='Tắt: MTD = ngày BC | Bật: MTD = luỹ kế 01 → ngày BC',
       )
       df_vip_ds = build_turnover_vip_ds(
-          kpi_drop_tea365(df), mcp, report_date,  # T12: trừ Tea365 như bảng Turnover filter_nv=filter_nv, full_month=bool(_fm_to),
+          kpi_drop_phuclong(df), mcp, report_date,  # T11/T12: trừ Trà Phúc Long như bảng Turnover filter_nv=filter_nv, full_month=bool(_fm_to),
           turnover_targets=turnover_targets,
       )
       if df_vip_ds is not None and not df_vip_ds.empty:
