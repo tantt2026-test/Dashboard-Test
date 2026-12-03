@@ -687,7 +687,11 @@ MONTH_OPTIONS = {
         'exclude_phuclong': True,
         # CV 36: ASO_Focus Trận Xanh = tất cả SP Coffee (Sub Division 'Coffee'), MOQ từng SKU; chỉ tiêu 32% MCP (làm tròn lên)
         'aso_focus_coffee': True,
-        'aso_focus_mcp_pct': 0.32,
+        # CV 41 (02/12, áp dụng T12): tập KH = MCP L1 OFF (bỏ ON); chỉ tiêu 49% MCP L1 OFF (cũ 32% MCP OFF+ON).
+        # File Target_KPI T12 vẫn theo rule cũ (khớp 1/15 NV) → luôn dùng số tự tính (user chốt 03/12)
+        'aso_focus_mcp_pct': 0.49,
+        'aso_focus_off_only': True,
+        'aso_focus_tgt_calc': True,
         'aso_focus_pat': r'',
         'aso_focus_name': 'ASO_Focus - Trận Xanh (Coffee các loại)',
         'aso_focus_short': 'Coffee',
@@ -778,7 +782,7 @@ MONTH_OPTIONS = {
             'PC_BT': '100%: 2.400.000đ',
             'LPPC': 'Mức 1 (4,3): 1.980.000đ | Mức 2 (4,7): 2.200.000đ',
             'ASO_ALL': '100%: 1.100.000đ',
-            'ASO_FOCUS': '90%: 880.000đ | 100%: 1.100.000đ (Coffee các loại – 32% MCP)',
+            'ASO_FOCUS': '90%: 880.000đ | 100%: 1.100.000đ (Coffee các loại – 49% MCP L1 OFF)',
             'ASO_FOCUS_2': '90%: 720.000đ | 100%: 900.000đ (Tea365 lài vị chanh)',
             'PC_ON': '100%: 1.500.000đ',
             'LPPC_MEAT': '100%: 400.000đ',
@@ -3430,6 +3434,9 @@ def aso_coffee_moq(x):
   if x is None or x.empty or 'Sub Division' not in x.columns:
     return pd.DataFrame()
   c = x[x['Sub Division'].astype(str).str.strip().str.lower().eq('coffee')]
+  # CV 41 (T12): chỉ tính CH kênh L1 OFF
+  if get_month_cfg().get('aso_focus_off_only') and 'L1' in c.columns:
+    c = c[c['L1'].astype(str).str.contains('Off', case=False, na=False)]
   return moq_ok_rows(c) if not c.empty else c
 
 
@@ -3877,9 +3884,13 @@ def build_report(
     if _pct and mcp_df is not None and not mcp_df.empty:
       _c_nv = find_col(mcp_df, ['SM Code', 'Mã NVBH', 'SM code'])
       _c_ma = find_col(mcp_df, ['Outlet_code', 'Outlet Code', 'Mã CH'])
+      _c_l1 = find_col(mcp_df, ['L1', 'Channel'])
+      _mcp_b = mcp_df
+      if cfg.get('aso_focus_off_only') and _c_l1:
+        _mcp_b = mcp_df[mcp_df[_c_l1].astype(str).str.contains('Off', case=False, na=False)]
       if _c_nv and _c_ma:
-        _n = (mcp_df.assign(_k=mcp_df[_c_nv].astype(str).str.strip(),
-                            _m=mcp_df[_c_ma].astype(str).str.strip().str.replace(r'\.0$', '', regex=True))
+        _n = (_mcp_b.assign(_k=_mcp_b[_c_nv].astype(str).str.strip(),
+                            _m=_mcp_b[_c_ma].astype(str).str.strip().str.replace(r'\.0$', '', regex=True))
               .groupby('_k')['_m'].nunique())
         import math
         _af_mcp_tgt = {k: int(math.ceil(v * float(_pct) - 1e-9)) for k, v in _n.items()}
@@ -4102,7 +4113,7 @@ def build_report(
       # ASO_Focus cho NV thì mới tự tính (làm tròn lên 32% MCP)
       if key == 'ASO_FOCUS' and _af_mcp_tgt is not None:
         _tf = pd.to_numeric(targets.get(sm, {}).get(key), errors='coerce')
-        if pd.isna(_tf) or float(_tf) <= 0:
+        if get_month_cfg().get('aso_focus_tgt_calc') or pd.isna(_tf) or float(_tf) <= 0:
           tgt = _af_mcp_tgt.get(str(sm).strip(), 0)
     raw_m = mtd.get(sm, 0)
     raw_n = ngay.get(sm, 0)
@@ -8846,7 +8857,8 @@ def build_kpi_vip_matrix(df, mcp_df, report_date, kpi_type='PC_BT', filter_nv=No
       mcp_df, filter_nv, channel=_ch
   )
   # T12 Trận Xanh (user chốt 01/12): thêm nhóm 'Kênh ON' (CH MCP ON) → CT Total = Total MCP (OFF + ON)
-  _aso_on = (kpi_type == 'ASO_FOCUS' and bool(get_month_cfg().get('aso_focus_coffee')))
+  _aso_on = (kpi_type == 'ASO_FOCUS' and bool(get_month_cfg().get('aso_focus_coffee'))
+             and not get_month_cfg().get('aso_focus_off_only'))  # CV 41: chỉ MCP L1 OFF
   if _aso_on:
     _g_on, _m_on, _nv_on, _nvma_on, _, _ = _vip_base_maps(mcp_df, filter_nv, channel='ON')
     groups = tuple(groups) + ('Kênh ON',)
