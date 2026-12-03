@@ -10,7 +10,7 @@ List<Map<String, dynamic>> _walk(List items) {
   final out = <Map<String, dynamic>>[];
   for (final it in items.cast<Map<String, dynamic>>()) {
     out.add(it);
-    if (it['t'] == 'box') out.addAll(_walk(it['ch'] as List));
+    if (it['t'] == 'box' || it['t'] == 'exp') out.addAll(_walk(it['ch'] as List)); // bảng trong mục mở rộng (app vẫn hiện)
   }
   return out;
 }
