@@ -2266,8 +2266,12 @@ def build_mcp_nv_summary(
     report_date=None,
     df_perf_raw=None,
     df_rpt=None,
+    outlet_filter=False,
 ):
   """Tổng hợp theo NV.
+
+  outlet_filter=True (đang lọc Mã KH / Tên KH): chỉ hiện NV có CH khớp; Chỉ tiêu = chỉ tiêu
+  của chính các CH đó (TARGETACTUAL BY OUTLET), không chia theo tỷ trọng MTD (CH chưa bán → 0).
 
   Chỉ tiêu (TARGETACTUAL):
     Sub Division  → SUB DIV
@@ -2636,13 +2640,30 @@ def build_mcp_nv_summary(
     else:
       nvs = [n for n in nvs if n == _norm_nv(filter_nv)]
 
+  # Lọc Mã KH / Tên KH: chỉ tiêu theo CH (TARGETACTUAL BY OUTLET) — chỉ khi không lọc SP
+  # (chỉ tiêu CH là tổng mọi ngành hàng)
+  outlet_ct = None
+  if outlet_filter:
+    nvs = [n for n in nvs if mcp_cnt.get(n, 0)]
+    if not (f_sub or f_grp or f_sp):
+      try:
+        _otg = _load_outlet_target_map_x1000()
+      except Exception:
+        _otg = {}
+      if _otg:
+        outlet_ct = {}
+        for _nv, _g in mcp.groupby('_nv'):
+          outlet_ct[_nv] = float(sum(float(_otg.get(m, 0) or 0) for m in set(_g['_ma'])))
+
   rows = []
   for nv in nvs:
     ct = float(target_map.get(nv, 0) or 0)
     mtd = float(mtd_map.get(nv, 0) or 0)
     mtd_full = float(mtd_full_map.get(nv, 0) or 0)
+    if outlet_ct is not None:
+      ct = outlet_ct.get(nv, 0.0)
     # Khi lọc nhóm KH (VIP/L1/…): scale chỉ tiêu theo tỷ trọng MTD nhóm / MTD full
-    if mtd_full > 0 and abs(mtd_full - mtd) > 1:
+    elif mtd_full > 0 and abs(mtd_full - mtd) > 1:
       ct = ct * (mtd / mtd_full)
     elif mtd_full > 0 and mtd == 0:
       ct = 0.0
@@ -30384,6 +30405,7 @@ if _nav == '🗺️ MCP VISIT':
           report_date=report_date,
           df_perf_raw=_perf_raw,
           df_rpt=df,
+          outlet_filter=bool(str(f_ma or '').strip() or str(f_ten or '').strip()),
       )
     except Exception as e:
       df_nv_sum = pd.DataFrame()
@@ -30400,8 +30422,10 @@ if _nav == '🗺️ MCP VISIT':
       st.markdown(render_mcp_nv_summary_html(df_nv_sum), unsafe_allow_html=True)
       st.caption(
           f'Hiển thị: {len(df_nv_sum):,} nhân viên | '
-          f'Chỉ tiêu theo Performance'
-          + (' (lọc Sub/Group/SP)' if (f_sub or f_grp or f_sp) else ' (full)')
+          + ('Chỉ tiêu theo CH đang lọc (TARGETACTUAL BY OUTLET)'
+             if (str(f_ma or '').strip() or str(f_ten or '').strip()) and not (f_sub or f_grp or f_sp)
+             else 'Chỉ tiêu theo Performance'
+             + (' (lọc Sub/Group/SP)' if (f_sub or f_grp or f_sp) else ' (full)'))
       )
 
     # ===== BẢNG 1: MCP gốc — DS MTD theo điều kiện lọc SP (nếu có) =====
