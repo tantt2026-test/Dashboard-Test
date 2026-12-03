@@ -705,6 +705,7 @@ MONTH_OPTIONS = {
         'mbs_brand_name': 'HỘI VIÊN DOANH NHÂN MASAN – NHÃN HÀNG TRỌNG ĐIỂM',  # tên theo CV 549
         'hv_short': 'HỘI VIÊN DOANH NHÂN',
         'mbs_menu_label': 'BÁO CÁO HỘI VIÊN',  # tên ngắn ở menu báo cáo (user chốt 03/12)
+        'mbs_tab_label': 'BÁO CÁO HỘI VIÊN',  # tên ngắn ở mục Các tab khác (user chốt 03/12)
         'hv_cap': True,  # CV 549: chặn trần DS 13 SP trọng yếu (file RAW TRACKING CAP TRẦN; chưa có → file tháng trước)
         'hide_reports': ('TEA_BATTLE',),  # Kế hoạch tác chiến Trà Búp Non là báo cáo T10
         'sup': 't12',  # tab 🎁 TRACKING THƯỞNG — CV 029 / 543 / 544 / 550 / 551 / 552
@@ -25210,6 +25211,8 @@ BRAND_NAV = '🏷️ TRACKING MBS - BRAND'
 _mbs_bn = get_month_cfg().get('mbs_brand_name')
 if _mbs_bn:
   BRAND_NAV = f'🏷️ TRACKING {_mbs_bn}'  # T11: Hội Viên Tết 2027
+if get_month_cfg().get('mbs_tab_label'):
+  BRAND_NAV = f"🏷️ {get_month_cfg()['mbs_tab_label']}"  # T12: tên ngắn
 _nav_opts = [
     '📊 BÁO CÁO KPI',
     '🗺️ MCP VISIT',
@@ -25226,7 +25229,7 @@ if get_month_cfg().get('sup'):
 _cur_nav = st.session_state.get('main_nav_section')
 if _cur_nav is not None and _cur_nav not in _nav_opts:
   st.session_state['main_nav_section'] = (
-      BRAND_NAV if str(_cur_nav).startswith('🏷️ TRACKING') else _nav_opts[0])
+      BRAND_NAV if str(_cur_nav).startswith('🏷️') else _nav_opts[0])
 _nav = st.radio(
     'Section', _nav_opts, horizontal=True,
     key='main_nav_section', label_visibility='collapsed',

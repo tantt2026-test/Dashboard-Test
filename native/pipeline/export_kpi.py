@@ -200,8 +200,8 @@ def plan_month(app_path, mk, now_utc):
     reports = [(code, label, NAV_KPI) for label, code in ns['kpi_map'].items()]
     # các tab còn lại (giai đoạn cuối): MCP VISIT, TRACKING MBS CAT/BRAND, DSKH Combo OFF/ON
     for nav in ns.get('_nav_opts') or []:
-        code = TAB_CODES.get(nav) or ('TAB_BRAND' if nav.startswith('🏷️ TRACKING') else None)
-        if code:  # T11: tab Brand đổi tên '🏷️ TRACKING HỘI VIÊN TẾT 2027'
+        code = TAB_CODES.get(nav) or ('TAB_BRAND' if nav.startswith('🏷️') else None)
+        if code:  # T11: tab Brand đổi tên '🏷️ TRACKING HỘI VIÊN TẾT 2027'; T12: '🏷️ BÁO CÁO HỘI VIÊN'
             reports.append((code, nav, nav))
         elif nav in SUP_NAVS:
             reports += [(c, lab, nav) for c, lab in ns.get('SUP_PROGRAMS') or []]
