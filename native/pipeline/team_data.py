@@ -88,11 +88,14 @@ def _read_raw(p):
 def combine_xlsx(pa, pb, out):
     a = _read_raw(pa)
     b = _read_raw(pb)
-    h = _header_row(a, b) if a.shape[1] == b.shape[1] else None
+    # 1 team có thể thêm cột ở CUỐI (vd Target_KPI T12 Vy có thêm 'NOTES') → so phần cột chung;
+    # ghép theo khuôn file A (B thừa cột cuối thì bỏ, B thiếu thì để trống)
+    w = min(a.shape[1], b.shape[1])
+    h = _header_row(a.iloc[:, :w], b.iloc[:, :w])
     if h is None:
         shutil.copyfile(pa, out)  # khác mẫu → không ghép được, giữ bản A
         return False
-    body_b = b.iloc[h + 1:]
+    body_b = b.iloc[h + 1:, :a.shape[1]]
     body_b = body_b[body_b.notna().any(axis=1)]
     _write_xlsx(pd.concat([a, body_b], ignore_index=True), out)
     return True

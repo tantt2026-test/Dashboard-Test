@@ -1438,7 +1438,7 @@ def _get_targets_m(month_key):
   if not os.path.exists(_get_kpi_path()):
     return {}
   try:
-    kpi = pd.read_excel(_get_kpi_path(), header=None).iloc[2:]
+    kpi = pd.read_excel(_get_kpi_path(), header=None).iloc[2:, :16]  # file Sup có thể thêm cột (vd NOTES) → chỉ lấy 16 cột chuẩn
     kpi.columns = [
         'Region',
         'Month',
@@ -1507,7 +1507,7 @@ def _get_turnover_targets_m(month_key):
   if not os.path.exists(_get_kpi_path()):
     return {}
   try:
-    kpi = pd.read_excel(_get_kpi_path(), header=None).iloc[2:]
+    kpi = pd.read_excel(_get_kpi_path(), header=None).iloc[2:, :16]
     kpi.columns = [
         'Region',
         'Month',
@@ -1562,7 +1562,7 @@ def get_turnover_targets_by_name(month_label=None):
   if not path or not os.path.exists(path):
     return {}
   try:
-    kpi = pd.read_excel(path, header=None).iloc[2:]
+    kpi = pd.read_excel(path, header=None).iloc[2:, :16]
     kpi.columns = [
         'Region', 'Month', 'Ship to', 'Distributor', 'SUP',
         'SM pos', 'SM code', 'SM name', 'Saleteam',
@@ -1687,7 +1687,7 @@ def _get_all_sm_roster_m(month_key):
   roster = {}
   if os.path.exists(_get_kpi_path()):
     try:
-      kpi = pd.read_excel(_get_kpi_path(), header=None).iloc[2:]
+      kpi = pd.read_excel(_get_kpi_path(), header=None).iloc[2:, :16]
       kpi.columns = [
           'Region', 'Month', 'Ship to', 'Distributor', 'SUP', 'SM pos',
           'SM code', 'SM name', 'Saleteam', 'KPI type', 'KPI Name',
