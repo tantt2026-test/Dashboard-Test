@@ -688,8 +688,10 @@ MONTH_OPTIONS = {
         # CV 36: ASO_Focus Trận Xanh = tất cả SP Coffee (Sub Division 'Coffee'), MOQ từng SKU; chỉ tiêu 32% MCP (làm tròn lên)
         'aso_focus_coffee': True,
         # CV 41 (02/12, áp dụng T12): tập KH = MCP L1 OFF (bỏ ON); chỉ tiêu 49% MCP L1 OFF (cũ 32% MCP OFF+ON).
-        # File Target_KPI T12 vẫn theo rule cũ (khớp 1/15 NV) → luôn dùng số tự tính (user chốt 03/12)
+        # Chỉ tiêu TẠM (user chốt 03/12): file Target_KPI còn theo rule cũ (32% MCP OFF+ON) → dùng số tự tính
+        # 49% MCP L1 OFF; khi file có chỉ tiêu mới (gần 49% OFF hơn 32% cũ) → tự quay về dùng file
         'aso_focus_mcp_pct': 0.49,
+        'aso_focus_mcp_pct_old': 0.32,
         'aso_focus_off_only': True,
         'aso_focus_tgt_calc': True,
         'aso_focus_pat': r'',
@@ -3484,6 +3486,7 @@ def build_report(
   mcp_off_tgt, mcp_on_tgt = {}, {}
   mtd_off = ngay_off = mtd_on = ngay_on = pd.Series(dtype=float)
   _af_done = {}  # ASO Focus: {Mã NVBH: set Mã CH đạt Outlet Focus MTD}
+  _af_use_calc = False
   _af_mcp_tgt = None  # T12 (CV 36): chỉ tiêu ASO_Focus = làm tròn lên (32% × số CH trên MCP chốt ngày khóa)
   _aso_ds = None  # ASO Phúc Long / Xốt Gia Vị: Doanh Số MTD các SP của báo cáo theo NV (thay cột Bình quân ngày)
 
@@ -3894,6 +3897,23 @@ def build_report(
               .groupby('_k')['_m'].nunique())
         import math
         _af_mcp_tgt = {k: int(math.ceil(v * float(_pct) - 1e-9)) for k, v in _n.items()}
+        # Chỉ tiêu tạm: file Target_KPI còn theo rule cũ → dùng số tự tính; file đã cập nhật → dùng file
+        _af_use_calc = False
+        _pct_old = cfg.get('aso_focus_mcp_pct_old')
+        if cfg.get('aso_focus_tgt_calc') and _pct_old:
+          _n_all = (mcp_df.assign(_k=mcp_df[_c_nv].astype(str).str.strip(),
+                                  _m=mcp_df[_c_ma].astype(str).str.strip().str.replace(r'\.0$', '', regex=True))
+                    .groupby('_k')['_m'].nunique())
+          _d_new = _d_old = 0.0
+          _cnt = 0
+          for _k, _v in _n_all.items():
+            _tf = pd.to_numeric((targets or {}).get(_k, {}).get('ASO_FOCUS'), errors='coerce')
+            if pd.isna(_tf) or float(_tf) <= 0:
+              continue
+            _cnt += 1
+            _d_new += abs(float(_tf) - _af_mcp_tgt.get(_k, 0))
+            _d_old += abs(float(_tf) - math.ceil(_v * float(_pct_old) - 1e-9))
+          _af_use_calc = (_cnt == 0) or (_d_old < _d_new)
     _both = cfg.get('aso_focus_both')
     if cfg.get('aso_focus_coffee'):
       # CV 36 (T12): CH có ≥1 dòng SP Coffee đạt MOQ trong tháng; ngày = ngày CH lần đầu đạt
@@ -4113,7 +4133,7 @@ def build_report(
       # ASO_Focus cho NV thì mới tự tính (làm tròn lên 32% MCP)
       if key == 'ASO_FOCUS' and _af_mcp_tgt is not None:
         _tf = pd.to_numeric(targets.get(sm, {}).get(key), errors='coerce')
-        if get_month_cfg().get('aso_focus_tgt_calc') or pd.isna(_tf) or float(_tf) <= 0:
+        if _af_use_calc or pd.isna(_tf) or float(_tf) <= 0:
           tgt = _af_mcp_tgt.get(str(sm).strip(), 0)
     raw_m = mtd.get(sm, 0)
     raw_n = ngay.get(sm, 0)
