@@ -21,4 +21,5 @@ TREE=$(git write-tree)
 C=$(git commit-tree "$TREE" -m "$MSG")
 git push -q -f "$URL" "$C:refs/heads/reports"
 echo "Đã publish: $(du -sh "$DIR" | cut -f1)"
-rm -rf "$(dirname "$GIT_DIR")"
+# dọn tạm: lỗi "Directory not empty" (git còn ghi nền) không được đánh hỏng lượt đã publish xong
+rm -rf "$(dirname "$GIT_DIR")" 2>/dev/null || true
