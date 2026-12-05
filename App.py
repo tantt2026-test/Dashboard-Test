@@ -15468,9 +15468,10 @@ def _search_cap_map():
   """Cap trần 13 SP trọng yếu (CV 549) từng KH tháng đang xem: {KH: [[Mã STD, CT, Cap, DS MTD], ...]} (nghìn đồng)
   + tên SP. Trần = cột Cap của file trần; KH/SP không có trong file → trần = MOQ."""
   try:
-    if not get_month_cfg().get('hv_cap'):
-      return {}, {}
     p, _old = _hv_cap_file_path()
+    # tháng chưa áp dụng chặn trần (vd T11) vẫn xem được nếu có file trần của chính tháng đó
+    if not get_month_cfg().get('hv_cap') and (not p or _old):
+      return {}, {}
     caps = _hv_cap_table(p, os.path.getmtime(p)) if p else {}
     cts, names = hv_cap_rows(p, os.path.getmtime(p)) if p else ({}, {})
     ds = hv_key_sku_ds(get_month_key())
