@@ -15421,11 +15421,12 @@ def _prev_month_key():
 
 
 def _search_hv_prev():
-  """Hội viên tháng T-1 (cùng cách tính tab Báo Cáo Hội Viên của tháng đó, tới cuối tháng)."""
+  """Tháng T-1 (tới cuối tháng): Hội viên (cùng cách tính tab Báo Cáo Hội Viên của tháng đó) + Combo.
+  Trả (hv, nhãn tháng, combo KH, combo NV)."""
   global _MONTH_KEY_OVERRIDE
   pk, pend = _prev_month_key()
   if not pk:
-    return {}, ''
+    return {}, '', {}, {}
   _old = _MONTH_KEY_OVERRIDE
   _MONTH_KEY_OVERRIDE = pk
   try:
@@ -15439,9 +15440,17 @@ def _search_hv_prev():
         pend = min(pend, max(_d['date'].dropna()))
     except Exception:
       pass
-    return _search_hv_map(_mcp, pend), f'T{pend.month}'
+    try:
+      hv = _search_hv_map(_mcp, pend)
+    except Exception:
+      hv = {}
+    try:
+      ck, cn = _search_combo(_d, _mcp, pend)
+    except Exception:
+      ck, cn = {}, {}
+    return hv, f'T{pend.month}', ck, cn
   except Exception:
-    return {}, ''
+    return {}, '', {}, {}
   finally:
     _MONTH_KEY_OVERRIDE = _old
     try:
@@ -15613,12 +15622,12 @@ def build_search_index(df_rpt, mcp_df, report_date):
       nvs[it['nv']] = {'n': it['nv'], 'a': [0] * len(months), 't': [0] * len(months), 'cat': {}, 'noperf': 1}
   # --- Hội viên (tháng T + T-1) & Combo
   hv_t = _search_hv_map(mcp_df, report_date)
-  hv_p, hv_pl = _search_hv_prev()
+  hv_p, hv_pl, cb_kh1, cb_nv1 = _search_hv_prev()
   cb_kh, cb_nv = _search_combo(df_rpt, mcp_df, report_date)
   _known = {it['c'] for it in kh}
-  for k in set(hv_t) | set(cb_kh):
+  for k in set(hv_t) | set(cb_kh) | set(cb_kh1):
     if k and k not in _known:
-      src = hv_t.get(k) or cb_kh.get(k) or {}
+      src = hv_t.get(k) or cb_kh.get(k) or cb_kh1.get(k) or {}
       kh.append({'c': k, 'n': '', 'nv': src.get('nv', ''), 'ad': '', 'l1': '', 'ty': '', 'th': '', 'mcp': 0,
                  'a': [0.0] * len(months), 'rr': 0.0, 'cat': {}, 'br': {}})
       _known.add(k)
@@ -15629,20 +15638,26 @@ def build_search_index(df_rpt, mcp_df, report_date):
       it['hvp'] = hv_p[it['c']]
     if it['c'] in cb_kh:
       it['cb'] = cb_kh[it['c']]
+    if it['c'] in cb_kh1:
+      it['cb1'] = cb_kh1[it['c']]
   for n, v in cb_nv.items():
     if n in nvs:
       nvs[n]['cb'] = v
+  for n, v in cb_nv1.items():
+    if n in nvs:
+      nvs[n]['cb1'] = v
   cbp = []  # tên CT Combo lưu 1 lần: [nhóm, tên]; KH trỏ [chỉ số, trạng thái]
   for it in kh:
-    cb = it.get('cb')
-    if not cb:
-      continue
-    ps = []
-    for grp, nm, st_ in cb.get('p', []):
-      if [grp, nm] not in cbp:
-        cbp.append([grp, nm])
-      ps.append([cbp.index([grp, nm]), st_])
-    cb['p'] = ps
+    for _ck in ('cb', 'cb1'):
+      cb = it.get(_ck)
+      if not cb:
+        continue
+      ps = []
+      for grp, nm, st_ in cb.get('p', []):
+        if [grp, nm] not in cbp:
+          cbp.append([grp, nm])
+        ps.append([cbp.index([grp, nm]), st_])
+      cb['p'] = ps
   # gọn JSON: số tiền theo nghìn đồng ('u': 1000), bỏ nhãn hàng = 0 (chỉ hàng KM)
   def _k(v):
     return int(round(float(v) / 1000.0))

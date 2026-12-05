@@ -174,7 +174,8 @@ const _groupBg = {
 /// Chữ màu mang nghĩa (đỏ/xanh/tím) giữ lại; màu chữ khác dùng màu chuẩn.
 Color? _semanticFg(Object? v) {
   final c = (v as String?)?.toLowerCase();
-  const keep = {'#e53e3e', '#c53030', '#742a2a', '#22543d', '#38a169', '#2f855a', '#553c9a', '#805ad5', '#dd6b20'};
+  const keep = {'#e53e3e', '#c53030', '#742a2a', '#22543d', '#38a169', '#2f855a', '#553c9a', '#805ad5', '#dd6b20',
+    '#319795', '#3182ce', '#5a67d8'}; // + màu nhóm Hội viên B / C / D
   return c != null && keep.contains(c) ? hexColor(c) : null;
 }
 
