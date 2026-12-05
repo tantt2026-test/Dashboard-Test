@@ -15338,6 +15338,9 @@ _HV_TOT = ('background-color:#1a365d !important;color:#ffffff !important;font-we
            'border:1px solid #2b6cb0 !important;padding:5px 6px;font-size:12px;')
 
 
+_HV_PCT_FG = {'#c6f6d5': '#22543d', '#fefcbf': '#744210', '#fed7d7': '#c53030'}
+
+
 def _hv_table(head_html, body_rows, tot_row=None):
   """body_rows / tot_row: list các ô (text, align, bg|None, bold)."""
   h = ['<div style="overflow-x:auto;-webkit-overflow-scrolling:touch;">',
@@ -15349,7 +15352,8 @@ def _hv_table(head_html, body_rows, tot_row=None):
     h.append('<tr>')
     for cell in cells:
       txt, al, bg, b = cell[:4]
-      fg = cell[4] if len(cell) > 4 else None
+      # ô % (nền nhạt đỏ/vàng/xanh) luôn có màu chữ đậm cùng tông → Dark mode trên app không bị chữ sáng trên nền sáng
+      fg = cell[4] if len(cell) > 4 else _HV_PCT_FG.get(bg)
       h.append(f'<td style="{_HV_TD}text-align:{al} !important;background-color:{bg or zebra} !important;'
                f'{"font-weight:700;" if b else ""}{f"color:{fg} !important;" if fg else ""}">{txt}</td>')
     h.append('</tr>')
