@@ -32658,7 +32658,7 @@ def _sup_note(thuong, muc, ket_qua, luu_y=None):
 # ---------- 🎁 TRACKING THƯỞNG T12/2026 — CV 029 (Bia) · 550 (HPC / Meat) · 543 · 551 · 552 (Trưng bày) · 544 (Thắp lửa xuân) ----------
 SUP12_TONG = '🏆 ĐDKD · Tổng hợp thưởng T12'
 SUP12_HPC = '🧴 ĐDKD · Thưởng đầu thùng Hóa mỹ phẩm (CV 550)'
-SUP12_MEAT = '🌭 ĐDKD · Thưởng ASO Thịt chế biến (CV 550)'
+SUP12_MEAT = '🌭 ĐDKD · Thưởng ASO Thịt chế biến (CV 550 · 557)'
 SUP12_BIA = '🍺 ĐDKD · Thưởng đầu thùng Bia (CV 029)'
 SUP12_TB = '🖼️ ĐDKD · Thưởng Trưng bày (CV 543 · 551 · 552)'
 SUP12_TLX = '🧧 ĐDKD · Thắp lửa xuân – CH đổi phiếu (CV 544)'
@@ -32715,7 +32715,7 @@ def sup12_calc_hpc(d, d_all):
 
 
 def sup12_calc_meat(d):
-  """CV 550 mục 2: ĐDKD ≥95% chỉ tiêu lương Meat & ASO Meat (đơn ≥100.000đ, trừ Snack da heo mắm tỏi):
+  """CV 550 mục 2 (CV 557 điều chỉnh 04/12: 95% → 90%): ĐDKD ≥90% chỉ tiêu lương Meat & ASO Meat (đơn ≥100.000đ, trừ Snack da heo mắm tỏi):
   40–<60 ASO 10k/ASO · 60–<80 20k/ASO · ≥80 30k/ASO, tối đa 2.340.000đ."""
   tg = _sup_targets('Processed Meats')
   m = d[d['_sub'] == 'Processed Meats'] if not d.empty else d
@@ -32733,7 +32733,7 @@ def sup12_calc_meat(d):
     t, a, k = float(tg.get(n, 0)), float(act.get(n, 0)), int(aso.get(n, 0))
     p = _sup_pct(a, t)
     rate = 0
-    if p >= 95 and t > 0:
+    if p >= 90 and t > 0:  # CV 557 (04/12/2026): hạ từ 95% xuống 90% chỉ tiêu lương đầu tháng
       rate = 30000 if k >= 80 else (20000 if k >= 60 else (10000 if k >= 40 else 0))
     rows.append({'Tên NVBH': n, 'Chỉ tiêu Meat': t, 'Thực đạt Meat': a, '% đạt': p, 'ASO Meat': k,
                  'Thiếu (tối thiểu 40)': max(0, 40 - k),
@@ -32916,8 +32916,8 @@ def render_sup12(_prog, _d, _d_all):
 
   elif _prog == SUP12_MEAT:
     _t, _det = sup12_calc_meat(_d)
-    _sup_note('Thưởng ASO ngành Thịt chế biến — trừ Snack da heo Ponnie mắm tỏi 27gr (CV 550 · Mục 2)',
-              'ĐDKD đạt ≥95% chỉ tiêu lương Meat: 40–<60 ASO 10.000đ/ASO · 60–<80 ASO 20.000đ/ASO · '
+    _sup_note('Thưởng ASO ngành Thịt chế biến — trừ Snack da heo Ponnie mắm tỏi 27gr (CV 550 · Mục 2 · CV 557 điều chỉnh)',
+              'ĐDKD đạt ≥90% chỉ tiêu lương Meat (đầu tháng; CV 557 hạ từ 95%): 40–<60 ASO 10.000đ/ASO · 60–<80 ASO 20.000đ/ASO · '
               '≥80 ASO 30.000đ/ASO — ASO = CH có đơn Meat ≥100.000đ — tối đa 2.340.000đ/ĐDKD',
               f'team {int(_t["ASO Meat"].sum()) if not _t.empty else 0} ASO, '
               f'{int((_t["Thưởng"] > 0).sum()) if not _t.empty else 0}/{len(_t)} ĐDKD có thưởng → '
