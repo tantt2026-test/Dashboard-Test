@@ -15934,13 +15934,17 @@ def _hv_table(head_html, body_rows, tot_row=None, fz_w=None):
   return ''.join(h)
 
 
-def _hv_th(txt, color=None, colspan=1, rowspan=1):
-  st_ = _HV_TH + (f'background-color:{color} !important;' if color else '')
+def _hv_th(txt, color=None, colspan=1, rowspan=1, fz=''):
+  st_ = (fz + 'z-index:3;' if fz else '') + _HV_TH + (f'background-color:{color} !important;' if color else '')
   return f'<th colspan="{colspan}" rowspan="{rowspan}" style="{st_}">{txt}</th>'
 
 
+HV_SUM_FZ_W = [120]   # bảng 1: cố định cột Nhóm target
+HV_NV_FZ_W = [170]    # bảng 2: cố định cột Tên NVBH
+
+
 def render_hv_band_summary_html(d, tg):
-  head = ('<tr>' + _hv_th('Nhóm target', rowspan=2) + _hv_th('Số KH', rowspan=2) + _hv_th('Target', rowspan=2)
+  head = ('<tr>' + _hv_th('Nhóm target', rowspan=2, fz=_hv_sticky(0, HV_SUM_FZ_W)) + _hv_th('Số KH', rowspan=2) + _hv_th('Target', rowspan=2)
           + _hv_th('Actual', rowspan=2) + _hv_th('% TH', rowspan=2) + _hv_th('GAP 95%', rowspan=2)
           + _hv_th('GAP 100%', rowspan=2) + _hv_th('GAP 105%', rowspan=2)
           + _hv_th('GAP tiến độ', rowspan=2) + _hv_th('Số KH theo nhóm', colspan=len(HV_LETTERS)) + '</tr><tr>'
@@ -15962,11 +15966,11 @@ def render_hv_band_summary_html(d, tg):
   for name, _, _, _ in HV_BANDS:
     rows.append(_cells(name, d[d['Nhóm target'] == name]))
   tot = _cells('TỔNG SS', d, bold=True)
-  return _hv_table(head, rows, tot)
+  return _hv_table(head, rows, tot, HV_SUM_FZ_W)
 
 
 def render_hv_nv_band_html(d, tg):
-  head = ('<tr>' + _hv_th('Tên NVBH', rowspan=2)
+  head = ('<tr>' + _hv_th('Tên NVBH', rowspan=2, fz=_hv_sticky(0, HV_NV_FZ_W))
           + ''.join(_hv_th(n, c, colspan=5) for n, _, _, c in HV_BANDS) + '</tr><tr>'
           + ''.join(_hv_th('KH') + _hv_th('% TH') + _hv_th('GAP 95%') + _hv_th('GAP 100%') + _hv_th('GAP 105%') for _ in HV_BANDS) + '</tr>')
 
@@ -15985,7 +15989,7 @@ def render_hv_nv_band_html(d, tg):
               (_hv_tr(s['_can105'].sum()), 'right', None, False)]
     return out
   rows = [[(nv, 'left', None, True)] + _cells(g) for nv, g in d.groupby('Tên NVBH', sort=True)]
-  return _hv_table(head, rows, [('TỔNG SS', 'left', None, True)] + _cells(d, tot=True))
+  return _hv_table(head, rows, [('TỔNG SS', 'left', None, True)] + _cells(d, tot=True), HV_NV_FZ_W)
 
 
 HV_CT_SHARE_BANDS = ('50 – 100tr', '≥ 100tr')

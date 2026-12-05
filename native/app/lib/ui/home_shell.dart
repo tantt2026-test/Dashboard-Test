@@ -17,7 +17,7 @@ import 'turnover_page.dart';
 /// Khung app: danh sách 18 báo cáo tab KPI (menu trượt trên điện thoại,
 /// thanh bên cố định trên Mac / màn hình rộng).
 /// Hiện ở cuối menu để biết đang dùng bản nào (tăng mỗi lần build bản mới).
-const appVersion = '1.7.40';
+const appVersion = '1.7.41';
 
 /// Icon theo từng chương trình thưởng SUP (thay ổ khoá 🔒) — áp ngay cả khi manifest GitHub còn tên cũ.
 const _supIcons = {
@@ -532,7 +532,8 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
 
   @override
   Widget build(BuildContext context) {
-    final wide = MediaQuery.of(context).size.width >= 1000;
+    // thanh bên luôn thu vào (nút ☰) kể cả màn rộng / full size Mac → nội dung báo cáo rộng hơn (user 05/12)
+    const wide = false;
     // nút 🔍 (cạnh nút Sáng/Tối) → tab 🔍 TÌM KIẾM của tháng đang xem
     SearchNav.open = (_idx?.reports.any((r) => r.code == 'TAB_SEARCH') ?? false)
         ? () => _select('TAB_SEARCH')
