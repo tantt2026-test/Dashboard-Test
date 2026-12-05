@@ -87,6 +87,29 @@ class StreamlitWidget extends StatelessWidget {
       case 'multiselect':
         control = _MultiSelect(w: w, value: ((value as List?) ?? const []).map((e) => '$e').toList(), onChanged: set);
         break;
+      case 'radio' when ((w['options'] as List?)?.length ?? 0) > 0 && ((w['options'] as List?)?.length ?? 0) <= 4:
+        // ít lựa chọn (vd Data Hội Viên / Tracking Hội Viên) → hiện sẵn nút bấm, không phải mở dropdown
+        final ropts = (w['options'] as List).cast<String>();
+        final rlabels = (w['labels'] as List? ?? ropts).cast<String>();
+        final cs = Theme.of(context).colorScheme;
+        control = Wrap(spacing: 8, runSpacing: 6, children: [
+          for (var i = 0; i < ropts.length; i++)
+            ChoiceChip(
+              label: Text(rlabels[i],
+                  style: TextStyle(
+                      fontSize: 13.5,
+                      fontWeight: FontWeight.w700,
+                      color: value == ropts[i] ? Colors.white : cs.onSurface)),
+              selected: value == ropts[i],
+              showCheckmark: false,
+              selectedColor: const Color(0xFF034EA2),
+              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+              onSelected: (_) {
+                if (value != ropts[i]) set(ropts[i]);
+              },
+            ),
+        ]);
+        break;
       case 'selectbox':
       case 'radio':
         final opts = (w['options'] as List? ?? const []).cast<String>();
