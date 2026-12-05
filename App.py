@@ -15288,7 +15288,7 @@ def _hv_rr_map(sales_hist, months=HV_RR_MONTHS):
 
 
 def build_hv_tracking(df_detail, sales_hist, report_date):
-  """Chi tiết từng KH Hội viên: Nhóm target, nhóm A–G, Cần đến 95%, GAP tiến độ, RR T6–T9."""
+  """Chi tiết từng KH Hội viên: Nhóm target, nhóm A–G, GAP 95/100/105%, GAP tiến độ, RR T6–T9."""
   if df_detail is None or df_detail.empty:
     return pd.DataFrame(), 0.0, (0, 0)
   tot_d, el_d, _, tg = get_timegone_stats(report_date)
@@ -15306,6 +15306,8 @@ def build_hv_tracking(df_detail, sales_hist, report_date):
   d['Nhóm target'] = d['_t'].map(_band)
   d['Nhóm KH'] = [_hv_letter(n, p, tg) for n, p in zip(d['Nhóm'], d['_p'])]
   d['_can95'] = (d['_t'] * 0.95 - d['_a']).clip(lower=0)
+  d['_can100'] = (d['_t'] * 1.00 - d['_a']).clip(lower=0)
+  d['_can105'] = (d['_t'] * 1.05 - d['_a']).clip(lower=0)
   d['_gap'] = (d['_t'] * tg / 100.0 - d['_a']).clip(lower=0)
   d['_rr'] = d['Outlet Code'].astype(str).str.strip().str.replace(r'\.0$', '', regex=True).map(rr).fillna(0)
   d = d.sort_values(['Tên NVBH', '_t'], ascending=[True, False]).reset_index(drop=True)
@@ -15367,7 +15369,8 @@ def _hv_th(txt, color=None, colspan=1, rowspan=1):
 
 def render_hv_band_summary_html(d, tg):
   head = ('<tr>' + _hv_th('Nhóm target', rowspan=2) + _hv_th('Số KH', rowspan=2) + _hv_th('Target', rowspan=2)
-          + _hv_th('Actual', rowspan=2) + _hv_th('% TH', rowspan=2) + _hv_th('Cần đến 95%', rowspan=2)
+          + _hv_th('Actual', rowspan=2) + _hv_th('% TH', rowspan=2) + _hv_th('GAP 95%', rowspan=2)
+          + _hv_th('GAP 100%', rowspan=2) + _hv_th('GAP 105%', rowspan=2)
           + _hv_th('GAP tiến độ', rowspan=2) + _hv_th('Số KH theo nhóm', colspan=len(HV_LETTERS)) + '</tr><tr>'
           + ''.join(_hv_th(l, c) for l, _, c in HV_LETTERS) + '</tr>')
   rows = []
@@ -15381,7 +15384,8 @@ def render_hv_band_summary_html(d, tg):
     return ([_first, (f'{len(x):,}'.replace(',', '.'), 'center', None, True),
              (_hv_tr(t), 'right', None, False), (_hv_tr(a), 'right', None, False),
              (f'{p:.1f}%'.replace('.', ','), 'center', None if bold else _hv_pct_bg(p, tg), True),
-             (_hv_tr(x['_can95'].sum()), 'right', None, True), (_hv_tr(x['_gap'].sum()), 'right', None, False)]
+             (_hv_tr(x['_can95'].sum()), 'right', None, True), (_hv_tr(x['_can100'].sum()), 'right', None, True),
+             (_hv_tr(x['_can105'].sum()), 'right', None, True), (_hv_tr(x['_gap'].sum()), 'right', None, False)]
             + [(str(int(cnt.get(l, 0))) if cnt.get(l, 0) else '–', 'center', None, False) for l, _, _ in HV_LETTERS])
   for name, _, _, _ in HV_BANDS:
     rows.append(_cells(name, d[d['Nhóm target'] == name]))
@@ -15391,21 +15395,22 @@ def render_hv_band_summary_html(d, tg):
 
 def render_hv_nv_band_html(d, tg):
   head = ('<tr>' + _hv_th('Tên NVBH', rowspan=2)
-          + ''.join(_hv_th(n, c, colspan=3) for n, _, _, c in HV_BANDS) + '</tr><tr>'
-          + ''.join(_hv_th('KH') + _hv_th('% TH') + _hv_th('Cần 95%') for _ in HV_BANDS) + '</tr>')
+          + ''.join(_hv_th(n, c, colspan=5) for n, _, _, c in HV_BANDS) + '</tr><tr>'
+          + ''.join(_hv_th('KH') + _hv_th('% TH') + _hv_th('GAP 95%') + _hv_th('GAP 100%') + _hv_th('GAP 105%') for _ in HV_BANDS) + '</tr>')
 
   def _cells(x, tot=False):
     out = []
     for n, _, _, _ in HV_BANDS:
       s = x[x['Nhóm target'] == n]
       if s.empty:
-        out += [('–', 'center', None, False)] * 3
+        out += [('–', 'center', None, False)] * 5
         continue
       t, a = float(s['_t'].sum()), float(s['_a'].sum())
       p = a / t * 100 if t > 0 else 0.0
       out += [(str(len(s)), 'center', None, False),
               (f'{p:.0f}%', 'center', None if tot else _hv_pct_bg(p, tg), True),
-              (_hv_tr(s['_can95'].sum()), 'right', None, False)]
+              (_hv_tr(s['_can95'].sum()), 'right', None, False), (_hv_tr(s['_can100'].sum()), 'right', None, False),
+              (_hv_tr(s['_can105'].sum()), 'right', None, False)]
     return out
   rows = [[(nv, 'left', None, True)] + _cells(g) for nv, g in d.groupby('Tên NVBH', sort=True)]
   return _hv_table(head, rows, [('TỔNG SS', 'left', None, True)] + _cells(d, tot=True))
@@ -15414,12 +15419,13 @@ def render_hv_nv_band_html(d, tg):
 def render_hv_band_detail_html(d, band, color, tg):
   x = d[d['Nhóm target'] == band]
   cols = ['STT', 'Mã CH', 'Tên CH', 'NVBH', 'Thứ VT', 'Member type', 'Target', 'Actual', '% TH',
-          'Cần đến 95%', 'GAP tiến độ', 'RR T6–T9', 'Brand chưa mua', 'Nhóm']
+          'GAP 95%', 'GAP 100%', 'GAP 105%', 'GAP tiến độ', 'RR T6–T9', 'Brand chưa mua', 'Nhóm']
   t, a = float(x['_t'].sum()), float(x['_a'].sum())
   p = a / t * 100 if t > 0 else 0.0
   _ps = f'{p:.1f}%'.replace('.', ',')
   banner = (f'NHÓM {HV_BAND_TITLE.get(band, band)} · {len(x)} KH · Target {_hv_tr(t)} · Actual {_hv_tr(a)}'
-            f' · {_ps} · Cần đến 95%: {_hv_tr(x["_can95"].sum())}')
+            f' · {_ps} · GAP 95%: {_hv_tr(x["_can95"].sum())} · GAP 100%: {_hv_tr(x["_can100"].sum())}'
+            f' · GAP 105%: {_hv_tr(x["_can105"].sum())}')
   head = (f'<tr>{_hv_th(banner, color, colspan=len(cols))}</tr><tr>' + ''.join(_hv_th(c) for c in cols) + '</tr>')
   rows = []
   for i, (_, r) in enumerate(x.iterrows(), 1):
@@ -15430,12 +15436,14 @@ def render_hv_band_detail_html(d, band, color, tg):
         (str(r.get('Thứ VT', '') or ''), 'center', None, False), (str(r.get('Member type', '')), 'center', None, False),
         (_hv_tr(r['_t']), 'right', None, False), (_hv_tr(r['_a']), 'right', None, False),
         (f'{pr:.0f}%', 'center', _hv_pct_bg(pr, tg), True), (_hv_tr(r['_can95']), 'right', None, True),
+        (_hv_tr(r['_can100']), 'right', None, True), (_hv_tr(r['_can105']), 'right', None, True),
         (_hv_tr(r['_gap']), 'right', None, False), (_hv_tr(r['_rr']), 'right', None, False),
         (str(r.get('Brand Chưa mua', '') or ''), 'left', None, False), (r['Nhóm KH'], 'center', None, True),
     ])
   tot = ([('', 'center', None, False)] * 5 + [(f'TỔNG {band}', 'center', None, True),
          (_hv_tr(t), 'right', None, True), (_hv_tr(a), 'right', None, True),
          (f'{p:.0f}%', 'center', None, True), (_hv_tr(x['_can95'].sum()), 'right', None, True),
+         (_hv_tr(x['_can100'].sum()), 'right', None, True), (_hv_tr(x['_can105'].sum()), 'right', None, True),
          (_hv_tr(x['_gap'].sum()), 'right', None, True), (_hv_tr(x['_rr'].sum()), 'right', None, True),
          ('', 'center', None, False), ('', 'center', None, False)])
   return _hv_table(head, rows, tot)
@@ -15506,19 +15514,14 @@ def render_hv_band_cards_html(d, tg):
     p = round(a / t * 100, 1) if t > 0 else 0.0
     pb, pc = (('#c6f6d5', '#22543d') if p >= tg else
               (('#fefcbf', '#744210') if p >= tg * 0.8 else ('#fed7d7', '#c53030')))
-    cnt = x['Nhóm KH'].value_counts()
-    abc = ' · '.join(f'{l} {int(cnt.get(l, 0))}' for l, _, _ in HV_LETTERS if cnt.get(l, 0))
     title = 'TỔNG SS' if name == 'TỔNG SS' else f'Target {name}'
     out.append(
         f'<div class="mbs-card" style="background:{bg};">'
         f'<div class="mbs-card-title" style="color:{col};">{title}</div>'
-        f'<div class="mbs-card-kh" style="color:{col};">{len(x)} KH<span> / {n_all} KH</span></div>'
-        f'<div class="mbs-card-pct">{round(len(x) / n_all * 100, 1) if n_all else 0}% tổng KH · {abc or "–"}</div>'
+        f'<div class="mbs-card-kh" style="color:{col};">{len(x)} KH<span> / {n_all} KH / {round(len(x) / n_all * 100) if n_all else 0}%</span></div>'
         f'<div class="mbs-card-footer">Actual <b>{_hv_tr(a)}</b> / Target <b>{_hv_tr(t)}</b> Tr / % TH '
         f'<span style="background:{pb}; color:{pc}; font-weight:800; padding:1px 6px; border-radius:8px;">'
-        f'{p}%</span></div>'
-        f'<div class="mbs-card-footer">Cần đến 95% <b>{_hv_tr(x["_can95"].sum())}</b> Tr · '
-        f'GAP tiến độ <b>{_hv_tr(x["_gap"].sum())}</b> Tr</div></div>')
+        f'{p}%</span></div></div>')
   out.append('</div>')
   return ''.join(out)
 
@@ -15552,7 +15555,7 @@ def render_hv_tracking(df_brand, filter_nv, mcp_df, report_date, f_thu_vt=None):
               unsafe_allow_html=True)
   st.markdown(render_hv_band_summary_html(d, tg), unsafe_allow_html=True)
   st.markdown('<p style="font-weight:800;color:#034ea2;margin:14px 0 4px;">'
-              '2. TỪNG NV × 5 NHÓM TARGET (Số KH · % TH · Cần đến 95%)</p>', unsafe_allow_html=True)
+              '2. TỪNG NV × 5 NHÓM TARGET (Số KH · % TH · GAP 95% / 100% / 105%)</p>', unsafe_allow_html=True)
   st.markdown(render_hv_nv_band_html(d, tg), unsafe_allow_html=True)
   for i, (band, _, _, color) in enumerate(HV_BANDS, 3):
     if (d['Nhóm target'] == band).any():
@@ -15560,9 +15563,9 @@ def render_hv_tracking(df_brand, filter_nv, mcp_df, report_date, f_thu_vt=None):
                   f'{HV_BAND_TITLE[band]}</p>', unsafe_allow_html=True)
       st.markdown(render_hv_band_detail_html(d, band, color, tg), unsafe_allow_html=True)
   st.caption('Nhóm: ' + ' · '.join(f'{l} {n}' for l, n, _ in HV_LETTERS)
-             + f'. Cần đến 95% = max(95% × Target − Actual, 0). GAP tiến độ = max(Target × {tg:.1f}% − Actual, 0).'
+             + f'. GAP 95% / 100% / 105% = max(95% / 100% / 105% × Target − Actual, 0). GAP tiến độ = max(Target × {tg:.1f}% − Actual, 0).'
              f' % TH: xanh ≥ {tg:.1f}% · vàng {tg * 0.8:.1f}–{tg:.1f}% · đỏ < {tg * 0.8:.1f}%.')
-  _csv = d.assign(**{'Cần đến 95%': d['_can95'], 'GAP tiến độ': d['_gap'], 'RR T6-T9': d['_rr']})
+  _csv = d.assign(**{'GAP 95%': d['_can95'], 'GAP 100%': d['_can100'], 'GAP 105%': d['_can105'], 'GAP tiến độ': d['_gap'], 'RR T6-T9': d['_rr']})
   _csv = _csv.drop(columns=[c for c in _csv.columns if str(c).startswith('_')])
   st.download_button('📥 Tải CSV Tracking Hội Viên', _csv.to_csv(index=False).encode('utf-8-sig'),
                      file_name='Tracking_Hoi_Vien.csv',
