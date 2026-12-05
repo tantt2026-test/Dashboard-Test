@@ -132,7 +132,10 @@ class ReportItems extends StatelessWidget {
           child: Theme(
             data: Theme.of(context).copyWith(dividerColor: Colors.transparent),
             child: ExpansionTile(
-              initiallyExpanded: it['open'] == true,
+              // nhớ mục đang mở theo tên (bỏ phần " · 15 KH" đổi theo bộ lọc) → lọc xong vẽ lại vẫn mở
+              key: ValueKey('exp:${_expKey(it['title'])}'),
+              initiallyExpanded: _expOpen[_expKey(it['title'])] ?? it['open'] == true,
+              onExpansionChanged: (v) => _expOpen[_expKey(it['title'])] = v,
               tilePadding: const EdgeInsets.symmetric(horizontal: 12),
               childrenPadding: const EdgeInsets.fromLTRB(8, 0, 8, 8),
               iconColor: expDark ? Brand.darkText : null,
@@ -397,3 +400,7 @@ class _Cards extends StatelessWidget {
     );
   }
 }
+
+/// Trạng thái mở / đóng của các mục thu gọn (st.expander) — giữ qua các lần lọc / tải lại trong phiên.
+final Map<String, bool> _expOpen = {};
+String _expKey(Object? title) => '$title'.split(' · ').first.trim();
