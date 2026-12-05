@@ -48,9 +48,11 @@ String _tr(num v) {
 
 String _pct(num a, num t) => t > 0 ? '${(a / t * 100).round()}%' : '–';
 
-/// Màu cột % chuẩn của app (App.py color_pct_class): < mốc đỏ · mốc → mốc+5 xanh · > mốc+5 tím.
-/// Mốc = % tiến độ (tháng đang chạy) hoặc 100 (tháng đã qua).
-String? _stdBg(num v, num moc) => v < moc ? '#fed7d7' : (v <= moc + 5 ? '#c6f6d5' : '#e9d8fd');
+/// Màu cột % của mục Tìm kiếm (user chốt 05/12/2026), mọi tháng như nhau:
+/// > 100% tím · 75–100% xanh lá · 50–<75% cam · 25–<50% vàng · < 25% đỏ. ([moc] giữ cho tương thích, không dùng)
+String? _stdBg(num v, [num moc = 100]) => v > 100
+    ? '#e9d8fd'
+    : (v >= 75 ? '#c6f6d5' : (v >= 50 ? '#feebc8' : (v >= 25 ? '#fefcbf' : '#fed7d7')));
 
 String? _pctBg(num a, num t, [num moc = 100]) => t <= 0 ? null : _stdBg(a / t * 100, moc);
 
@@ -62,6 +64,7 @@ String? _pctFg(String? bg) => switch (bg) {
       '#fed7d7' => '#742a2a',
       '#e9d8fd' => '#553c9a',
       '#fefcbf' => '#744210',
+      '#feebc8' => '#9c4221',
       _ => null,
     };
 
@@ -426,7 +429,7 @@ class _SearchPanelState extends State<SearchPanel> {
       ], body, fz: 2));
       out.add(_para(
           'Target / MTD CH: số CH trong DS Combo / số CH đã có ĐH Combo · Chỉ tiêu DS, TH DS: nghìn đồng (như báo cáo Combo). '
-          '% tô màu: ${_hvl[0]} so 100%, ${_hvl[1]} so tiến độ ${_tg.round()}%.',
+          'Màu %: > 100% tím · 75–100% xanh · 50–<75% cam · 25–<50% vàng · < 25% đỏ.',
           cap: true));
     }
     final names = _cbp;
