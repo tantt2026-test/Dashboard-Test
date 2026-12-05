@@ -1,0 +1,59 @@
+{
+ "schema": 1,
+ "generated_at": "2026-12-06T00:18:38+07:00",
+ "source_commit": "1634b8cd39f65a366787231a273196d40ba3d8ea",
+ "team": "tan",
+ "data_sc": null,
+ "months": [
+  {
+   "key": "Thang09",
+   "label": "Tháng 09/2026",
+   "year": 2026,
+   "month": 9
+  },
+  {
+   "key": "Thang10",
+   "label": "Tháng 10/2026",
+   "year": 2026,
+   "month": 10
+  },
+  {
+   "key": "Thang11",
+   "label": "Tháng 11/2026",
+   "year": 2026,
+   "month": 11
+  },
+  {
+   "key": "Thang12",
+   "label": "Tháng 12/2026",
+   "year": 2026,
+   "month": 12
+  }
+ ],
+ "reports": [
+  "turnover",
+  "kpi"
+ ],
+ "kpi_months": [
+  {
+   "key": "Thang09",
+   "label": "Tháng 09/2026",
+   "default_date": "2026-09-30"
+  },
+  {
+   "key": "Thang10",
+   "label": "Tháng 10/2026",
+   "default_date": "2026-10-31"
+  },
+  {
+   "key": "Thang11",
+   "label": "Tháng 11/2026",
+   "default_date": "2026-11-30"
+  },
+  {
+   "key": "Thang12",
+   "label": "Tháng 12/2026",
+   "default_date": "2026-12-05"
+  }
+ ]
+}
