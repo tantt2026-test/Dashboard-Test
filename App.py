@@ -14450,6 +14450,59 @@ def _hv_cap_table(path, mtime):
 
 
 @st.cache_data(ttl=600, show_spinner=False)
+def hv_key_sku_ds(_month_key):
+  """DS từng SP trọng yếu theo CH: {(Mã CH, Mã STD): DS} — cùng cột/luật hv_cap_excess_map (RPT cả tháng, trừ Đã hủy)."""
+  df_r, _ = load_main_data(_month_key)
+  if df_r is None or df_r.empty or 'Tên sản phẩm' not in df_r.columns or 'Mã CH' not in df_r.columns:
+    return {}
+  vc = [c for c in df_r.columns if 'tổng tiền' in str(c).lower() or 'giá trị sau ck' in str(c).lower()
+        or 'sales after' in str(c).lower() or 'doanh số' in str(c).lower()]
+  if not vc:
+    return {}
+  d = df_r
+  sc = find_col(d, ['Tình trạng đơn hàng'])
+  if sc:
+    d = d[d[sc] != 'Đã hủy']
+  import unicodedata
+  nm = d['Tên sản phẩm'].astype(str).map(lambda v: unicodedata.normalize('NFC', v)).str.lower().str.strip()
+  std = pd.Series(np.nan, index=d.index)
+  for code, _moq, rx in HV_KEY_SKUS:
+    m = std.isna() & nm.str.contains(rx, regex=True, na=False)
+    std[m] = code
+  x = pd.DataFrame({'ma': d['Mã CH'].astype(str).str.strip().str.replace(r'\.0$', '', regex=True),
+                    'std': std, 'v': pd.to_numeric(d[vc[0]], errors='coerce').fillna(0)}).dropna(subset=['std'])
+  return {(ma, int(sd)): float(v) for (ma, sd), v in x.groupby(['ma', 'std'])['v'].sum().items()}
+
+
+@st.cache_data(ttl=600, show_spinner=False)
+def hv_cap_rows(path, mtime):
+  """File trần: {Mã KH: {Mã STD: Chỉ tiêu tháng}} và {Mã STD: tên SP}."""
+  raw = pd.read_excel(path, header=None, nrows=15)
+  hdr = 0
+  for i in range(len(raw)):
+    cells = [str(v).strip().lower() for v in raw.iloc[i].tolist() if pd.notna(v)]
+    if any(c == 'mã std' for c in cells):
+      hdr = i
+      break
+  t = pd.read_excel(path, header=hdr)
+  t.columns = [str(c).strip() for c in t.columns]
+  c_kh, c_std = find_col(t, ['Mã KH']), find_col(t, ['Mã STD'])
+  c_ct, c_nm = find_col(t, ['Chỉ tiêu tháng']), find_col(t, ['STANDARD_SKU_DESCRIPTION'])
+  ct, names = {}, {}
+  if not (c_kh and c_std):
+    return ct, names
+  for _, r in t.iterrows():
+    sd = pd.to_numeric(r[c_std], errors='coerce')
+    if pd.isna(sd):
+      continue
+    k = re.sub(r'\.0$', '', str(r[c_kh]).strip())
+    ct.setdefault(k, {})[int(sd)] = float(pd.to_numeric(r[c_ct], errors='coerce') or 0) if c_ct else 0.0
+    if c_nm and int(sd) not in names and pd.notna(r[c_nm]):
+      names[int(sd)] = str(r[c_nm]).strip()
+  return ct, names
+
+
+@st.cache_data(ttl=600, show_spinner=False)
 def hv_cap_excess_map(_month_key, cap_path, cap_mtime):
   """CV 549: DS vượt trần của 13 SP trọng yếu theo CH = Σ max(0, DS SP − trần). Trần lấy từ file trần
   (có CT: Roundup(115%×CT/MOQ)×MOQ; không CT: = MOQ); CH không có trong file → trần = MOQ.
@@ -15411,6 +15464,33 @@ def _search_hv_map(mcp_df, report_date):
   return out
 
 
+def _search_cap_map():
+  """Cap trần 13 SP trọng yếu (CV 549) từng KH tháng đang xem: {KH: [[Mã STD, CT, Cap, DS MTD], ...]} (nghìn đồng)
+  + tên SP. Trần = cột Cap của file trần; KH/SP không có trong file → trần = MOQ."""
+  try:
+    if not get_month_cfg().get('hv_cap'):
+      return {}, {}
+    p, _old = _hv_cap_file_path()
+    caps = _hv_cap_table(p, os.path.getmtime(p)) if p else {}
+    cts, names = hv_cap_rows(p, os.path.getmtime(p)) if p else ({}, {})
+    ds = hv_key_sku_ds(get_month_key())
+  except Exception:
+    return {}, {}
+  moq = {c: m for c, m, _ in HV_KEY_SKUS}
+  for c in moq:
+    names.setdefault(c, f'STD {c:04d}')
+  khs = set(cts) | {k for k, _ in ds}
+  out = {}
+  for k in khs:
+    rows = []
+    for c in moq:
+      cap = caps.get((k, c), moq[c])
+      v = ds.get((k, c), 0.0)
+      rows.append([c, round(cts.get(k, {}).get(c, 0.0) / 1000.0, 1), round(cap / 1000.0, 1), round(v / 1000.0, 1)])
+    out[_norm_ma(k)] = rows
+  return out, {str(c): names[c] for c in moq}
+
+
 def _prev_month_key():
   y, m = _weekly_cur()
   py, pm = (y, m - 1) if m > 1 else (y - 1, 12)
@@ -15624,6 +15704,7 @@ def build_search_index(df_rpt, mcp_df, report_date):
   hv_t = _search_hv_map(mcp_df, report_date)
   hv_p, hv_pl, cb_kh1, cb_nv1 = _search_hv_prev()
   cb_kh, cb_nv = _search_combo(df_rpt, mcp_df, report_date)
+  cap_kh, cap_n = _search_cap_map()
   _known = {it['c'] for it in kh}
   for k in set(hv_t) | set(cb_kh) | set(cb_kh1):
     if k and k not in _known:
@@ -15634,6 +15715,8 @@ def build_search_index(df_rpt, mcp_df, report_date):
   for it in kh:
     if it['c'] in hv_t:
       it['hv'] = hv_t[it['c']]
+      if it['c'] in cap_kh:
+        it['cap'] = cap_kh[it['c']]
     if it['c'] in hv_p:
       it['hvp'] = hv_p[it['c']]
     if it['c'] in cb_kh:
@@ -15679,7 +15762,7 @@ def build_search_index(df_rpt, mcp_df, report_date):
     _tgp = 100.0
   return {'v': 2, 'u': 1000, 'tg': _tgp, 'ml': ml, 'rr': 'RR T6–T9', 'hvl': [hv_pl, _hv_lab],
           'hvname': get_month_cfg().get('mbs_brand_name') or 'Hội Viên',
-          'cbp': cbp, 'cbk': ['Target', 'MTD CH', '% MTD', 'Suất MTD', 'Chỉ Tiêu DS', 'TH DS', '% DS'], 'kh': kh, 'nv': sorted(nvs.values(), key=lambda e: e['n']),
+          'capn': cap_n, 'cbp': cbp, 'cbk': ['Target', 'MTD CH', '% MTD', 'Suất MTD', 'Chỉ Tiêu DS', 'TH DS', '% DS'], 'kh': kh, 'nv': sorted(nvs.values(), key=lambda e: e['n']),
           'br_cat': br_cat, 'pen_cat': pen_cat, 'pen_br': pen_br,
           'asof': report_date.strftime('%d/%m/%Y') if hasattr(report_date, 'strftime') else ''}
 
