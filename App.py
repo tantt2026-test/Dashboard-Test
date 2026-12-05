@@ -14470,36 +14470,6 @@ def _cap_data2_files(year, month):
 
 
 @st.cache_data(ttl=600, show_spinner=False)
-def _cap_ds_invoiced(year, month, files):
-  """DS 13 SP trọng yếu theo đúng logic file RAW TRACKING CAP TRẦN (cột 'Thực hiện doanh số (paid,
-  invoiced)'): data-2, dòng STATUS_CD = Invoiced, gom theo STANDARD_SKU_CODE, cộng 'Sales After Discount'.
-  (Đã đối chiếu file trần T11: khớp 5.668/5.668 dòng KH × SP.) → {(Mã KH, Mã STD): DS}"""
-  want = {c for c, _m, _r in HV_KEY_SKUS}
-  tag = f'{month:02d}/{year}'
-  for fp, _mt in files:
-    try:
-      d = pd.read_excel(fp, header=2)
-    except Exception:
-      continue
-    need = ['OUTLET_CODE', 'STANDARD_SKU_CODE', 'STATUS_CD', 'Sales After Discount', 'Month']
-    if not all(c in d.columns for c in need):
-      continue
-    d = d[d['Month'].map(_parse_ym_value) == (year, month)]
-    if d.empty:
-      continue
-    d = d.drop_duplicates()
-    d = d[d['STATUS_CD'].astype(str).str.strip().str.lower() == 'invoiced']
-    if d.empty:  # data-2 chưa có đơn Invoiced của tháng (vd đầu tháng) → dùng RPT
-      return None
-    sd = pd.to_numeric(d['STANDARD_SKU_CODE'], errors='coerce')
-    d = d[sd.isin(want)]
-    x = pd.DataFrame({'ma': d['OUTLET_CODE'].map(_norm_ma), 'std': sd[sd.isin(want)].astype(int),
-                      'v': pd.to_numeric(d['Sales After Discount'], errors='coerce').fillna(0)})
-    return {(ma, int(sd_)): float(v) for (ma, sd_), v in x.groupby(['ma', 'std'])['v'].sum().items()}
-  return None
-
-
-@st.cache_data(ttl=600, show_spinner=False)
 def _item_std_map(files):
   """Mã SP (ITEM_CODE) → Mã STD (STANDARD_SKU_CODE) gộp từ mọi file data-2."""
   out = {}
@@ -14519,8 +14489,8 @@ def _item_std_map(files):
 
 @st.cache_data(ttl=600, show_spinner=False)
 def _hv_key_sku_ds_rpt(_month_key):
-  """Dự phòng khi data-2 chưa có đơn Invoiced của tháng: DS RPT (trừ Đã hủy), nhận SP theo Mã SP → Mã STD
-  (bảng mã từ data-2); Mã SP chưa có trong data-2 mới dò theo tên SP."""
+  """DS RPT (trừ Đã hủy), nhận SP theo Mã SP → Mã STD (bảng mã từ data-2); Mã SP chưa có trong data-2 mới
+  dò theo tên SP."""
   df_r, _ = load_main_data(_month_key)
   if df_r is None or df_r.empty or 'Tên sản phẩm' not in df_r.columns or 'Mã CH' not in df_r.columns:
     return {}
@@ -14549,16 +14519,8 @@ def _hv_key_sku_ds_rpt(_month_key):
 
 
 def hv_key_sku_ds(_month_key):
-  """DS từng SP trọng yếu theo CH: {(Mã CH, Mã STD): DS} — theo logic file Cap trần (data-2 Invoiced theo
-  STANDARD_SKU_CODE); chưa có data-2 của tháng → dò tên SP trên RPT."""
-  cfg = MONTH_OPTIONS.get(_month_key, {})
-  try:
-    y, m = int(cfg.get('year')), int(cfg.get('month'))
-    r = _cap_ds_invoiced(y, m, _cap_data2_files(y, m))
-    if r is not None:
-      return r
-  except Exception:
-    pass
+  """DS từng SP trọng yếu theo CH: {(Mã CH, Mã STD): DS} — DS lấy từ RPT (DanhSachChiTietDonHang, realtime theo
+  lượt sync, trừ Đã hủy); SP nhận theo Mã SP → Mã STD (STANDARD_SKU_CODE của data-2, như file Cap trần)."""
   return _hv_key_sku_ds_rpt(_month_key)
 
 
