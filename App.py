@@ -16277,12 +16277,13 @@ def render_hv_tracking(df_brand, filter_nv, mcp_df, report_date, f_thu_vt=None):
   dd, _lvl = _hv_detail_slicers(hv_detail_prep(d, mcp_df, report_date))
   for i, (band, _, _, color) in enumerate(HV_BANDS, 3):
     x_ = dd[dd['Nhóm target'] == band]
-    # bảng 3 trở đi thu gọn: chỉ hiện tiêu đề, bấm vào mới mở bảng (user 05/12)
-    with st.expander(f'{i}. CHI TIẾT KH {HV_BAND_TITLE[band]} · {len(x_)} KH', expanded=False):
-      if len(x_):
-        st.markdown(render_hv_band_detail_html(dd, band, color, tg, _nv_ct, _lvl), unsafe_allow_html=True)
-      else:
-        st.caption('Không có KH theo bộ lọc.')
+    # bảng 3 trở đi: hiện luôn (user 05/12 — bỏ thu gọn)
+    st.markdown(f'<p style="font-weight:800;color:#034ea2;margin:14px 0 4px;">{i}. CHI TIẾT KH '
+                f'{HV_BAND_TITLE[band]} · {len(x_)} KH</p>', unsafe_allow_html=True)
+    if len(x_):
+      st.markdown(render_hv_band_detail_html(dd, band, color, tg, _nv_ct, _lvl), unsafe_allow_html=True)
+    else:
+      st.caption('Không có KH theo bộ lọc.')
   st.caption('Nhóm: ' + ' · '.join(f'{l} {n}' for l, n, _ in HV_LETTERS)
              + f'. GAP 95% / 100% / 105% = max(95% / 100% / 105% × Target − Actual, 0). GAP tiến độ = max(Target × {tg:.1f}% − Actual, 0).'
              f' % TH: xanh ≥ {tg:.1f}% · vàng {tg * 0.8:.1f}–{tg:.1f}% · đỏ < {tg * 0.8:.1f}%.'
