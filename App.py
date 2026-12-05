@@ -712,6 +712,7 @@ MONTH_OPTIONS = {
         'hv_short': 'HỘI VIÊN DOANH NHÂN',
         'mbs_menu_label': 'BÁO CÁO HỘI VIÊN',  # tên ngắn ở menu báo cáo (user chốt 03/12)
         'mbs_tab_label': 'BÁO CÁO HỘI VIÊN',  # tên ngắn ở mục Các tab khác (user chốt 03/12)
+        'hv_tracking': True,  # BC Hội Viên: 2 tab nhỏ Data Hội Viên / Tracking Hội Viên (user chốt 05/12)
         'hv_cap': True,  # CV 549: chặn trần DS 13 SP trọng yếu (file RAW TRACKING CAP TRẦN; chưa có → file tháng trước)
         'hide_reports': ('TEA_BATTLE',),  # Kế hoạch tác chiến Trà Búp Non là báo cáo T10
         'sup': 't12',  # tab 🎁 TRACKING THƯỞNG — CV 029 / 543 / 544 / 550 / 551 / 552
@@ -15232,6 +15233,259 @@ def render_mbs_nv_summary_html(df, title='TỔNG HỢP THEO NV — CHỐT ĐẠT
 
 
 
+# ====================== TRACKING HỘI VIÊN (T12, user chốt 05/12) ======================
+HV_BANDS = [
+    ('< 10tr', 0.0, 10e6, '#3182ce'),
+    ('10 – 30tr', 10e6, 30e6, '#38a169'),
+    ('30 – 50tr', 30e6, 50e6, '#dd6b20'),
+    ('50 – 100tr', 50e6, 100e6, '#e53e3e'),
+    ('≥ 100tr', 100e6, float('inf'), '#805ad5'),
+]
+HV_BAND_TITLE = {
+    '< 10tr': 'TARGET DƯỚI 10TR', '10 – 30tr': 'TARGET 10 – DƯỚI 30TR',
+    '30 – 50tr': 'TARGET 30 – DƯỚI 50TR', '50 – 100tr': 'TARGET 50 – DƯỚI 100TR',
+    '≥ 100tr': 'TARGET TỪ 100TR',
+}
+HV_LETTERS = [
+    ('A', 'Đã đạt MBS', '#38a169'), ('B', 'Đạt DS thiếu NV', '#319795'),
+    ('C', 'Đạt NV DS ≥50%', '#3182ce'), ('D', 'DS ≥60% thiếu NV', '#5a67d8'),
+    ('E', 'Đúng tiến độ', '#2f855a'), ('F', 'Dưới tiến độ', '#dd6b20'),
+    ('G', 'Chưa phát sinh', '#e53e3e'),
+]
+HV_RR_MONTHS = ((2026, 6), (2026, 7), (2026, 8), (2026, 9))
+
+
+def _hv_letter(nhom, pct, tg):
+  """Nhóm 1–6 (Hội viên: 5 = Còn lại, 6 = Chưa phát sinh) → A–G; Còn lại tách E (≥ tiến độ) / F."""
+  try:
+    nhom = int(nhom)
+  except Exception:
+    return 'F'
+  if nhom in (1, 2, 3, 4):
+    return 'ABCD'[nhom - 1]
+  if nhom == 6:
+    return 'G'
+  return 'E' if float(pct or 0) >= float(tg or 0) else 'F'
+
+
+def _hv_rr_map(sales_hist, months=HV_RR_MONTHS):
+  """RR từng KH = bình quân DS sau CK các tháng 6, 7, 8, 9 (data-2; bỏ dòng trùng — file T07 bị lặp 2 lần)."""
+  if sales_hist is None or getattr(sales_hist, 'empty', True):
+    return {}
+  d = sales_hist
+  c_o = find_col(d, ['OUTLET_CODE', 'Outlet Code', 'Outlet_code'])
+  c_m = find_col(d, ['Month', 'Tháng'])
+  c_v = find_col(d, ['Sales After Discount', 'Sales after discount'])
+  if not (c_o and c_m and c_v):
+    return {}
+  keep = [c for c in (find_col(d, ['ORDER_NUM']), find_col(d, ['ITEM_CODE']),
+                      find_col(d, ['FREE_ITEM_FLAG']), c_o, c_v) if c]
+  ym = d[c_m].map(_parse_ym_value)
+  x = d[ym.isin(set(months))]
+  if len(keep) >= 4:
+    x = x.drop_duplicates(subset=keep)
+  c_st = find_col(x, ['STATUS_CD', 'Status'])
+  if c_st:
+    x = x[~x[c_st].astype(str).str.lower().str.contains('cancel|hủy|huy', na=False)]
+  o = x[c_o].astype(str).str.strip().str.replace(r'\.0$', '', regex=True)
+  s = pd.to_numeric(x[c_v], errors='coerce').fillna(0).groupby(o).sum()
+  return (s / float(len(months))).to_dict()
+
+
+def build_hv_tracking(df_detail, sales_hist, report_date):
+  """Chi tiết từng KH Hội viên: Nhóm target, nhóm A–G, Cần đến 95%, GAP tiến độ, RR T6–T9."""
+  if df_detail is None or df_detail.empty:
+    return pd.DataFrame(), 0.0, (0, 0)
+  tot_d, el_d, _, tg = get_timegone_stats(report_date)
+  rr = _hv_rr_map(sales_hist)
+  d = df_detail.copy()
+  d['_t'] = pd.to_numeric(d['Target'], errors='coerce').fillna(0)
+  d['_a'] = pd.to_numeric(d['Actual'], errors='coerce').fillna(0)
+  d['_p'] = [(a / t * 100) if t > 0 else 0.0 for a, t in zip(d['_a'], d['_t'])]
+
+  def _band(t):
+    for name, lo, hi, _ in HV_BANDS:
+      if lo <= t < hi:
+        return name
+    return HV_BANDS[0][0]
+  d['Nhóm target'] = d['_t'].map(_band)
+  d['Nhóm KH'] = [_hv_letter(n, p, tg) for n, p in zip(d['Nhóm'], d['_p'])]
+  d['_can95'] = (d['_t'] * 0.95 - d['_a']).clip(lower=0)
+  d['_gap'] = (d['_t'] * tg / 100.0 - d['_a']).clip(lower=0)
+  d['_rr'] = d['Outlet Code'].astype(str).str.strip().str.replace(r'\.0$', '', regex=True).map(rr).fillna(0)
+  d = d.sort_values(['Tên NVBH', '_t'], ascending=[True, False]).reset_index(drop=True)
+  return d, tg, (el_d, tot_d)
+
+
+def _hv_tr(v):
+  """Triệu đồng, 1 số lẻ kiểu VN: 1.820,2"""
+  try:
+    s = f'{float(v) / 1e6:,.1f}'
+  except Exception:
+    return ''
+  return s.replace(',', '§').replace('.', ',').replace('§', '.')
+
+
+def _hv_pct_bg(p, tg):
+  if p >= tg:
+    return '#c6f6d5'
+  if p >= tg * 0.8:
+    return '#fefcbf'
+  return '#fed7d7'
+
+
+_HV_TH = ('background-color:#1a365d !important;color:#ffffff !important;font-weight:800 !important;'
+          'text-align:center !important;border:1px solid #2b6cb0 !important;padding:6px 5px;font-size:11px;')
+_HV_TD = 'border:1px solid #bce2f5 !important;padding:5px 6px;font-size:12px;'
+_HV_TOT = ('background-color:#1a365d !important;color:#ffffff !important;font-weight:900 !important;'
+           'border:1px solid #2b6cb0 !important;padding:5px 6px;font-size:12px;')
+
+
+def _hv_table(head_html, body_rows, tot_row=None):
+  """body_rows / tot_row: list các ô (text, align, bg|None, bold)."""
+  h = ['<div style="overflow-x:auto;-webkit-overflow-scrolling:touch;">',
+       '<table class="custom-kpi-table" style="border-collapse:separate;border-spacing:0;'
+       'width:max-content;min-width:100%;font-family:Arial,sans-serif;">',
+       '<thead>', head_html, '</thead><tbody>']
+  for i, cells in enumerate(body_rows):
+    zebra = '#e6f4fc' if i % 2 == 0 else '#ffffff'
+    h.append('<tr>')
+    for txt, al, bg, b in cells:
+      h.append(f'<td style="{_HV_TD}text-align:{al} !important;background:{bg or zebra} !important;'
+               f'{"font-weight:700;" if b else ""}">{txt}</td>')
+    h.append('</tr>')
+  if tot_row:
+    h.append('<tr class="row-total">')
+    for txt, al, _bg, _b in tot_row:
+      h.append(f'<td class="row-total-cell" style="{_HV_TOT}text-align:{al} !important;">{txt}</td>')
+    h.append('</tr>')
+  h.append('</tbody></table></div>')
+  return ''.join(h)
+
+
+def _hv_th(txt, color=None, colspan=1, rowspan=1):
+  st_ = _HV_TH + (f'background-color:{color} !important;' if color else '')
+  return f'<th colspan="{colspan}" rowspan="{rowspan}" style="{st_}">{txt}</th>'
+
+
+def render_hv_band_summary_html(d, tg):
+  head = ('<tr>' + _hv_th('Nhóm target', rowspan=2) + _hv_th('Số KH', rowspan=2) + _hv_th('Target', rowspan=2)
+          + _hv_th('Actual', rowspan=2) + _hv_th('% TH', rowspan=2) + _hv_th('Cần đến 95%', rowspan=2)
+          + _hv_th('GAP tiến độ', rowspan=2) + _hv_th('Số KH theo nhóm', colspan=len(HV_LETTERS)) + '</tr><tr>'
+          + ''.join(_hv_th(l, c) for l, _, c in HV_LETTERS) + '</tr>')
+  rows = []
+
+  def _cells(name, x, bold=False):
+    t, a = float(x['_t'].sum()), float(x['_a'].sum())
+    p = a / t * 100 if t > 0 else 0.0
+    cnt = x['Nhóm KH'].value_counts()
+    return ([(name, 'center', None, True), (f'{len(x):,}'.replace(',', '.'), 'center', None, True),
+             (_hv_tr(t), 'right', None, False), (_hv_tr(a), 'right', None, False),
+             (f'{p:.1f}%'.replace('.', ','), 'center', None if bold else _hv_pct_bg(p, tg), True),
+             (_hv_tr(x['_can95'].sum()), 'right', None, True), (_hv_tr(x['_gap'].sum()), 'right', None, False)]
+            + [(str(int(cnt.get(l, 0))) if cnt.get(l, 0) else '–', 'center', None, False) for l, _, _ in HV_LETTERS])
+  for name, _, _, _ in HV_BANDS:
+    rows.append(_cells(name, d[d['Nhóm target'] == name]))
+  tot = _cells('TỔNG SS', d, bold=True)
+  return _hv_table(head, rows, tot)
+
+
+def render_hv_nv_band_html(d, tg):
+  head = ('<tr>' + _hv_th('Tên NVBH', rowspan=2)
+          + ''.join(_hv_th(n, c, colspan=3) for n, _, _, c in HV_BANDS) + '</tr><tr>'
+          + ''.join(_hv_th('KH') + _hv_th('% TH') + _hv_th('Cần 95%') for _ in HV_BANDS) + '</tr>')
+
+  def _cells(x, tot=False):
+    out = []
+    for n, _, _, _ in HV_BANDS:
+      s = x[x['Nhóm target'] == n]
+      if s.empty:
+        out += [('–', 'center', None, False)] * 3
+        continue
+      t, a = float(s['_t'].sum()), float(s['_a'].sum())
+      p = a / t * 100 if t > 0 else 0.0
+      out += [(str(len(s)), 'center', None, False),
+              (f'{p:.0f}%', 'center', None if tot else _hv_pct_bg(p, tg), True),
+              (_hv_tr(s['_can95'].sum()), 'right', None, False)]
+    return out
+  rows = [[(nv, 'left', None, True)] + _cells(g) for nv, g in d.groupby('Tên NVBH', sort=True)]
+  return _hv_table(head, rows, [('TỔNG SS', 'left', None, True)] + _cells(d, tot=True))
+
+
+def render_hv_band_detail_html(d, band, color, tg):
+  x = d[d['Nhóm target'] == band]
+  cols = ['STT', 'Mã CH', 'Tên CH', 'NVBH', 'Thứ VT', 'Member type', 'Target', 'Actual', '% TH',
+          'Cần đến 95%', 'GAP tiến độ', 'RR T6–T9', 'Brand chưa mua', 'Nhóm']
+  t, a = float(x['_t'].sum()), float(x['_a'].sum())
+  p = a / t * 100 if t > 0 else 0.0
+  _ps = f'{p:.1f}%'.replace('.', ',')
+  banner = (f'NHÓM {HV_BAND_TITLE.get(band, band)} · {len(x)} KH · Target {_hv_tr(t)} · Actual {_hv_tr(a)}'
+            f' · {_ps} · Cần đến 95%: {_hv_tr(x["_can95"].sum())}')
+  head = (f'<tr>{_hv_th(banner, color, colspan=len(cols))}</tr><tr>' + ''.join(_hv_th(c) for c in cols) + '</tr>')
+  rows = []
+  for i, (_, r) in enumerate(x.iterrows(), 1):
+    pr = float(r['_p'])
+    rows.append([
+        (str(i), 'center', None, False), (str(r.get('Outlet Code', '')), 'center', None, False),
+        (str(r.get('Tên CH', '')), 'left', None, False), (str(r.get('Tên NVBH', '')), 'left', None, False),
+        (str(r.get('Thứ VT', '') or ''), 'center', None, False), (str(r.get('Member type', '')), 'center', None, False),
+        (_hv_tr(r['_t']), 'right', None, False), (_hv_tr(r['_a']), 'right', None, False),
+        (f'{pr:.0f}%', 'center', _hv_pct_bg(pr, tg), True), (_hv_tr(r['_can95']), 'right', None, True),
+        (_hv_tr(r['_gap']), 'right', None, False), (_hv_tr(r['_rr']), 'right', None, False),
+        (str(r.get('Brand Chưa mua', '') or ''), 'left', None, False), (r['Nhóm KH'], 'center', None, True),
+    ])
+  tot = ([('', 'center', None, False)] * 5 + [(f'TỔNG {band}', 'center', None, True),
+         (_hv_tr(t), 'right', None, True), (_hv_tr(a), 'right', None, True),
+         (f'{p:.0f}%', 'center', None, True), (_hv_tr(x['_can95'].sum()), 'right', None, True),
+         (_hv_tr(x['_gap'].sum()), 'right', None, True), (_hv_tr(x['_rr'].sum()), 'right', None, True),
+         ('', 'center', None, False), ('', 'center', None, False)])
+  return _hv_table(head, rows, tot)
+
+
+def render_hv_tracking(df_brand, filter_nv, mcp_df, report_date):
+  """Tab nhỏ 'Tracking Hội Viên' trong Báo Cáo Hội Viên (T12)."""
+  res = build_mbs_brand_report(df_brand, filter_nv, mcp_df=mcp_df)
+  d, tg, (el_d, tot_d) = build_hv_tracking(res.get('df_detail'), load_weekly_sales(), report_date)
+  _bn = get_month_cfg().get('mbs_brand_name') or 'HỘI VIÊN'
+  st.markdown(
+      '<h3 style="color:#034ea2;font-weight:800;margin-bottom:2px;text-align:center;'
+      'font-size:clamp(18px,3.6vw,30px);line-height:1.2;">TRACKING HỘI VIÊN – PHÂN NHÓM THEO TARGET KH</h3>',
+      unsafe_allow_html=True)
+  if d.empty:
+    st.warning('Không có dữ liệu Data_Brand để tracking hội viên.')
+    return
+  st.caption(f'CT {_bn} · Actual tới {report_date.strftime("%d/%m/%Y")} · Tiến độ {tg:.1f}% ({el_d}/{tot_d} ngày)'
+             f' · DS: triệu đồng · Lọc NV: {nv_label(filter_nv)} · RR = bình quân DS sau CK T6–T9 (data-2)')
+  st.markdown('<p style="font-weight:800;color:#034ea2;margin:10px 0 4px;">1. TỔNG HỢP 5 NHÓM TARGET</p>',
+              unsafe_allow_html=True)
+  st.markdown(render_hv_band_summary_html(d, tg), unsafe_allow_html=True)
+  st.markdown('<p style="font-weight:800;color:#034ea2;margin:14px 0 4px;">'
+              '2. TỪNG NV × 5 NHÓM TARGET (Số KH · % TH · Cần đến 95%)</p>', unsafe_allow_html=True)
+  st.markdown(render_hv_nv_band_html(d, tg), unsafe_allow_html=True)
+  for i, (band, _, _, color) in enumerate(HV_BANDS, 3):
+    if (d['Nhóm target'] == band).any():
+      st.markdown(f'<p style="font-weight:800;color:#034ea2;margin:14px 0 4px;">{i}. CHI TIẾT KH '
+                  f'{HV_BAND_TITLE[band]}</p>', unsafe_allow_html=True)
+      st.markdown(render_hv_band_detail_html(d, band, color, tg), unsafe_allow_html=True)
+  st.caption('Nhóm: ' + ' · '.join(f'{l} {n}' for l, n, _ in HV_LETTERS)
+             + f'. Cần đến 95% = max(95% × Target − Actual, 0). GAP tiến độ = max(Target × {tg:.1f}% − Actual, 0).'
+             f' % TH: xanh ≥ {tg:.1f}% · vàng {tg * 0.8:.1f}–{tg:.1f}% · đỏ < {tg * 0.8:.1f}%.')
+  _csv = d.assign(**{'Cần đến 95%': d['_can95'], 'GAP tiến độ': d['_gap'], 'RR T6-T9': d['_rr']})
+  _csv = _csv.drop(columns=[c for c in _csv.columns if str(c).startswith('_')])
+  st.download_button('📥 Tải CSV Tracking Hội Viên', _csv.to_csv(index=False).encode('utf-8-sig'),
+                     file_name='Tracking_Hoi_Vien.csv',
+                     mime='text/csv', key='dl_hv_tracking')
+
+
+def _hv_view():
+  """Ô chọn 2 tab nhỏ của Báo Cáo Hội Viên (chỉ tháng có cfg 'hv_tracking')."""
+  if not get_month_cfg().get('hv_tracking'):
+    return 'Data Hội Viên'
+  return st.radio('Xem', ['Data Hội Viên', 'Tracking Hội Viên'], horizontal=True,
+                  key='hv_view', label_visibility='collapsed')
+
+
+
 def mbs_group_meta(hv=False):
   """Tên + màu 6 nhóm MBS. hv=True (Hội Viên Tết 2027, T11): Nhóm 5 = Còn lại, Nhóm 6 = Chưa phát sinh DS."""
   m = {
@@ -26180,6 +26434,8 @@ if _nav == '📊 BÁO CÁO KPI':
       st.markdown(note_html, unsafe_allow_html=True)
 
 
+  elif selected_kpi == 'MBS_BRAND' and _hv_view() == 'Tracking Hội Viên':
+    render_hv_tracking(df_brand, filter_nv, mcp, report_date)
   elif selected_kpi == 'MBS_BRAND':
     def _hv_filter(dfx, members, missions, pcts):
       """Lọc BRAND / Đạt Nhiệm Vụ / % TH (dùng chung cho thẻ 6 nhóm và bảng chi tiết)."""
