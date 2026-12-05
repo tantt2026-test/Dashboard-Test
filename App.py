@@ -16010,8 +16010,8 @@ def render_hv_band_detail_html(d, band, color, tg, nv_ct=None):
   x = d[d['Nhóm target'] == band]
   share = bool(nv_ct) and band in HV_CT_SHARE_BANDS
   sup_ct = float(sum(nv_ct.values())) if share else 0.0
-  cols = ['STT', 'Mã CH', 'Tên CH', 'NVBH', 'Thứ VT', 'Member type', 'Target'] + (['% Target / CT NV'] if share else []) + ['Actual', '% TH',
-          'GAP 95%', 'GAP 100%', 'GAP 105%', 'GAP tiến độ', 'RR T6–T9', 'Brand chưa mua', 'Nhóm']
+  cols = ['STT', 'Mã CH', 'Tên CH', 'NVBH', 'Thứ VT', 'Member type', 'RR T6–T9', 'Target'] + (['% Target / CT NV'] if share else []) + ['Actual', '% TH',
+          'GAP 95%', 'GAP 100%', 'GAP 105%', 'GAP tiến độ', 'Brand chưa mua', 'Nhóm']
   t, a = float(x['_t'].sum()), float(x['_a'].sum())
   p = a / t * 100 if t > 0 else 0.0
   _ps = f'{p:.1f}%'.replace('.', ',')
@@ -16026,21 +16026,21 @@ def render_hv_band_detail_html(d, band, color, tg, nv_ct=None):
         (str(i), 'center', None, False), (str(r.get('Outlet Code', '')), 'center', None, False),
         (str(r.get('Tên CH', '')), 'left', None, False), (str(r.get('Tên NVBH', '')), 'left', None, False),
         (str(r.get('Thứ VT', '') or ''), 'center', None, False), (str(r.get('Member type', '')), 'center', None, False),
-        (_hv_tr(r['_t']), 'right', None, False),
+        (_hv_tr(r['_rr']), 'right', None, False), (_hv_tr(r['_t']), 'right', None, False),
     ] + ([(_hv_share(float(r['_t']), nv_ct.get(str(r.get('Tên NVBH', '')).strip(), 0.0)), 'center', None, True)]
          if share else []) + [
         (_hv_tr(r['_a']), 'right', None, False),
         (f'{pr:.0f}%', 'center', _hv_pct_bg(pr, tg), True), (_hv_tr(r['_can95']), 'right', None, True),
         (_hv_tr(r['_can100']), 'right', None, True), (_hv_tr(r['_can105']), 'right', None, True),
-        (_hv_tr(r['_gap']), 'right', None, False), (_hv_tr(r['_rr']), 'right', None, False),
+        (_hv_tr(r['_gap']), 'right', None, False),
         (str(r.get('Brand Chưa mua', '') or ''), 'left', None, False), (r['Nhóm KH'], 'center', None, True),
     ])
   tot = ([('', 'center', None, False)] * 5 + [(f'TỔNG {band}', 'center', None, True),
-         (_hv_tr(t), 'right', None, True)] + ([(_hv_share(t, sup_ct), 'center', None, True)] if share else []) + [
+         (_hv_tr(x['_rr'].sum()), 'right', None, True), (_hv_tr(t), 'right', None, True)] + ([(_hv_share(t, sup_ct), 'center', None, True)] if share else []) + [
          (_hv_tr(a), 'right', None, True),
          (f'{p:.0f}%', 'center', None, True), (_hv_tr(x['_can95'].sum()), 'right', None, True),
          (_hv_tr(x['_can100'].sum()), 'right', None, True), (_hv_tr(x['_can105'].sum()), 'right', None, True),
-         (_hv_tr(x['_gap'].sum()), 'right', None, True), (_hv_tr(x['_rr'].sum()), 'right', None, True),
+         (_hv_tr(x['_gap'].sum()), 'right', None, True),
          ('', 'center', None, False), ('', 'center', None, False)])
   return _hv_table(head, rows, tot)
 
