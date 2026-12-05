@@ -15899,8 +15899,18 @@ _HV_TOT = ('background-color:#1a365d !important;color:#ffffff !important;font-we
 _HV_PCT_FG = {'#c6f6d5': '#22543d', '#fefcbf': '#744210', '#fed7d7': '#c53030'}
 
 
-def _hv_table(head_html, body_rows, tot_row=None):
-  """body_rows / tot_row: list các ô (text, align, bg|None, bold)."""
+def _hv_sticky(j, fz_w):
+  """Style cố định cột j (j < số cột cố định): sticky + vị trí left + độ rộng cố định."""
+  if not fz_w or j >= len(fz_w):
+    return ''
+  left = sum(fz_w[:j])
+  w = fz_w[j]
+  return (f'position:sticky;left:{left}px;z-index:2;min-width:{w}px;max-width:{w}px;width:{w}px;'
+          + ('box-shadow:2px 0 0 #2b6cb0;' if j == len(fz_w) - 1 else ''))
+
+
+def _hv_table(head_html, body_rows, tot_row=None, fz_w=None):
+  """body_rows / tot_row: list các ô (text, align, bg|None, bold). fz_w: độ rộng (px) các cột đầu cố định."""
   h = ['<div style="overflow-x:auto;-webkit-overflow-scrolling:touch;">',
        '<table class="custom-kpi-table" style="border-collapse:separate;border-spacing:0;'
        'width:max-content;min-width:100%;font-family:Arial,sans-serif;">',
@@ -15908,17 +15918,17 @@ def _hv_table(head_html, body_rows, tot_row=None):
   for i, cells in enumerate(body_rows):
     zebra = '#e6f4fc' if i % 2 == 0 else '#ffffff'
     h.append('<tr>')
-    for cell in cells:
+    for j, cell in enumerate(cells):
       txt, al, bg, b = cell[:4]
       # ô % (nền nhạt đỏ/vàng/xanh) luôn có màu chữ đậm cùng tông → Dark mode trên app không bị chữ sáng trên nền sáng
       fg = cell[4] if len(cell) > 4 else _HV_PCT_FG.get(bg)
-      h.append(f'<td style="{_HV_TD}text-align:{al} !important;background-color:{bg or zebra} !important;'
+      h.append(f'<td style="{_HV_TD}{_hv_sticky(j, fz_w)}text-align:{al} !important;background-color:{bg or zebra} !important;'
                f'{"font-weight:700;" if b else ""}{f"color:{fg} !important;" if fg else ""}">{txt}</td>')
     h.append('</tr>')
   if tot_row:
     h.append('<tr class="row-total">')
-    for txt, al, _bg, _b in tot_row:
-      h.append(f'<td class="row-total-cell" style="{_HV_TOT}text-align:{al} !important;">{txt}</td>')
+    for j, (txt, al, _bg, _b) in enumerate(tot_row):
+      h.append(f'<td class="row-total-cell" style="{_HV_TOT}{_hv_sticky(j, fz_w)}text-align:{al} !important;">{txt}</td>')
     h.append('</tr>')
   h.append('</tbody></table></div>')
   return ''.join(h)
@@ -16046,6 +16056,7 @@ def _hv_share(v, tot):
   return f'{v / tot * 100:.1f}%'.replace('.', ',')
 
 
+HV_DETAIL_FZ_W = [44, 150, 80, 170]  # cố định STT · NVBH · Mã CH · Tên CH (bảng chi tiết từ bảng 3)
 HV_MT_LEVELS = {'M1 95%': '_can95', 'M2 100%': '_can100', 'M3 105%': '_can105'}
 
 
@@ -16084,7 +16095,10 @@ def render_hv_band_detail_html(d, band, color, tg, nv_ct=None, lvl='M1 95%'):
   banner = (f'NHÓM {HV_BAND_TITLE.get(band, band)} · {len(x)} KH · Target {_hv_tr(t)} · Actual {_hv_tr(a)}'
             f' · {_ps} · GAP 95%: {_hv_tr(x["_can95"].sum())} · GAP 100%: {_hv_tr(x["_can100"].sum())}'
             f' · GAP 105%: {_hv_tr(x["_can105"].sum())}')
-  head = (f'<tr>{_hv_th(banner, color, colspan=len(cols))}</tr><tr>' + ''.join(_hv_th(c) for c in cols) + '</tr>')
+  fz_w = HV_DETAIL_FZ_W
+  head = (f'<tr>{_hv_th(banner, color, colspan=len(cols))}</tr><tr>'
+          + ''.join(_hv_th(c).replace('style="', f'style="{_hv_sticky(j, fz_w)}z-index:3;', 1) if j < len(fz_w) else _hv_th(c)
+                    for j, c in enumerate(cols)) + '</tr>')
   chk_bg = {'Đạt': '#c6f6d5', 'Rớt': '#fed7d7'}
   rows = []
   for i, (_, r) in enumerate(x.iterrows(), 1):
@@ -16117,7 +16131,7 @@ def render_hv_band_detail_html(d, band, color, tg, nv_ct=None, lvl='M1 95%'):
          (_hv_tr(x['_can100'].sum()), 'right', None, True), (_hv_tr(x['_can105'].sum()), 'right', None, True),
          (str(n_tot), 'center', None, True), (_hv_mtvt(float(x[gcol].sum()), n_tot), 'right', None, True),
          ('', 'center', None, False), ('', 'center', None, False)])
-  return _hv_table(head, rows, tot)
+  return _hv_table(head, rows, tot, fz_w)
 
 
 def _hv_detail_slicers(x):
