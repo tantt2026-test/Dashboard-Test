@@ -401,72 +401,106 @@ class _SearchPanelState extends State<SearchPanel> {
     return out;
   }
 
-  // ----- Combo tổng quan NV: tháng T-1 và tháng T -----
+  /// '63618' → '63.618' (như báo cáo Combo); chuỗi khác giữ nguyên
+  String _fmtNum(Object? v) {
+    final n = num.tryParse('$v');
+    if (n == null || '$v'.contains('%')) return '$v';
+    final s = n.round().abs().toString();
+    final b = StringBuffer();
+    for (var i = 0; i < s.length; i++) {
+      if (i > 0 && (s.length - i) % 3 == 0) b.write('.');
+      b.write(s[i]);
+    }
+    return '${n < 0 ? '-' : ''}$b';
+  }
+
+  /// Khoá ghép CT Combo giữa 2 tháng (tên CT đổi theo tháng): nhóm + mốc "1 ĐH xxxK"
+  String _progKey(int idx) {
+    final g = _cbp[idx][0];
+    final m = RegExp(r'1\s*ĐH\s*(\d+)\s*K', caseSensitive: false).firstMatch(_cbp[idx][1]);
+    return '$g|${m?.group(1) ?? _cbp[idx][1]}';
+  }
+
+  // ----- Combo tổng quan NV: tháng T-1 và tháng T (header 2 tầng như báo cáo ĐH Combo) -----
   List<Map<String, dynamic>> _nvCombo(Map<String, dynamic> n, int no) {
     final name = '${n['n']}';
     final out = <Map<String, dynamic>>[_title('$no. COMBO – SO SÁNH ${_hvl[0]} / ${_hvl[1]} (tới ${widget.data['asof'] ?? ''})')];
     final keys = ((widget.data['cbk'] as List?) ?? const []).map((e) => '$e').toList();
-    final months = [('cb1', _hvl[0], 100), ('cb', _hvl[1], _tg)];
-    final body = <List<Map<String, dynamic>>>[];
-    for (final ch in ['OFF', 'ON']) {
-      for (final (key, lab, moc) in months) {
-        final cb = n[key] as Map?;
-        final v = cb?[ch] as List?;
-        if (v == null) continue;
-        body.add([
-          _c(ch, b: true),
-          _c(lab, b: true),
-          for (var i = 0; i < keys.length; i++)
-            keys[i].startsWith('%')
-                ? _c('${v[i]}', b: true, bg: _numPct('${v[i]}') == null ? null : _stdBg(_numPct('${v[i]}')!, moc))
-                : _c('${v[i]}'),
-        ]);
-      }
-    }
-    if (body.isNotEmpty) {
+    final months = [('cb1', _hvl[0]), ('cb', _hvl[1])];
+    final chs = ['OFF', 'ON'].where((ch) => months.any((m) => (n[m.$1] as Map?)?[ch] != null)).toList();
+    if (chs.isNotEmpty) {
       out.add(_tbl([
-        [_h('Kênh'), _h('Tháng'), for (final k in keys) _h(k)]
-      ], body, fz: 2));
+        [_h('Tháng', rs: 2), for (final ch in chs) _h('Kênh $ch', cs: keys.length)],
+        [for (final _ in chs) for (final k in keys) _h(k)],
+      ], [
+        for (final (key, lab) in months)
+          [
+            _c(lab, b: true),
+            for (final ch in chs)
+              for (var i = 0; i < keys.length; i++)
+                () {
+                  final v = ((n[key] as Map?)?[ch] as List?);
+                  if (v == null) return _c('–');
+                  final x = '${v[i]}';
+                  if (keys[i].startsWith('%')) {
+                    final pv = _numPct(x);
+                    return _c(x, b: true, bg: pv == null ? null : _stdBg(pv));
+                  }
+                  return _c(_fmtNum(x));
+                }(),
+          ],
+      ], fz: 1));
       out.add(_para(
           'Target / MTD CH: số CH trong DS Combo / số CH đã có ĐH Combo · Chỉ tiêu DS, TH DS: nghìn đồng (như báo cáo Combo). '
           'Màu %: > 100% tím · 75–100% xanh · 50–<75% cam · 25–<50% vàng · < 25% đỏ.',
           cap: true));
     }
-    final names = _cbp;
-    // theo từng chương trình, từng tháng
-    final progRows = <List<Map<String, dynamic>>>[];
+    // theo từng chương trình: hàng = CT, cột = tháng (Số KH · Đã TG · Chưa TG · %)
+    final agg = <String, Map<String, List<int>>>{}; // khoá CT → tháng → [số KH, đã tham gia]
+    final label = <String, int>{}; // khoá CT → chỉ số tên (ưu tiên tháng T)
     final orders = <String, List<num>>{}; // mã KH → [ĐH T-1, ĐH T]
-    for (final (key, lab, _) in months) {
-      final byProg = <int, List<int>>{};
+    for (final (key, lab) in months) {
       for (final k in _kh) {
         final c = k[key] as Map?;
         if (c == null) continue;
         final mine = (c['nv'] == name) || (c['nv'] == '' && k['nv'] == name);
         if (!mine) continue;
         for (final p in (c['p'] as List? ?? const [])) {
-          final e = byProg.putIfAbsent((p as List)[0] as int, () => [0, 0]);
+          final idx = (p as List)[0] as int;
+          final pk = _progKey(idx);
+          if (key == 'cb' || !label.containsKey(pk)) label[pk] = idx;
+          final e = agg.putIfAbsent(pk, () => {}).putIfAbsent(lab, () => [0, 0]);
           e[0]++;
           if ('${p[1]}'.startsWith('Đã')) e[1]++;
         }
         final nn = (c['n'] as num?) ?? 0;
         if (nn > 0) (orders['${k['c']}'] ??= [0, 0])[key == 'cb1' ? 0 : 1] = nn;
       }
-      for (final e in byProg.entries) {
-        progRows.add([
-          _c(lab, b: true),
-          _c(names[e.key][0], b: true),
-          _c(names[e.key][1], al: 'l'),
-          _c('${e.value[0]}'),
-          _c('${e.value[1]}', b: true),
-          _c('${e.value[0] - e.value[1]}'),
-          _c(_pct(e.value[1], e.value[0]), b: true, bg: _pctBg(e.value[1], e.value[0], key == 'cb1' ? 100 : _tg)),
-        ]);
-      }
     }
-    if (progRows.isNotEmpty) {
+    if (agg.isNotEmpty) {
+      final names = _cbp;
+      final pks = agg.keys.toList()..sort();
       out.add(_tbl([
-        [_h('Tháng'), _h('Nhóm Combo'), _h('Chương trình'), _h('Số KH áp dụng'), _h('Đã tham gia'), _h('Chưa tham gia'), _h('% tham gia')]
-      ], progRows, fz: 2));
+        [_h('Nhóm Combo', rs: 2), _h('Chương trình (${_hvl[1]})', rs: 2), for (final (_, lab) in months) _h(lab, cs: 4)],
+        [for (final _ in months) ...[_h('Số KH áp dụng'), _h('Đã tham gia'), _h('Chưa tham gia'), _h('% tham gia')]],
+      ], [
+        for (final pk in pks)
+          [
+            _c(names[label[pk]!][0], b: true),
+            _c(names[label[pk]!][1], al: 'l'),
+            for (final (_, lab) in months)
+              ...() {
+                final e = agg[pk]![lab];
+                if (e == null) return [_c('–'), _c('–'), _c('–'), _c('–')];
+                return [
+                  _c('${e[0]}'),
+                  _c('${e[1]}', b: true),
+                  _c('${e[0] - e[1]}'),
+                  _c(_pct(e[1], e[0]), b: true, bg: _pctBg(e[1], e[0])),
+                ];
+              }(),
+          ],
+      ], fz: 2));
     }
     if (orders.isNotEmpty) {
       final byCode = {for (final k in _kh) '${k['c']}': k};
@@ -474,7 +508,8 @@ class _SearchPanelState extends State<SearchPanel> {
         ..sort((x, y) => (orders[y]![1] * 1000 + orders[y]![0]).compareTo(orders[x]![1] * 1000 + orders[x]![0]));
       out.add(_para('KH có ĐH Combo ${_hvl[0]} / ${_hvl[1]} (${codes.length} KH):'));
       out.add(_tbl([
-        [_h('Mã KH'), _h('Tên KH'), _h('Kênh'), _h('Số ĐH ${_hvl[0]}'), _h('Số ĐH ${_hvl[1]}'), _h('Ngày gần nhất ${_hvl[1]}')]
+        [_h('Mã KH', rs: 2), _h('Tên KH', rs: 2), _h('Kênh', rs: 2), _h('Số ĐH Combo', cs: 2), _h('Ngày ĐH gần nhất', cs: 2)],
+        [_h(_hvl[0]), _h(_hvl[1]), _h(_hvl[0]), _h(_hvl[1])],
       ], [
         for (final c in codes)
           [
@@ -484,7 +519,8 @@ class _SearchPanelState extends State<SearchPanel> {
             _c(orders[c]![0] > 0 ? '${orders[c]![0]}' : '–'),
             _c(orders[c]![1] > 0 ? '${orders[c]![1]}' : '–', b: true,
                 bg: orders[c]![1] == 0 && orders[c]![0] > 0 ? '#fed7d7' : null),
-            _c('${(byCode[c]?['cb'] as Map?)?['last'] ?? ''}'),
+            _c('${(byCode[c]?['cb1'] as Map?)?['last'] ?? ''}'.isEmpty ? '–' : '${(byCode[c]?['cb1'] as Map?)?['last']}'),
+            _c('${(byCode[c]?['cb'] as Map?)?['last'] ?? ''}'.isEmpty ? '–' : '${(byCode[c]?['cb'] as Map?)?['last']}'),
           ],
       ], fz: 2));
       out.add(_para('Ô đỏ: KH có ĐH Combo ${_hvl[0]} nhưng ${_hvl[1]} chưa có.', cap: true));
@@ -492,7 +528,7 @@ class _SearchPanelState extends State<SearchPanel> {
     return out;
   }
 
-  // ----- Combo của 1 KH: tháng T-1 và tháng T -----
+  // ----- Combo của 1 KH: tháng T-1 và tháng T (header 2 tầng) -----
   List<Map<String, dynamic>> _khCombo(Map<String, dynamic> k, int no) {
     final out = <Map<String, dynamic>>[_title('$no. COMBO – SO SÁNH ${_hvl[0]} / ${_hvl[1]}')];
     final c1 = k['cb1'] as Map?, c0 = k['cb'] as Map?;
@@ -500,13 +536,13 @@ class _SearchPanelState extends State<SearchPanel> {
       out.add(_para('KH không có trong DS Combo và chưa có ĐH Combo ở ${_hvl[0]} và ${_hvl[1]}.', cap: true));
       return out;
     }
-    List<Map<String, dynamic>> sumRow(String lab, Map? c) {
-      if (c == null) return [_c(lab, b: true), _c('–'), _c('Không có'), _c('–'), _c('–'), _c('–')];
+    final months = [(_hvl[0], c1), ('${_hvl[1]} (tới ${widget.data['asof'] ?? ''})', c0)];
+    List<Map<String, dynamic>> cells(Map? c) {
+      if (c == null) return [_c('–'), _c('Không có'), _c('–'), _c('–'), _c('–')];
       final ps = (c['p'] as List? ?? const []);
       final da = ps.where((p) => '${(p as List)[1]}'.startsWith('Đã')).length;
       final n = (c['n'] as num?) ?? 0;
       return [
-        _c(lab, b: true),
         _c('${c['ch']}'),
         _c(ps.isEmpty ? 'Không trong DS' : '${ps.length} CT'),
         _c(ps.isEmpty ? '–' : '$da/${ps.length}', b: true),
@@ -515,27 +551,41 @@ class _SearchPanelState extends State<SearchPanel> {
       ];
     }
     out.add(_tbl([
-      [_h('Tháng'), _h('Kênh'), _h('DS áp dụng'), _h('Đã tham gia'), _h('Số ĐH Combo'), _h('Ngày ĐH gần nhất')]
+      [for (final (lab, _) in months) _h(lab, cs: 5)],
+      [for (final _ in months) ...[_h('Kênh'), _h('DS áp dụng'), _h('Đã tham gia'), _h('Số ĐH Combo'), _h('Ngày ĐH gần nhất')]],
     ], [
-      sumRow(_hvl[0], c1),
-      sumRow('${_hvl[1]} (tới ${widget.data['asof'] ?? ''})', c0),
-    ]));
+      [for (final (_, c) in months) ...cells(c)],
+    ], fz: 0));
+    // từng CT: hàng = CT, cột = trạng thái từng tháng
     final names = _cbp;
-    final rows = <List<Map<String, dynamic>>>[];
-    for (final (lab, c) in [(_hvl[0], c1), (_hvl[1], c0)]) {
+    final st = <String, Map<int, String>>{}; // khoá CT → tháng(0/1) → trạng thái
+    final label = <String, int>{};
+    for (var mi = 0; mi < 2; mi++) {
+      final c = mi == 0 ? c1 : c0;
       for (final p in (c?['p'] as List? ?? const [])) {
-        rows.add([
-          _c(lab, b: true),
-          _c(names[(p as List)[0] as int][0], b: true),
-          _c(names[p[0] as int][1], al: 'l'),
-          _c('${p[1]}', b: true, bg: '${p[1]}'.startsWith('Đã') ? '#c6f6d5' : '#fed7d7'),
-        ]);
+        final idx = (p as List)[0] as int;
+        final pk = _progKey(idx);
+        if (mi == 1 || !label.containsKey(pk)) label[pk] = idx;
+        st.putIfAbsent(pk, () => {})[mi] = '${p[1]}';
       }
     }
-    if (rows.isNotEmpty) {
+    if (st.isNotEmpty) {
+      final pks = st.keys.toList()..sort();
+      Map<String, dynamic> stCell(String? v) => v == null
+          ? _c('Không áp dụng')
+          : _c(v, b: true, bg: v.startsWith('Đã') ? '#c6f6d5' : '#fed7d7');
       out.add(_tbl([
-        [_h('Tháng'), _h('Nhóm Combo'), _h('Chương trình'), _h('Trạng thái tham gia')]
-      ], rows));
+        [_h('Nhóm Combo', rs: 2), _h('Chương trình (${_hvl[1]})', rs: 2), _h('Trạng thái tham gia', cs: 2)],
+        [_h(_hvl[0]), _h(_hvl[1])],
+      ], [
+        for (final pk in pks)
+          [
+            _c(names[label[pk]!][0], b: true),
+            _c(names[label[pk]!][1], al: 'l'),
+            stCell(st[pk]![0]),
+            stCell(st[pk]![1]),
+          ],
+      ], fz: 2));
     }
     return out;
   }
