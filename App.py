@@ -713,6 +713,7 @@ MONTH_OPTIONS = {
         'mbs_menu_label': 'BÁO CÁO HỘI VIÊN',  # tên ngắn ở menu báo cáo (user chốt 03/12)
         'mbs_tab_label': 'BÁO CÁO HỘI VIÊN',  # tên ngắn ở mục Các tab khác (user chốt 03/12)
         'hv_tracking': True,  # BC Hội Viên: 2 tab nhỏ Data Hội Viên / Tracking Hội Viên (user chốt 05/12)
+        'hv_abc': True,  # Hội viên 7 nhóm A–G (Còn lại tách E đúng / F dưới tiến độ) (user chốt 05/12)
         'hv_cap': True,  # CV 549: chặn trần DS 13 SP trọng yếu (file RAW TRACKING CAP TRẦN; chưa có → file tháng trước)
         'hide_reports': ('TEA_BATTLE',),  # Kế hoạch tác chiến Trà Búp Non là báo cáo T10
         'sup': 't12',  # tab 🎁 TRACKING THƯỞNG — CV 029 / 543 / 544 / 550 / 551 / 552
@@ -14980,6 +14981,8 @@ def build_mbs_nv_summary_asof(df_detail, df_rpt, report_date, filter_nv=None, me
       nhom = 6
     if t11 and nhom in (5, 6):  # Hội Viên Tết 2027: Nhóm 5 = Còn lại, Nhóm 6 = Chưa phát sinh DS
       nhom = 11 - nhom
+    if t11:
+      nhom = hv_abc_regroup(nhom, pct)
     rate = 0.0
     if t11 and mission:
       rate = next((r for lim, _, r in MBS_T11_LEVELS if pct >= lim), 0.0)
@@ -14995,16 +14998,13 @@ def build_mbs_nv_summary_asof(df_detail, df_rpt, report_date, filter_nv=None, me
   d = pd.DataFrame(rows)
   if d.empty:
     return empty
-
+  _gids = mbs_gids() if t11 else list(range(1, 7))
+  _c1 = mbs_gcol(1) if t11 else 'Nhóm 1'
   out_rows = []
   for nv, g in d.groupby('Tên NVBH', sort=True):
     total = len(g)
     n1 = int((g['Nhóm'] == 1).sum())
-    n2 = int((g['Nhóm'] == 2).sum())
-    n3 = int((g['Nhóm'] == 3).sum())
-    n4 = int((g['Nhóm'] == 4).sum())
-    n5 = int((g['Nhóm'] == 5).sum())
-    n6 = int((g['Nhóm'] == 6).sum())
+    _ncnt = {mbs_gcol(k): int((g['Nhóm'] == k).sum()) for k in _gids}
     n_nv = int(g['Mission'].sum())  # số CH đã đạt Nhiệm Vụ
     act = float(g['Actual'].sum())
     tgt = float(g['Target'].sum())
@@ -15013,13 +15013,9 @@ def build_mbs_nv_summary_asof(df_detail, df_rpt, report_date, filter_nv=None, me
     row = {
         'Tên NVBH': nv,
         'Tổng KH': total,
-        'Nhóm 1': n1,
+        _c1: n1,
         '% Đạt': pct_dat,
-        'Nhóm 2': n2,
-        'Nhóm 3': n3,
-        'Nhóm 4': n4,
-        'Nhóm 5': n5,
-        'Nhóm 6': n6,
+        **{c: v for c, v in _ncnt.items() if c != _c1},
         'Đạt NV': n_nv,
         '% Đạt NV': round(n_nv / total * 100, 1) if total else 0.0,
         'Actual': act,
@@ -15029,20 +15025,16 @@ def build_mbs_nv_summary_asof(df_detail, df_rpt, report_date, filter_nv=None, me
     if t11:
       row['Điểm thưởng DK'] = float(g['Điểm thưởng DK'].sum())
     out_rows.append(row)
-  out = pd.DataFrame(out_rows).sort_values('Nhóm 1', ascending=False).reset_index(drop=True)
+  out = pd.DataFrame(out_rows).sort_values(_c1, ascending=False).reset_index(drop=True)
   out.insert(0, 'STT', range(1, len(out) + 1))
   # Dòng tổng
   tot = {
       'STT': '',
       'Tên NVBH': 'TỔNG CỘNG',
       'Tổng KH': int(out['Tổng KH'].sum()),
-      'Nhóm 1': int(out['Nhóm 1'].sum()),
-      '% Đạt': round(out['Nhóm 1'].sum() / out['Tổng KH'].sum() * 100, 1) if out['Tổng KH'].sum() else 0.0,
-      'Nhóm 2': int(out['Nhóm 2'].sum()),
-      'Nhóm 3': int(out['Nhóm 3'].sum()),
-      'Nhóm 4': int(out['Nhóm 4'].sum()),
-      'Nhóm 5': int(out['Nhóm 5'].sum()),
-      'Nhóm 6': int(out['Nhóm 6'].sum()),
+      _c1: int(out[_c1].sum()),
+      '% Đạt': round(out[_c1].sum() / out['Tổng KH'].sum() * 100, 1) if out['Tổng KH'].sum() else 0.0,
+      **{mbs_gcol(k): int(out[mbs_gcol(k)].sum()) for k in _gids if mbs_gcol(k) != _c1},
       'Đạt NV': int(out['Đạt NV'].sum()),
       '% Đạt NV': round(out['Đạt NV'].sum() / out['Tổng KH'].sum() * 100, 1) if out['Tổng KH'].sum() else 0.0,
       'Actual': float(out['Actual'].sum()),
@@ -15122,8 +15114,9 @@ def render_mbs_nv_summary_html(df, title='TỔNG HỢP THEO NV — CHỐT ĐẠT
   if df is None or df.empty:
     return ''
   cols = [c for c in [
-      'STT', 'Tên NVBH', 'Tổng KH', 'Nhóm 1', '% Đạt',
-      'Nhóm 2', 'Nhóm 3', 'Nhóm 4', 'Nhóm 5', 'Nhóm 6', 'Đạt NV', '% Đạt NV',
+      'STT', 'Tên NVBH', 'Tổng KH', 'Nhóm 1', 'Nhóm A', '% Đạt',
+      'Nhóm 2', 'Nhóm 3', 'Nhóm 4', 'Nhóm 5', 'Nhóm 6',
+      'Nhóm B', 'Nhóm C', 'Nhóm D', 'Nhóm E', 'Nhóm F', 'Nhóm G', 'Đạt NV', '% Đạt NV',
       'Actual', 'Target', '% TH', 'Điểm thưởng DK',
   ] if c in df.columns]
 
@@ -15261,6 +15254,8 @@ def _hv_letter(nhom, pct, tg):
     nhom = int(nhom)
   except Exception:
     return 'F'
+  if hv_abc() and 1 <= nhom <= 7:  # đã phân A–G sẵn (1–7)
+    return 'ABCDEFG'[nhom - 1]
   if nhom in (1, 2, 3, 4):
     return 'ABCD'[nhom - 1]
   if nhom == 6:
@@ -15379,7 +15374,10 @@ def render_hv_band_summary_html(d, tg):
     t, a = float(x['_t'].sum()), float(x['_a'].sum())
     p = a / t * 100 if t > 0 else 0.0
     cnt = x['Nhóm KH'].value_counts()
-    return ([(name, 'center', None, True), (f'{len(x):,}'.replace(',', '.'), 'center', None, True),
+    _bc = next((c for n, _, _, c in HV_BANDS if n == name), None)
+    _nm = (f'<span style="display:inline-block;background:{_bc};color:#ffffff;font-weight:800;'
+           f'padding:2px 10px;border-radius:6px;">{name}</span>') if _bc else name
+    return ([(_nm, 'center', None, True), (f'{len(x):,}'.replace(',', '.'), 'center', None, True),
              (_hv_tr(t), 'right', None, False), (_hv_tr(a), 'right', None, False),
              (f'{p:.1f}%'.replace('.', ','), 'center', None if bold else _hv_pct_bg(p, tg), True),
              (_hv_tr(x['_can95'].sum()), 'right', None, True), (_hv_tr(x['_gap'].sum()), 'right', None, False)]
@@ -15442,10 +15440,67 @@ def render_hv_band_detail_html(d, band, color, tg):
   return _hv_table(head, rows, tot)
 
 
-def render_hv_tracking(df_brand, filter_nv, mcp_df, report_date):
+def _hv_track_filters(det, groups):
+  """Ô lọc của tab Tracking — CÙNG key với tab Data Hội Viên (app nhờ App.py tính khi đang ở tab Tracking)."""
+  st.markdown('<p style="font-weight:800;color:#034ea2;margin:8px 0 4px;font-size:13px;">🔎 Bộ lọc</p>',
+              unsafe_allow_html=True)
+  c0, c1, c2, c3 = st.columns(4)
+  with c0:
+    st.markdown('<p class="filter-label" style="margin-bottom:2px;font-size:11px !important;">👁️ Lọc nhóm</p>',
+                unsafe_allow_html=True)
+    nh = st.multiselect('', options=sorted(groups), default=[], format_func=lambda x: groups[x]['name'],
+                        key='mbs_brand_nhom_filter', placeholder='Tất cả nhóm', label_visibility='collapsed')
+  brand_opts = sorted({str(x).strip() for x in det.get('Member type', pd.Series(dtype=str)).dropna()
+                       if str(x).strip() and str(x).strip().lower() not in ('nan', 'none')})
+  with c1:
+    st.markdown('<p class="filter-label" style="margin-bottom:2px;font-size:11px !important;">🏷️ Lọc BRAND</p>',
+                unsafe_allow_html=True)
+    mem = st.multiselect('', options=brand_opts, default=[], key='mbs_brand_member_filter',
+                         placeholder='Tất cả BRAND', label_visibility='collapsed')
+  with c2:
+    st.markdown('<p class="filter-label" style="margin-bottom:2px;font-size:11px !important;">✅ Đạt Nhiệm Vụ</p>',
+                unsafe_allow_html=True)
+    mis = st.multiselect('', options=['Có', 'Không'], default=[], key='mbs_brand_mission_filter',
+                         placeholder='Tất cả', label_visibility='collapsed')
+  with c3:
+    st.markdown('<p class="filter-label" style="margin-bottom:2px;font-size:11px !important;">📊 Lọc % TH</p>',
+                unsafe_allow_html=True)
+    pcts = st.multiselect('', options=['< 50%', '≥ 50% & < 75%', '≥ 75% & < 100%'], default=[],
+                          key='mbs_brand_pct_th_filter', placeholder='Tất cả % TH', label_visibility='collapsed')
+  x = det
+  if nh:
+    x = x[x['Nhóm'].isin(nh)]
+  if mem and 'Member type' in x.columns:
+    x = x[x['Member type'].astype(str).str.strip().isin(mem)]
+  if mis and 'Đạt nhiệm vụ' in x.columns:
+    x = x[x['Đạt nhiệm vụ'].astype(str).str.strip().isin(mis)]
+  if pcts and '% TH' in x.columns:
+    p = pd.to_numeric(x['% TH'], errors='coerce').fillna(0)
+    m = pd.Series(False, index=x.index)
+    if '< 50%' in pcts:
+      m |= p < 50
+    if '≥ 50% & < 75%' in pcts:
+      m |= (p >= 50) & (p < 75)
+    if '≥ 75% & < 100%' in pcts:
+      m |= (p >= 75) & (p < 100)
+    x = x[m]
+  return x
+
+
+def render_hv_tracking(df_brand, filter_nv, mcp_df, report_date, f_thu_vt=None):
   """Tab nhỏ 'Tracking Hội Viên' trong Báo Cáo Hội Viên (T12)."""
   res = build_mbs_brand_report(df_brand, filter_nv, mcp_df=mcp_df)
-  d, tg, (el_d, tot_d) = build_hv_tracking(res.get('df_detail'), load_weekly_sales(), report_date)
+  det = res.get('df_detail')
+  if det is not None and not det.empty and f_thu_vt and 'Thứ VT' in det.columns:
+    _rules = {'2': ['2', '25'], '3': ['3', '36'], '4': ['4', '47'], '5': ['5', '25'], '6': ['6', '36'],
+              '7': ['7', '47'], '25': ['25'], '36': ['36'], '47': ['47']}
+    _ok = set()
+    for t in f_thu_vt:
+      _ok.update(_rules.get(str(t).strip(), [str(t).strip()]))
+    det = det[det['Thứ VT'].astype(str).str.strip().isin(_ok)]
+  if det is not None and not det.empty:
+    det = _hv_track_filters(det, res.get('groups') or {})
+  d, tg, (el_d, tot_d) = build_hv_tracking(det, load_weekly_sales(), report_date)
   _bn = get_month_cfg().get('mbs_brand_name') or 'HỘI VIÊN'
   st.markdown(
       '<h3 style="color:#034ea2;font-weight:800;margin-bottom:2px;text-align:center;'
@@ -15486,8 +15541,52 @@ def _hv_view():
 
 
 
+def hv_abc():
+  """T12 (user chốt 05/12): Hội viên chia 7 nhóm A–G (Còn lại tách E đúng tiến độ / F dưới tiến độ)."""
+  return bool(get_month_cfg().get('hv_abc'))
+
+
+def mbs_gids():
+  return list(range(1, 8)) if hv_abc() else list(range(1, 7))
+
+
+def mbs_gcol(g):
+  """Tên cột đếm KH theo nhóm ở bảng Tổng hợp NV: 'Nhóm 1'… hoặc 'Nhóm A'…."""
+  return f'Nhóm {"ABCDEFG"[int(g) - 1]}' if hv_abc() else f'Nhóm {int(g)}'
+
+
+def _hv_tg():
+  """% tiến độ thời gian tại ngày BC (biến toàn cục report_date của trang)."""
+  try:
+    _rd = globals().get('report_date') or date.today()
+    return float(get_timegone_stats(_rd)[3])
+  except Exception:
+    return 0.0
+
+
+def hv_abc_regroup(nhom, pct):
+  """Nhóm Hội viên (5 = Còn lại, 6 = Chưa phát sinh) → mã 1–7 (A–G) khi bật hv_abc."""
+  if not hv_abc():
+    return nhom
+  if nhom == 6:
+    return 7
+  if nhom == 5:
+    return 5 if float(pct or 0) >= _hv_tg() else 6
+  return nhom
+
+
 def mbs_group_meta(hv=False):
   """Tên + màu 6 nhóm MBS. hv=True (Hội Viên Tết 2027, T11): Nhóm 5 = Còn lại, Nhóm 6 = Chưa phát sinh DS."""
+  if hv and hv_abc():
+    return {
+        1: ('Nhóm A · Đã đạt MBS', '#c6f6d5', '#22543d'),
+        2: ('Nhóm B · Đạt DS, thiếu nhiệm vụ', '#edf2f7', '#2d3748'),
+        3: ('Nhóm C · Đạt nhiệm vụ, DS ≥50% Target', '#edf2f7', '#2d3748'),
+        4: ('Nhóm D · DS ≥60% Target, thiếu nhiệm vụ', '#e6fffa', '#234e52'),
+        5: ('Nhóm E · Đúng tiến độ', '#ebf8ff', '#2b6cb0'),
+        6: ('Nhóm F · Dưới tiến độ', '#feebc8', '#9c4221'),
+        7: ('Nhóm G · Chưa phát sinh DS', '#fff5f5', '#c53030'),
+    }
   m = {
       1: ('Nhóm 1 · Đã đạt MBS', '#c6f6d5', '#22543d'),
       2: ('Nhóm 2 · Đạt DS, thiếu nhiệm vụ', '#edf2f7', '#2d3748'),
@@ -16675,6 +16774,9 @@ def build_mbs_brand_report(df_brand, filter_nv=None, mcp_df=None):
     if t11 and nhom in (5, 6):  # Hội Viên Tết 2027: Nhóm 5 = Còn lại, Nhóm 6 = Chưa phát sinh DS
       nhom = 11 - nhom
       nhom_name = mbs_group_meta(True)[nhom][0]
+    if t11 and hv_abc():  # T12: A–G
+      nhom = hv_abc_regroup(nhom, pct)
+      nhom_name = mbs_group_meta(True)[nhom][0]
 
     if not t11:
       brand_da_mua, brand_chua = '', ''
@@ -16703,7 +16805,7 @@ def build_mbs_brand_report(df_brand, filter_nv=None, mcp_df=None):
   group_meta = mbs_group_meta('Mức đạt' in df_detail.columns)
 
   groups = {}
-  for g in range(1, 7):
+  for g in (mbs_gids() if 'Mức đạt' in df_detail.columns else range(1, 7)):
     sub = (
         df_detail[df_detail['Nhóm'] == g]
         if not df_detail.empty
@@ -26435,7 +26537,7 @@ if _nav == '📊 BÁO CÁO KPI':
 
 
   elif selected_kpi == 'MBS_BRAND' and _hv_view() == 'Tracking Hội Viên':
-    render_hv_tracking(df_brand, filter_nv, mcp, report_date)
+    render_hv_tracking(df_brand, filter_nv, mcp, report_date, f_thu_vt=f_thu_vt_main)
   elif selected_kpi == 'MBS_BRAND':
     def _hv_filter(dfx, members, missions, pcts):
       """Lọc BRAND / Đạt Nhiệm Vụ / % TH (dùng chung cho thẻ 6 nhóm và bảng chi tiết)."""
@@ -26464,7 +26566,7 @@ if _nav == '📊 BÁO CÁO KPI':
       n_all = len(dfx)
       meta = mbs_group_meta('Mức đạt' in dfx.columns)
       out = {}
-      for g in range(1, 7):
+      for g in (mbs_gids() if 'Mức đạt' in dfx.columns else range(1, 7)):
         sub = dfx[dfx['Nhóm'] == g]
         kh = len(sub)
         act = float(sub['Actual'].sum()) if kh else 0.0
@@ -26489,7 +26591,7 @@ if _nav == '📊 BÁO CÁO KPI':
     st.markdown(
         f'<h3 style="color: #034ea2; font-weight: 800; margin-bottom: 4px;'
         f' font-size: clamp(22px, 4.5vw, 48px); text-align: center; line-height: 1.15;">BÁO CÁO TỔNG HỢP {_bn}'
-        f' - 6 NHÓM</h3>',
+        f' - {len(mbs_gids()) if hv_abc() else 6} NHÓM</h3>',
         unsafe_allow_html=True,
     )
     st.markdown(
@@ -26530,7 +26632,7 @@ if _nav == '📊 BÁO CÁO KPI':
     else:
       # 6 cards - grid responsive (3 cột desktop / 2 cột mobile / 1 cột máy nhỏ)
       cards_html = ['<div class="mbs-card-grid">']
-      for g in [1, 2, 3, 4, 5, 6]:
+      for g in sorted(groups):
         ginfo = groups[g]
         pct_badge_bg = (
             '#c6f6d5'
@@ -26591,16 +26693,16 @@ if _nav == '📊 BÁO CÁO KPI':
         with st.popover('Chọn nhóm hiển thị', use_container_width=True):
           st.multiselect(
               '',
-              options=[1, 2, 3, 4, 5, 6],
+              options=sorted(groups),
               default=[],
               format_func=lambda x: groups[x]['name'],
               key='mbs_brand_nhom_filter', placeholder='Tất cả nhóm',
               label_visibility='collapsed',
           )
 
-      nhom_selected = (_ms_value('mbs_brand_nhom_filter', []) or [1, 2, 3, 4, 5, 6])
+      nhom_selected = (_ms_value('mbs_brand_nhom_filter', []) or sorted(groups))
       if not nhom_selected:
-        nhom_selected = [1, 2, 3, 4, 5, 6]
+        nhom_selected = sorted(groups)
 
       brand_opts = sorted([
           str(x).strip() for x in df_detail.get('Member type', pd.Series(dtype=str)).dropna().unique()
@@ -26760,7 +26862,7 @@ if _nav == '📊 BÁO CÁO KPI':
                   '📦 Cột Nhóm hiển thị</p>',
                   unsafe_allow_html=True,
               )
-              _nhom_col_opts = ['Nhóm 1', 'Nhóm 2', 'Nhóm 3', 'Nhóm 4', 'Nhóm 5', 'Nhóm 6']
+              _nhom_col_opts = [mbs_gcol(k) for k in mbs_gids()]
               _nhom_cols_sel = st.multiselect(
                   '', options=_nhom_col_opts,
                   default=[],
@@ -26785,8 +26887,8 @@ if _nav == '📊 BÁO CÁO KPI':
             # Thứ tự cột chuẩn
             _order = [
                 'STT', 'Tên NVBH', 'Tổng KH',
-                'Nhóm 1', '% Đạt',
-                'Nhóm 2', 'Nhóm 3', 'Nhóm 4', 'Nhóm 5', 'Nhóm 6',
+                mbs_gcol(1), '% Đạt',
+                *[mbs_gcol(k) for k in mbs_gids()[1:]],
                 'Đạt NV', '% Đạt NV',
                 'Actual', 'Target', '% TH', 'Điểm thưởng DK',
             ]
@@ -26826,7 +26928,7 @@ if _nav == '📊 BÁO CÁO KPI':
             st.caption(
                 'Actual = Doanh số RPT từ đầu tháng → ngày BC | '
                 'Target & Nhiệm vụ lấy từ Data_Brand | '
-                'Nhóm 1 = Actual ≥ 95% Target và đạt nhiệm vụ | '
+                f'{mbs_gcol(1)} = Actual ≥ 95% Target và đạt nhiệm vụ | '
                 'Điểm thưởng DK = 1,2% / 1,5% / 2% Actual (đạt 95% / 100% / 105%) | '
                 'Chọn cột hiển thị phía trên chỉ áp dụng cho 2 bảng Tổng hợp theo NV'
             )
@@ -26885,23 +26987,24 @@ if _nav == '📊 BÁO CÁO KPI':
         st.info('Không có KH phù hợp bộ lọc hiện tại.')
 
       _hv = 'Mức đạt' in df_detail.columns  # Hội Viên Tết 2027: Chưa phát sinh DS = Nhóm 6
-      _gc = 6 if _hv else 5
+      _gc = (7 if hv_abc() else 6) if _hv else 5
       g1, g5 = groups[1], groups[_gc]
       note_html = (
           '<div class="note-box">'
           '<div style="font-weight:800; color:#034ea2; margin-bottom:8px;'
           ' font-size:13.5px;">NHẬN XÉT & ĐÁNH GIÁ ' + _bn + ':</div>'
           '<ul style="margin:0; padding-left:18px; line-height:1.6;">'
-          '<li><b>Đã đạt MBS (Nhóm 1):</b> ' + str(g1['kh']) + ' KH ('
+          '<li><b>Đã đạt MBS (' + (mbs_gcol(1) if _hv else 'Nhóm 1') + '):</b> ' + str(g1['kh']) + ' KH ('
           + str(g1['pct_kh']) + '% tổng) — Actual '
           + format_trieu(g1['actual']) + ' Tr / Target '
           + format_trieu(g1['target']) + ' Tr (' + str(g1['pct_th'])
           + '% TH).</li>'
-          '<li><b>Chưa phát sinh DS (Nhóm ' + str(_gc) + '):</b> ' + str(g5['kh'])
+          '<li><b>Chưa phát sinh DS (' + (mbs_gcol(_gc) if _hv else f'Nhóm {_gc}') + '):</b> ' + str(g5['kh'])
           + ' KH (' + str(g5['pct_kh'])
           + '%) — cần đôn đốc mở đơn ngay.</li>'
           + ('<li><b>Đề xuất:</b> Đẩy 4 nhãn ' + ' · '.join(hv_brand_names()) + ' (VIP: tổng ≥ 500.000;'
-             ' VIP Đại sứ: mỗi nhãn ≥ 150.000) cho Nhóm 2 &amp; 4; kích hoạt Nhóm 6 chưa phát sinh.</li>'
+             ' VIP Đại sứ: mỗi nhãn ≥ 150.000) cho ' + ('Nhóm B &amp; D, đôn Nhóm F lên tiến độ; kích hoạt Nhóm G'
+             if hv_abc() else 'Nhóm 2 &amp; 4; kích hoạt Nhóm 6') + ' chưa phát sinh.</li>'
              if 'Mức đạt' in df_detail.columns else
              '<li><b>Đề xuất:</b> Ưu tiên đẩy nhiệm vụ Brand NEW ≥ 200.000 cho'
              ' Nhóm 2 &amp; 4; kích hoạt Nhóm 5 chưa phát sinh.</li>') +
