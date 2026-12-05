@@ -15978,9 +15978,39 @@ def render_hv_nv_band_html(d, tg):
   return _hv_table(head, rows, [('TỔNG SS', 'left', None, True)] + _cells(d, tot=True))
 
 
-def render_hv_band_detail_html(d, band, color, tg):
+HV_CT_SHARE_BANDS = ('50 – 100tr', '≥ 100tr')  # bảng chi tiết có cột Tỷ trọng Target / CT NV (user 05/12)
+
+
+def hv_nv_sales_ct(report_date):
+  """Chỉ tiêu doanh số tháng từng NV (file TARGETACTUAL BY STD SKU -BY SM, như báo cáo Performance)."""
+  out = {}
+  try:
+    df_perf = load_perf_sku_data()
+    y, m = _weekly_cur()
+    dm, cm = build_perf_nv_matrix(df_perf, f'{m:02d}/{y}', None, df_rpt=None, report_date=report_date)
+  except Exception:
+    return out
+  if dm is None or dm.empty:
+    return out
+  for _, row in dm.iterrows():
+    n = str(row.get('Tên NVBH', '')).strip()
+    if not n or 'TỔNG' in n.upper() or 'TOTAL' in n.upper():
+      continue
+    out[n] = out.get(n, 0.0) + sum(float(pd.to_numeric(row.get(f'{c}|TARGET', 0), errors='coerce') or 0) for c in cm)
+  return out
+
+
+def _hv_share(v, tot):
+  if not tot or tot <= 0:
+    return '–'
+  return f'{v / tot * 100:.1f}%'.replace('.', ',')
+
+
+def render_hv_band_detail_html(d, band, color, tg, nv_ct=None):
   x = d[d['Nhóm target'] == band]
-  cols = ['STT', 'Mã CH', 'Tên CH', 'NVBH', 'Thứ VT', 'Member type', 'Target', 'Actual', '% TH',
+  share = bool(nv_ct) and band in HV_CT_SHARE_BANDS
+  sup_ct = float(sum(nv_ct.values())) if share else 0.0
+  cols = ['STT', 'Mã CH', 'Tên CH', 'NVBH', 'Thứ VT', 'Member type', 'Target'] + (['% Target / CT NV'] if share else []) + ['Actual', '% TH',
           'GAP 95%', 'GAP 100%', 'GAP 105%', 'GAP tiến độ', 'RR T6–T9', 'Brand chưa mua', 'Nhóm']
   t, a = float(x['_t'].sum()), float(x['_a'].sum())
   p = a / t * 100 if t > 0 else 0.0
@@ -15996,14 +16026,18 @@ def render_hv_band_detail_html(d, band, color, tg):
         (str(i), 'center', None, False), (str(r.get('Outlet Code', '')), 'center', None, False),
         (str(r.get('Tên CH', '')), 'left', None, False), (str(r.get('Tên NVBH', '')), 'left', None, False),
         (str(r.get('Thứ VT', '') or ''), 'center', None, False), (str(r.get('Member type', '')), 'center', None, False),
-        (_hv_tr(r['_t']), 'right', None, False), (_hv_tr(r['_a']), 'right', None, False),
+        (_hv_tr(r['_t']), 'right', None, False),
+    ] + ([(_hv_share(float(r['_t']), nv_ct.get(str(r.get('Tên NVBH', '')).strip(), 0.0)), 'center', None, True)]
+         if share else []) + [
+        (_hv_tr(r['_a']), 'right', None, False),
         (f'{pr:.0f}%', 'center', _hv_pct_bg(pr, tg), True), (_hv_tr(r['_can95']), 'right', None, True),
         (_hv_tr(r['_can100']), 'right', None, True), (_hv_tr(r['_can105']), 'right', None, True),
         (_hv_tr(r['_gap']), 'right', None, False), (_hv_tr(r['_rr']), 'right', None, False),
         (str(r.get('Brand Chưa mua', '') or ''), 'left', None, False), (r['Nhóm KH'], 'center', None, True),
     ])
   tot = ([('', 'center', None, False)] * 5 + [(f'TỔNG {band}', 'center', None, True),
-         (_hv_tr(t), 'right', None, True), (_hv_tr(a), 'right', None, True),
+         (_hv_tr(t), 'right', None, True)] + ([(_hv_share(t, sup_ct), 'center', None, True)] if share else []) + [
+         (_hv_tr(a), 'right', None, True),
          (f'{p:.0f}%', 'center', None, True), (_hv_tr(x['_can95'].sum()), 'right', None, True),
          (_hv_tr(x['_can100'].sum()), 'right', None, True), (_hv_tr(x['_can105'].sum()), 'right', None, True),
          (_hv_tr(x['_gap'].sum()), 'right', None, True), (_hv_tr(x['_rr'].sum()), 'right', None, True),
@@ -16119,14 +16153,17 @@ def render_hv_tracking(df_brand, filter_nv, mcp_df, report_date, f_thu_vt=None):
   st.markdown('<p style="font-weight:800;color:#034ea2;margin:14px 0 4px;">'
               '2. TỪNG NV × 5 NHÓM TARGET (Số KH · % TH · GAP 95% / 100% / 105%)</p>', unsafe_allow_html=True)
   st.markdown(render_hv_nv_band_html(d, tg), unsafe_allow_html=True)
+  _nv_ct = hv_nv_sales_ct(report_date)
   for i, (band, _, _, color) in enumerate(HV_BANDS, 3):
     if (d['Nhóm target'] == band).any():
       st.markdown(f'<p style="font-weight:800;color:#034ea2;margin:14px 0 4px;">{i}. CHI TIẾT KH '
                   f'{HV_BAND_TITLE[band]}</p>', unsafe_allow_html=True)
-      st.markdown(render_hv_band_detail_html(d, band, color, tg), unsafe_allow_html=True)
+      st.markdown(render_hv_band_detail_html(d, band, color, tg, _nv_ct), unsafe_allow_html=True)
   st.caption('Nhóm: ' + ' · '.join(f'{l} {n}' for l, n, _ in HV_LETTERS)
              + f'. GAP 95% / 100% / 105% = max(95% / 100% / 105% × Target − Actual, 0). GAP tiến độ = max(Target × {tg:.1f}% − Actual, 0).'
-             f' % TH: xanh ≥ {tg:.1f}% · vàng {tg * 0.8:.1f}–{tg:.1f}% · đỏ < {tg * 0.8:.1f}%.')
+             f' % TH: xanh ≥ {tg:.1f}% · vàng {tg * 0.8:.1f}–{tg:.1f}% · đỏ < {tg * 0.8:.1f}%.'
+             ' % Target / CT NV (nhóm 50–100tr, ≥ 100tr) = Target HV của KH ÷ Tổng chỉ tiêu doanh số tháng của NV phụ trách'
+             ' (như báo cáo Performance); dòng TỔNG = Tổng Target nhóm ÷ Tổng chỉ tiêu doanh số của Sup.')
   _csv = d.assign(**{'GAP 95%': d['_can95'], 'GAP 100%': d['_can100'], 'GAP 105%': d['_can105'], 'GAP tiến độ': d['_gap'], 'RR T6-T9': d['_rr']})
   _csv = _csv.drop(columns=[c for c in _csv.columns if str(c).startswith('_')])
   st.download_button('📥 Tải CSV Tracking Hội Viên', _csv.to_csv(index=False).encode('utf-8-sig'),
