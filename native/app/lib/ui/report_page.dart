@@ -78,6 +78,7 @@ class _KpiReportPageState extends State<KpiReportPage> {
   FilterJob? _job;
   // Ghi nhớ kết quả lọc: chỉ tính lại khi đổi lựa chọn / dữ liệu (tránh treo máy khi vẽ lại)
   String? _memoKey;
+  List<Map<String, dynamic>>? _lastServer; // kết quả App.py tính lại gần nhất (để lấy các ô lọc của nó)
   FilterResult? _memo;
   final Set<String> _loadingVariants = {};
   bool _loading = true;
@@ -109,6 +110,7 @@ class _KpiReportPageState extends State<KpiReportPage> {
     } else if (old.code != widget.code) {
       _values = {};
       _variants.clear();
+      _lastServer = null;
       _loadDoc();
     }
   }
@@ -186,6 +188,7 @@ class _KpiReportPageState extends State<KpiReportPage> {
       setState(() {
         _doc = r.value;
         _variants.clear();
+        _lastServer = null;
         _offline = _offline || r.fromCache;
         _loading = false;
       });
@@ -328,6 +331,14 @@ class _KpiReportPageState extends State<KpiReportPage> {
     var fromServer = false;
     if (_doc != null) {
       final widgets = [...collectWidgets(_doc!.items), ..._mainWidgets()];
+      // Ô lọc chỉ có ở bản đang xem (bản tính sẵn / GitHub tính, vd ô lọc trong tab Tracking Hội Viên)
+      // cũng phải gửi giá trị cho App.py tính lại — không thì đổi ô đó app không tính lại (05/12)
+      final known = {for (final w in widgets) w['key']};
+      for (final src in [..._variants.values, if (_lastServer != null) _lastServer!]) {
+        for (final w in collectWidgets(src)) {
+          if (known.add(w['key'])) widgets.add({...w}..remove('f'));
+        }
+      }
       final (file, note) = pickVariant(widgets, _values);
       // Bản tính sẵn (ô "tính lại", vd Sort A→Z): chỉ đổi thứ tự dòng → các ô lọc khác áp lên được;
       // đổi cả số mà còn ô lọc khác đang chọn → App.py tính đủ tổ hợp
@@ -350,6 +361,7 @@ class _KpiReportPageState extends State<KpiReportPage> {
       if (job?.items != null) {
         items = job!.items;
         fromServer = true;
+        _lastServer = items;
       }
       if (job != null && job.items == null && job.error == null) {
         notes.add(

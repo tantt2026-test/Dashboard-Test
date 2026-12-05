@@ -16049,31 +16049,15 @@ def _hv_share(v, tot):
 HV_MT_LEVELS = {'M1 95%': '_can95', 'M2 100%': '_can100', 'M3 105%': '_can105'}
 
 
-def hv_mcp_nv_map(mcp_df):
-  """Mã KH → NV phụ trách trên MCP (để Check NV so với NV của Data Hội viên)."""
-  out = {}
-  if mcp_df is None or getattr(mcp_df, 'empty', True):
-    return out
-  c_o = find_col(mcp_df, ['Outlet_code', 'Outlet Code', 'Mã CH'])
-  c_nv = find_col(mcp_df, ['SM name', 'SM Name', 'Tên NVBH'])
-  if c_o and c_nv:
-    for o, n in zip(mcp_df[c_o], mcp_df[c_nv]):
-      k = _norm_ma(o)
-      if k and k not in out and pd.notna(n):
-        out[k] = str(n).strip()
-  return out
-
-
 def hv_detail_prep(d, mcp_df, report_date):
-  """Thêm cột dùng cho các bảng chi tiết (từ bảng 3): _ma, _vt (số lần VT còn lại), _chk (Check NV)."""
+  """Thêm cột dùng cho các bảng chi tiết (từ bảng 3): _ma, _vt (số lần VT còn lại),
+  _chk (Check NV = đạt / rớt Nhiệm vụ 2 của Hội viên — cột 'Đạt nhiệm vụ')."""
   x = d.copy()
   vt = hv_visits_left(mcp_df, report_date)
-  mnv = hv_mcp_nv_map(mcp_df)
   x['_ma'] = x['Outlet Code'].map(_norm_ma)
   x['_vt'] = x['_ma'].map(vt)
-  x['_mnv'] = x['_ma'].map(mnv).fillna('')
-  x['_chk'] = ['Không có MCP' if not m else ('Khớp' if m == str(n).strip() else 'Khác NV')
-               for m, n in zip(x['_mnv'], x['Tên NVBH'])]
+  _m = x['Đạt nhiệm vụ'] if 'Đạt nhiệm vụ' in x.columns else pd.Series('', index=x.index)
+  x['_chk'] = ['Đạt' if str(v).strip() in ('Có', 'CO', 'Yes', '1', 'True', '✓') else 'Rớt' for v in _m]
   return x
 
 
@@ -16101,12 +16085,12 @@ def render_hv_band_detail_html(d, band, color, tg, nv_ct=None, lvl='M1 95%'):
             f' · {_ps} · GAP 95%: {_hv_tr(x["_can95"].sum())} · GAP 100%: {_hv_tr(x["_can100"].sum())}'
             f' · GAP 105%: {_hv_tr(x["_can105"].sum())}')
   head = (f'<tr>{_hv_th(banner, color, colspan=len(cols))}</tr><tr>' + ''.join(_hv_th(c) for c in cols) + '</tr>')
-  chk_bg = {'Khớp': '#c6f6d5', 'Khác NV': '#fed7d7', 'Không có MCP': '#feebc8'}
+  chk_bg = {'Đạt': '#c6f6d5', 'Rớt': '#fed7d7'}
   rows = []
   for i, (_, r) in enumerate(x.iterrows(), 1):
     pr = float(r['_p'])
     chk = r.get('_chk', '')
-    chk_txt = f'Khác NV · {r.get("_mnv", "")}' if chk == 'Khác NV' else chk
+    chk_txt = chk
     n_vt = r.get('_vt')
     gap = float(r[gcol])
     rows.append([
@@ -16287,7 +16271,7 @@ def render_hv_tracking(df_brand, filter_nv, mcp_df, report_date, f_thu_vt=None):
              f' % TH: xanh ≥ {tg:.1f}% · vàng {tg * 0.8:.1f}–{tg:.1f}% · đỏ < {tg * 0.8:.1f}%.'
              ' % Target / CT NV (nhóm 50–100tr, ≥ 100tr) = Target HV của KH ÷ Tổng chỉ tiêu doanh số tháng của NV phụ trách'
              ' (như báo cáo Performance); dòng TỔNG = Tổng Target nhóm ÷ Tổng chỉ tiêu doanh số của Sup.'
-             f' Check NV: NV trên Data Hội viên so với NV phụ trách trên MCP (Khớp / Khác NV · NV MCP / Không có MCP).'
+             f' Check NV: Đạt / Rớt Nhiệm vụ 2 của Hội viên (cột Đạt nhiệm vụ).'
              f' MT/VT (từ bảng 3) = GAP mức chọn (M1 95% / M2 100% / M3 105%) ÷ Số lần VT còn lại trong tháng (các ngày sau {report_date.strftime("%d/%m")},'
              ' theo Thứ VT + tuần chẵn/lẻ của KH trên MCP); hết lần VT → MT/VT = cả GAP; dòng TỔNG = Tổng GAP ÷ Tổng số lần VT còn lại.')
   _csv = d.assign(**{'GAP 95%': d['_can95'], 'GAP 100%': d['_can100'], 'GAP 105%': d['_can105'], 'GAP tiến độ': d['_gap'], 'RR T6-T9': d['_rr']})
