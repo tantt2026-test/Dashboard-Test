@@ -14449,9 +14449,78 @@ def _hv_cap_table(path, mtime):
   return out
 
 
+def _cap_data2_files(year, month):
+  """Các file data-2 có thể chứa tháng (year, month): thư mục tháng mới nhất trước (file tháng sau có đủ
+  tháng trước — vd data/Thang12/data-2 có trọn T11)."""
+  out = []
+  for k in reversed(list(MONTH_OPTIONS.keys())):
+    cfg = MONTH_OPTIONS[k]
+    try:
+      if (int(cfg.get('year', 0) or 0), int(cfg.get('month', 0) or 0)) < (year, month):
+        continue
+    except Exception:
+      continue
+    d = os.path.join('data', cfg.get('folder', k))
+    for name in ('data-2-2.xlsx', 'data-2.xlsx', 'data-2.xls'):
+      fp = os.path.join(d, name)
+      if os.path.isfile(fp):
+        out.append((fp, os.path.getmtime(fp)))
+        break
+  return tuple(out)
+
+
 @st.cache_data(ttl=600, show_spinner=False)
-def hv_key_sku_ds(_month_key):
-  """DS từng SP trọng yếu theo CH: {(Mã CH, Mã STD): DS} — cùng cột/luật hv_cap_excess_map (RPT cả tháng, trừ Đã hủy)."""
+def _cap_ds_invoiced(year, month, files):
+  """DS 13 SP trọng yếu theo đúng logic file RAW TRACKING CAP TRẦN (cột 'Thực hiện doanh số (paid,
+  invoiced)'): data-2, dòng STATUS_CD = Invoiced, gom theo STANDARD_SKU_CODE, cộng 'Sales After Discount'.
+  (Đã đối chiếu file trần T11: khớp 5.668/5.668 dòng KH × SP.) → {(Mã KH, Mã STD): DS}"""
+  want = {c for c, _m, _r in HV_KEY_SKUS}
+  tag = f'{month:02d}/{year}'
+  for fp, _mt in files:
+    try:
+      d = pd.read_excel(fp, header=2)
+    except Exception:
+      continue
+    need = ['OUTLET_CODE', 'STANDARD_SKU_CODE', 'STATUS_CD', 'Sales After Discount', 'Month']
+    if not all(c in d.columns for c in need):
+      continue
+    d = d[d['Month'].map(_parse_ym_value) == (year, month)]
+    if d.empty:
+      continue
+    d = d.drop_duplicates()
+    d = d[d['STATUS_CD'].astype(str).str.strip().str.lower() == 'invoiced']
+    if d.empty:  # data-2 chưa có đơn Invoiced của tháng (vd đầu tháng) → dùng RPT
+      return None
+    sd = pd.to_numeric(d['STANDARD_SKU_CODE'], errors='coerce')
+    d = d[sd.isin(want)]
+    x = pd.DataFrame({'ma': d['OUTLET_CODE'].map(_norm_ma), 'std': sd[sd.isin(want)].astype(int),
+                      'v': pd.to_numeric(d['Sales After Discount'], errors='coerce').fillna(0)})
+    return {(ma, int(sd_)): float(v) for (ma, sd_), v in x.groupby(['ma', 'std'])['v'].sum().items()}
+  return None
+
+
+@st.cache_data(ttl=600, show_spinner=False)
+def _item_std_map(files):
+  """Mã SP (ITEM_CODE) → Mã STD (STANDARD_SKU_CODE) gộp từ mọi file data-2."""
+  out = {}
+  for fp, _mt in files:
+    try:
+      d = pd.read_excel(fp, header=2, usecols=lambda c: c in ('ITEM_CODE', 'STANDARD_SKU_CODE'))
+    except Exception:
+      continue
+    if 'ITEM_CODE' not in d.columns or 'STANDARD_SKU_CODE' not in d.columns:
+      continue
+    d = d.dropna().drop_duplicates('ITEM_CODE')
+    for a, b in zip(d['ITEM_CODE'].astype(str).str.strip(), pd.to_numeric(d['STANDARD_SKU_CODE'], errors='coerce')):
+      if pd.notna(b) and a not in out:
+        out[a] = int(b)
+  return out
+
+
+@st.cache_data(ttl=600, show_spinner=False)
+def _hv_key_sku_ds_rpt(_month_key):
+  """Dự phòng khi data-2 chưa có đơn Invoiced của tháng: DS RPT (trừ Đã hủy), nhận SP theo Mã SP → Mã STD
+  (bảng mã từ data-2); Mã SP chưa có trong data-2 mới dò theo tên SP."""
   df_r, _ = load_main_data(_month_key)
   if df_r is None or df_r.empty or 'Tên sản phẩm' not in df_r.columns or 'Mã CH' not in df_r.columns:
     return {}
@@ -14465,13 +14534,32 @@ def hv_key_sku_ds(_month_key):
     d = d[d[sc] != 'Đã hủy']
   import unicodedata
   nm = d['Tên sản phẩm'].astype(str).map(lambda v: unicodedata.normalize('NFC', v)).str.lower().str.strip()
-  std = pd.Series(np.nan, index=d.index)
+  want = {c for c, _m, _r in HV_KEY_SKUS}
+  imap = _item_std_map(_cap_data2_files(1900, 1))
+  c_it = find_col(d, ['Mã sản phẩm'])
+  known = d[c_it].astype(str).str.strip().map(imap) if c_it else pd.Series(np.nan, index=d.index)
+  std = known.where(known.isin(want))
+  unk = known.isna()
   for code, _moq, rx in HV_KEY_SKUS:
-    m = std.isna() & nm.str.contains(rx, regex=True, na=False)
+    m = unk & std.isna() & nm.str.contains(rx, regex=True, na=False)
     std[m] = code
   x = pd.DataFrame({'ma': d['Mã CH'].astype(str).str.strip().str.replace(r'\.0$', '', regex=True),
                     'std': std, 'v': pd.to_numeric(d[vc[0]], errors='coerce').fillna(0)}).dropna(subset=['std'])
   return {(ma, int(sd)): float(v) for (ma, sd), v in x.groupby(['ma', 'std'])['v'].sum().items()}
+
+
+def hv_key_sku_ds(_month_key):
+  """DS từng SP trọng yếu theo CH: {(Mã CH, Mã STD): DS} — theo logic file Cap trần (data-2 Invoiced theo
+  STANDARD_SKU_CODE); chưa có data-2 của tháng → dò tên SP trên RPT."""
+  cfg = MONTH_OPTIONS.get(_month_key, {})
+  try:
+    y, m = int(cfg.get('year')), int(cfg.get('month'))
+    r = _cap_ds_invoiced(y, m, _cap_data2_files(y, m))
+    if r is not None:
+      return r
+  except Exception:
+    pass
+  return _hv_key_sku_ds_rpt(_month_key)
 
 
 @st.cache_data(ttl=600, show_spinner=False)
@@ -14506,34 +14594,12 @@ def hv_cap_rows(path, mtime):
 def hv_cap_excess_map(_month_key, cap_path, cap_mtime):
   """CV 549: DS vượt trần của 13 SP trọng yếu theo CH = Σ max(0, DS SP − trần). Trần lấy từ file trần
   (có CT: Roundup(115%×CT/MOQ)×MOQ; không CT: = MOQ); CH không có trong file → trần = MOQ.
-  DS SP = cùng cột/luật với DS nhãn của Data_Brand (RPT cả tháng, trừ đơn Đã hủy)."""
-  df_r, _ = load_main_data(_month_key)
-  if df_r is None or df_r.empty or 'Tên sản phẩm' not in df_r.columns or 'Mã CH' not in df_r.columns:
-    return {}
+  DS SP = hv_key_sku_ds (cùng logic cột 'Thực hiện doanh số (paid, invoiced)' của file trần)."""
   caps = _hv_cap_table(cap_path, cap_mtime) if cap_path else {}
-  vc = [c for c in df_r.columns if 'tổng tiền' in str(c).lower() or 'giá trị sau ck' in str(c).lower()
-        or 'sales after' in str(c).lower() or 'doanh số' in str(c).lower()]
-  if not vc:
-    return {}
-  d = df_r
-  sc = find_col(d, ['Tình trạng đơn hàng'])
-  if sc:
-    d = d[d[sc] != 'Đã hủy']
-  import unicodedata
-  nm = d['Tên sản phẩm'].astype(str).map(lambda v: unicodedata.normalize('NFC', v)).str.lower().str.strip()
-  std = pd.Series(np.nan, index=d.index)
-  for code, _moq, rx in HV_KEY_SKUS:
-    m = std.isna() & nm.str.contains(rx, regex=True, na=False)
-    std[m] = code
-  x = pd.DataFrame({'ma': d['Mã CH'].astype(str).str.strip().str.replace(r'\.0$', '', regex=True),
-                    'std': std, 'v': pd.to_numeric(d[vc[0]], errors='coerce').fillna(0)}).dropna(subset=['std'])
-  if x.empty:
-    return {}
   moq = {c: m for c, m, _ in HV_KEY_SKUS}
-  g = x.groupby(['ma', 'std'])['v'].sum()
   out = {}
-  for (ma, s), v in g.items():
-    cap = caps.get((ma, int(s)), moq[int(s)])
+  for (ma, sd), v in hv_key_sku_ds(_month_key).items():
+    cap = caps.get((ma, int(sd)), moq[int(sd)])
     ex = max(0.0, float(v) - cap)
     if ex > 0:
       out[ma] = out.get(ma, 0.0) + ex
