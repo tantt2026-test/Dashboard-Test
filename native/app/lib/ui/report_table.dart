@@ -166,6 +166,11 @@ const _semanticBg = {
   '#fed7d7', '#c6f6d5', '#e9d8fd', '#feebc8', '#fefcbf', '#fbd38d', '#9ae6b4', '#feb2b2',
 };
 
+// Màu nhóm đậm (App.py: HV_BANDS / HV_LETTERS) — giữ cả ở tiêu đề, chữ trắng
+const _groupBg = {
+  '#3182ce', '#38a169', '#dd6b20', '#e53e3e', '#805ad5', '#319795', '#5a67d8', '#2f855a',
+};
+
 /// Chữ màu mang nghĩa (đỏ/xanh/tím) giữ lại; màu chữ khác dùng màu chuẩn.
 Color? _semanticFg(Object? v) {
   final c = (v as String?)?.toLowerCase();
@@ -185,9 +190,13 @@ Widget tableCell(Placed p, Layout l, BuildContext context) {
           ? (dark ? Brand.darkTileBg : Brand.zebra)
           : (dark ? Brand.darkPanelBg : Colors.white));
   final rawBg = (cell['bg'] as String?)?.toLowerCase();
-  final semantic = !p.head && rawBg != null && _semanticBg.contains(rawBg);
-  final bg = semantic ? hexColor(rawBg)! : bgDefault;
-  final fg = semantic
+  // Màu nhóm (tiêu đề nhóm Target / nhóm A–G, ô tên nhóm Target ở Tracking Hội Viên): nền đậm, chữ trắng
+  final group = !p.total && rawBg != null && _groupBg.contains(rawBg);
+  final semantic = !group && !p.head && rawBg != null && _semanticBg.contains(rawBg);
+  final bg = (semantic || group) ? hexColor(rawBg)! : bgDefault;
+  final fg = group
+      ? Colors.white
+      : semantic
       ? (hexColor(cell['fg']) ?? (dark ? Brand.darkText : const Color(0xFF1A202C)))
       : ((p.head || p.total) ? Colors.white : (_semanticFg(cell['fg']) ?? (dark ? Brand.darkText : const Color(0xFF1A202C))));
   final f = l.fontScale;

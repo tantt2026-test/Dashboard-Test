@@ -15345,9 +15345,11 @@ def _hv_table(head_html, body_rows, tot_row=None):
   for i, cells in enumerate(body_rows):
     zebra = '#e6f4fc' if i % 2 == 0 else '#ffffff'
     h.append('<tr>')
-    for txt, al, bg, b in cells:
-      h.append(f'<td style="{_HV_TD}text-align:{al} !important;background:{bg or zebra} !important;'
-               f'{"font-weight:700;" if b else ""}">{txt}</td>')
+    for cell in cells:
+      txt, al, bg, b = cell[:4]
+      fg = cell[4] if len(cell) > 4 else None
+      h.append(f'<td style="{_HV_TD}text-align:{al} !important;background-color:{bg or zebra} !important;'
+               f'{"font-weight:700;" if b else ""}{f"color:{fg} !important;" if fg else ""}">{txt}</td>')
     h.append('</tr>')
   if tot_row:
     h.append('<tr class="row-total">')
@@ -15375,9 +15377,8 @@ def render_hv_band_summary_html(d, tg):
     p = a / t * 100 if t > 0 else 0.0
     cnt = x['Nhóm KH'].value_counts()
     _bc = next((c for n, _, _, c in HV_BANDS if n == name), None)
-    _nm = (f'<span style="display:inline-block;background:{_bc};color:#ffffff;font-weight:800;'
-           f'padding:2px 10px;border-radius:6px;">{name}</span>') if _bc else name
-    return ([(_nm, 'center', None, True), (f'{len(x):,}'.replace(',', '.'), 'center', None, True),
+    _first = (name, 'center', _bc, True, '#ffffff') if _bc else (name, 'center', None, True)
+    return ([_first, (f'{len(x):,}'.replace(',', '.'), 'center', None, True),
              (_hv_tr(t), 'right', None, False), (_hv_tr(a), 'right', None, False),
              (f'{p:.1f}%'.replace('.', ','), 'center', None if bold else _hv_pct_bg(p, tg), True),
              (_hv_tr(x['_can95'].sum()), 'right', None, True), (_hv_tr(x['_gap'].sum()), 'right', None, False)]
@@ -15487,6 +15488,41 @@ def _hv_track_filters(det, groups):
   return x
 
 
+HV_BAND_CARD = {  # nền nhạt + chữ đậm cùng tông màu nhóm Target
+    '< 10tr': ('#ebf8ff', '#2b6cb0'), '10 – 30tr': ('#f0fff4', '#276749'),
+    '30 – 50tr': ('#fffaf0', '#c05621'), '50 – 100tr': ('#fff5f5', '#c53030'),
+    '≥ 100tr': ('#faf5ff', '#6b46c1'),
+}
+
+
+def render_hv_band_cards_html(d, tg):
+  """Thẻ Metric 5 nhóm Target + Tổng SS — cùng kiểu thẻ 7 nhóm của tab Data Hội Viên."""
+  n_all = len(d)
+  out = ['<div class="mbs-card-grid">']
+  for name, _, _, _ in HV_BANDS + [('TỔNG SS', 0, 0, '')]:
+    x = d if name == 'TỔNG SS' else d[d['Nhóm target'] == name]
+    bg, col = HV_BAND_CARD.get(name, ('#e6f4fc', '#1a365d'))
+    t, a = float(x['_t'].sum()), float(x['_a'].sum())
+    p = round(a / t * 100, 1) if t > 0 else 0.0
+    pb, pc = (('#c6f6d5', '#22543d') if p >= tg else
+              (('#fefcbf', '#744210') if p >= tg * 0.8 else ('#fed7d7', '#c53030')))
+    cnt = x['Nhóm KH'].value_counts()
+    abc = ' · '.join(f'{l} {int(cnt.get(l, 0))}' for l, _, _ in HV_LETTERS if cnt.get(l, 0))
+    title = 'TỔNG SS' if name == 'TỔNG SS' else f'Target {name}'
+    out.append(
+        f'<div class="mbs-card" style="background:{bg};">'
+        f'<div class="mbs-card-title" style="color:{col};">{title}</div>'
+        f'<div class="mbs-card-kh" style="color:{col};">{len(x)} KH<span> / {n_all} KH</span></div>'
+        f'<div class="mbs-card-pct">{round(len(x) / n_all * 100, 1) if n_all else 0}% tổng KH · {abc or "–"}</div>'
+        f'<div class="mbs-card-footer">Actual <b>{_hv_tr(a)}</b> / Target <b>{_hv_tr(t)}</b> Tr / % TH '
+        f'<span style="background:{pb}; color:{pc}; font-weight:800; padding:1px 6px; border-radius:8px;">'
+        f'{p}%</span></div>'
+        f'<div class="mbs-card-footer">Cần đến 95% <b>{_hv_tr(x["_can95"].sum())}</b> Tr · '
+        f'GAP tiến độ <b>{_hv_tr(x["_gap"].sum())}</b> Tr</div></div>')
+  out.append('</div>')
+  return ''.join(out)
+
+
 def render_hv_tracking(df_brand, filter_nv, mcp_df, report_date, f_thu_vt=None):
   """Tab nhỏ 'Tracking Hội Viên' trong Báo Cáo Hội Viên (T12)."""
   res = build_mbs_brand_report(df_brand, filter_nv, mcp_df=mcp_df)
@@ -15511,6 +15547,7 @@ def render_hv_tracking(df_brand, filter_nv, mcp_df, report_date, f_thu_vt=None):
     return
   st.caption(f'CT {_bn} · Actual tới {report_date.strftime("%d/%m/%Y")} · Tiến độ {tg:.1f}% ({el_d}/{tot_d} ngày)'
              f' · DS: triệu đồng · Lọc NV: {nv_label(filter_nv)} · RR = bình quân DS sau CK T6–T9 (data-2)')
+  st.markdown(render_hv_band_cards_html(d, tg), unsafe_allow_html=True)
   st.markdown('<p style="font-weight:800;color:#034ea2;margin:10px 0 4px;">1. TỔNG HỢP 5 NHÓM TARGET</p>',
               unsafe_allow_html=True)
   st.markdown(render_hv_band_summary_html(d, tg), unsafe_allow_html=True)
