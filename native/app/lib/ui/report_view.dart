@@ -6,6 +6,7 @@ import 'package:flutter/services.dart';
 import 'charts.dart';
 import 'filter_widgets.dart';
 import 'report_table.dart';
+import 'search_panel.dart';
 import 'theme.dart';
 
 /// Vẽ native danh sách item do pipeline/report_doc.py xuất ra từ App.py.
@@ -172,6 +173,9 @@ class ReportItems extends StatelessWidget {
         );
       case 'filters':
         return StreamlitFilterGroup(item: it);
+      case 'search':
+        return SearchPanel(
+            key: ValueKey(identityHashCode(it['d'])), data: (it['d'] as Map).cast<String, dynamic>(), wide: wide);
       case 'bar':
         return Padding(padding: const EdgeInsets.symmetric(vertical: 8), child: BarChartView(data: it));
       case 'pie':

@@ -10,6 +10,7 @@ import '../logic/filter_engine.dart';
 import '../logic/turnover_logic.dart' show allNvLabel, isoDate;
 import 'app_scale.dart';
 import 'app_theme_mode.dart';
+import 'search_panel.dart';
 import 'filter_widgets.dart';
 import 'report_view.dart';
 import 'theme.dart';
@@ -423,6 +424,7 @@ class _KpiReportPageState extends State<KpiReportPage> {
           ],
         ),
         actions: [
+          const SearchButton(),
           const ThemeModeButton(),
           const ScaleButton(),
           IconButton(

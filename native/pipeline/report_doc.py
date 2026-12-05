@@ -666,6 +666,9 @@ def convert(blocks):
                 conv.out.append({'t': 'filters', 'title': w.pop('group', None), 'w': [w]})
         elif k == 'metric':
             conv.emit({'t': 'cards', 'it': [{'l': b['label'], 'v': b['value']}]})
+        elif k == 'search':  # tab 🔍 TÌM KIẾM: dữ liệu KH / NV để app tự tìm tại máy
+            conv.flush()
+            conv.out.append({'t': 'search', 'd': b['data']})
     conv.flush()
     if cur_exp is not None:
         conv.stack.pop()

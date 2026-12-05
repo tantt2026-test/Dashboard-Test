@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+import 'search_panel.dart';
 
 import 'package:crypto/crypto.dart';
 import 'package:flutter/material.dart';
@@ -16,7 +17,7 @@ import 'turnover_page.dart';
 /// Khung app: danh sách 18 báo cáo tab KPI (menu trượt trên điện thoại,
 /// thanh bên cố định trên Mac / màn hình rộng).
 /// Hiện ở cuối menu để biết đang dùng bản nào (tăng mỗi lần build bản mới).
-const appVersion = '1.7.31';
+const appVersion = '1.7.32';
 
 /// Icon theo từng chương trình thưởng SUP (thay ổ khoá 🔒) — áp ngay cả khi manifest GitHub còn tên cũ.
 const _supIcons = {
@@ -532,6 +533,10 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
   @override
   Widget build(BuildContext context) {
     final wide = MediaQuery.of(context).size.width >= 1000;
+    // nút 🔍 (cạnh nút Sáng/Tối) → tab 🔍 TÌM KIẾM của tháng đang xem
+    SearchNav.open = (_idx?.reports.any((r) => r.code == 'TAB_SEARCH') ?? false)
+        ? () => _select('TAB_SEARCH')
+        : null;
     final menuButton = wide
         ? null
         : IconButton(

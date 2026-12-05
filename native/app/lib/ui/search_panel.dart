@@ -1,0 +1,532 @@
+import 'dart:async';
+
+import 'package:flutter/material.dart';
+
+import 'report_view.dart';
+import 'text_norm.dart';
+import 'theme.dart';
+
+/// Nút 🔍 trên thanh tiêu đề (cạnh nút Sáng/Tối): mở tab "🔍 TÌM KIẾM" (TAB_SEARCH).
+/// HomeShell gán [SearchNav.open] để chuyển trang.
+class SearchNav {
+  static VoidCallback? open;
+}
+
+class SearchButton extends StatelessWidget {
+  const SearchButton({super.key});
+
+  @override
+  Widget build(BuildContext context) => IconButton(
+        tooltip: 'Tìm kiếm KH / NV',
+        icon: const Icon(Icons.search),
+        onPressed: () {
+          final f = SearchNav.open;
+          if (f != null) {
+            f();
+          } else {
+            ScaffoldMessenger.of(context).showSnackBar(
+                const SnackBar(content: Text('Tháng này chưa có dữ liệu tìm kiếm')));
+          }
+        },
+      );
+}
+
+// ---------- định dạng ----------
+String _tr(num v) {
+  // dữ liệu theo nghìn đồng → triệu đồng, 1 số lẻ kiểu VN: 1.820,2
+  final s = (v / 1000).toStringAsFixed(1);
+  final parts = s.split('.');
+  final neg = parts[0].startsWith('-');
+  final ip = neg ? parts[0].substring(1) : parts[0];
+  final b = StringBuffer();
+  for (var i = 0; i < ip.length; i++) {
+    if (i > 0 && (ip.length - i) % 3 == 0) b.write('.');
+    b.write(ip[i]);
+  }
+  return '${neg ? '-' : ''}$b,${parts[1]}';
+}
+
+String _pct(num a, num t) => t > 0 ? '${(a / t * 100).round()}%' : '–';
+
+String? _pctBg(num a, num t) {
+  if (t <= 0) return null;
+  final p = a / t * 100;
+  return p >= 100 ? '#c6f6d5' : (p >= 80 ? '#fefcbf' : '#fed7d7');
+}
+
+String? _pctFg(String? bg) => switch (bg) {
+      '#c6f6d5' => '#22543d',
+      '#fefcbf' => '#744210',
+      '#fed7d7' => '#c53030',
+      _ => null,
+    };
+
+Map<String, dynamic> _c(String x, {bool b = false, String? bg, String? al}) {
+  final m = <String, dynamic>{'x': x};
+  if (b) m['b'] = 1;
+  if (bg != null) {
+    m['bg'] = bg;
+    final fg = _pctFg(bg);
+    if (fg != null) m['fg'] = fg;
+  }
+  if (al != null) m['al'] = al;
+  return m;
+}
+
+Map<String, dynamic> _h(String x, {int cs = 1, int rs = 1}) => {
+      'x': x,
+      'b': 1,
+      if (cs > 1) 'cs': cs,
+      if (rs > 1) 'rs': rs,
+    };
+
+Map<String, dynamic> _title(String t) => {
+      't': 'h',
+      'lv': 4,
+      'r': [
+        {'x': t}
+      ]
+    };
+
+Map<String, dynamic> _para(String t, {bool cap = false}) => {
+      't': 'p',
+      'r': [
+        {'x': t}
+      ],
+      if (cap) 'cap': 1,
+    };
+
+Map<String, dynamic> _tbl(List<List<Map<String, dynamic>>> h, List<List<Map<String, dynamic>>> b, {int fz = 1}) =>
+    {'t': 'tbl', 'h': h, 'b': b, 'fz': fz};
+
+/// Ô tìm kiếm + kết quả. [data] = item 'search' của App.py (build_search_index).
+class SearchPanel extends StatefulWidget {
+  final Map<String, dynamic> data;
+  final bool wide;
+  const SearchPanel({super.key, required this.data, required this.wide});
+
+  @override
+  State<SearchPanel> createState() => _SearchPanelState();
+}
+
+class _SearchPanelState extends State<SearchPanel> {
+  final _ctl = TextEditingController();
+  final _focus = FocusNode();
+  Timer? _deb;
+  String _q = '';
+  Map<String, dynamic>? _selKh, _selNv;
+
+  late final List<Map<String, dynamic>> _kh =
+      ((widget.data['kh'] as List?) ?? const []).cast<Map<String, dynamic>>();
+  late final List<Map<String, dynamic>> _nv =
+      ((widget.data['nv'] as List?) ?? const []).cast<Map<String, dynamic>>();
+  late final List<String> _ml = ((widget.data['ml'] as List?) ?? const []).cast<String>();
+  late final Map<String, String> _brCat =
+      ((widget.data['br_cat'] as Map?) ?? const {}).map((k, v) => MapEntry('$k', '$v'));
+  late final Map<String, int> _penCat =
+      ((widget.data['pen_cat'] as Map?) ?? const {}).map((k, v) => MapEntry('$k', (v as num).toInt()));
+  late final Map<String, int> _penBr =
+      ((widget.data['pen_br'] as Map?) ?? const {}).map((k, v) => MapEntry('$k', (v as num).toInt()));
+  late final List<String> _khKey = [for (final k in _kh) fold('${k['c']} ${k['n']}')];
+  late final List<String> _nvKey = [for (final n in _nv) fold('${n['n']}')];
+
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) _focus.requestFocus();
+    });
+  }
+
+  @override
+  void dispose() {
+    _deb?.cancel();
+    _ctl.dispose();
+    _focus.dispose();
+    super.dispose();
+  }
+
+  void _onChanged(String v) {
+    _deb?.cancel();
+    _deb = Timer(const Duration(milliseconds: 180), () {
+      if (!mounted) return;
+      setState(() {
+        _q = fold(v.trim());
+        _selKh = null;
+        _selNv = null;
+        // gõ đúng 1 Mã KH → mở luôn
+        final exact = _kh.where((k) => fold('${k['c']}') == _q).toList();
+        if (_q.isNotEmpty && exact.length == 1) _selKh = exact.first;
+        final exNv = _nv.where((n) => fold('${n['n']}') == _q).toList();
+        if (_q.isNotEmpty && exNv.length == 1) _selNv = exNv.first;
+      });
+    });
+  }
+
+  List<int> _match(List<String> keys) {
+    if (_q.isEmpty) return const [];
+    final words = _q.split(RegExp(r'\s+')).where((w) => w.isNotEmpty).toList();
+    return [
+      for (var i = 0; i < keys.length; i++)
+        if (words.every(keys[i].contains)) i
+    ];
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final dark = isDark(context);
+    final field = TextField(
+      controller: _ctl,
+      focusNode: _focus,
+      onChanged: _onChanged,
+      textInputAction: TextInputAction.search,
+      decoration: InputDecoration(
+        prefixIcon: const Icon(Icons.search),
+        hintText: 'Nhập Mã KH, Tên KH hoặc Tên NV…',
+        isDense: true,
+        filled: true,
+        fillColor: dark ? Brand.darkTileBg : Colors.white,
+        border: OutlineInputBorder(borderRadius: BorderRadius.circular(10)),
+        suffixIcon: _ctl.text.isEmpty
+            ? null
+            : IconButton(
+                icon: const Icon(Icons.clear),
+                onPressed: () {
+                  _ctl.clear();
+                  _onChanged('');
+                },
+              ),
+      ),
+    );
+    final children = <Widget>[field, const SizedBox(height: 10)];
+    if (_selKh != null) {
+      children.add(_back());
+      children.add(ReportItems(items: _khItems(_selKh!), wide: widget.wide));
+    } else if (_selNv != null) {
+      children.add(_back());
+      children.add(ReportItems(items: _nvItems(_selNv!), wide: widget.wide));
+    } else if (_q.isEmpty) {
+      children.add(Text(
+        'Tìm theo Mã KH / Tên KH → NV phụ trách, THDS các tháng, ngành hàng – nhãn hàng, đề xuất hàng chưa mua.\n'
+        'Tìm theo Tên NV → THDS so Chỉ tiêu DS từng tháng, theo ngành hàng, nhãn hàng.\n'
+        '${_kh.length} KH · ${_nv.length} NV · THDS ${_ml.join(', ')} · số liệu tới ${widget.data['asof'] ?? ''}',
+        style: TextStyle(fontSize: 12.5, color: mutedText(context)),
+      ));
+    } else {
+      final nvHit = _match(_nvKey);
+      final khHit = _match(_khKey);
+      if (nvHit.isEmpty && khHit.isEmpty) {
+        children.add(const Text('Không tìm thấy KH / NV phù hợp.'));
+      }
+      for (final i in nvHit.take(10)) {
+        final n = _nv[i];
+        children.add(_hitTile(Icons.person, '${n['n']}', 'Nhân viên bán hàng', () => setState(() => _selNv = n)));
+      }
+      for (final i in khHit.take(40)) {
+        final k = _kh[i];
+        children.add(_hitTile(Icons.storefront, '${k['c']} – ${k['n']}',
+            'NV: ${(k['nv'] as String?)?.isNotEmpty == true ? k['nv'] : '–'}${k['mcp'] == 1 ? '' : ' · ngoài MCP'}',
+            () => setState(() => _selKh = k)));
+      }
+      if (khHit.length > 40) {
+        children.add(Padding(
+          padding: const EdgeInsets.only(top: 6),
+          child: Text('… còn ${khHit.length - 40} KH, gõ thêm để lọc gọn',
+              style: TextStyle(fontSize: 12, color: mutedText(context))),
+        ));
+      }
+    }
+    return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: children);
+  }
+
+  Widget _back() => Align(
+        alignment: Alignment.centerLeft,
+        child: TextButton.icon(
+          icon: const Icon(Icons.arrow_back, size: 18),
+          label: const Text('Kết quả tìm'),
+          onPressed: () => setState(() {
+            _selKh = null;
+            _selNv = null;
+            if (_q.isNotEmpty && _match(_khKey).length + _match(_nvKey).length <= 1) {
+              _ctl.clear();
+              _q = '';
+            }
+          }),
+        ),
+      );
+
+  Widget _hitTile(IconData icon, String title, String sub, VoidCallback onTap) => Card(
+        margin: const EdgeInsets.symmetric(vertical: 3),
+        child: ListTile(
+          dense: true,
+          leading: Icon(icon, color: Brand.blue),
+          title: Text(title, style: const TextStyle(fontWeight: FontWeight.w700)),
+          subtitle: Text(sub),
+          trailing: const Icon(Icons.chevron_right),
+          onTap: onTap,
+        ),
+      );
+
+  List<num> _nums(Object? v) => [for (final x in (v as List? ?? const [])) x as num];
+
+  // ---------- KH ----------
+  List<Map<String, dynamic>> _khItems(Map<String, dynamic> k) {
+    final a = _nums(k['a']);
+    final items = <Map<String, dynamic>>[];
+    final info = [
+      'NV phụ trách: ${(k['nv'] as String?)?.isNotEmpty == true ? k['nv'] : '–'}',
+      if ('${k['ad'] ?? ''}'.isNotEmpty) 'Địa chỉ: ${k['ad']}',
+      if ('${k['l1'] ?? ''}'.isNotEmpty) 'Kênh: ${k['l1']}',
+      if ('${k['ty'] ?? ''}'.isNotEmpty) 'Loại: ${k['ty']}',
+      if ('${k['th'] ?? ''}'.isNotEmpty) 'Thứ VT: ${k['th']}',
+      if (k['mcp'] != 1) 'Không có trong MCP tháng này',
+    ];
+    items.add({
+      't': 'cards',
+      'it': [
+        {'l': 'Mã KH ${k['c']}', 'v': '${k['n']}', 's': info, 'c': '#034ea2', 'bg': '#ebf8ff'},
+        {
+          'l': 'THDS ${_ml.isNotEmpty ? '${_ml.first}–${_ml.last}' : ''}',
+          'v': '${_tr(a.fold<num>(0, (s, x) => s + x))} Tr',
+          's': ['${widget.data['rr'] ?? 'RR'}: ${_tr(k['rr'] as num? ?? 0)} Tr / tháng'],
+          'c': '#22543d',
+          'bg': '#f0fff4'
+        },
+      ]
+    });
+    // 1. THDS các tháng
+    items.add(_title('1. THDS CÁC THÁNG (triệu đồng)'));
+    items.add(_tbl([
+      [_h('Chỉ số'), for (final m in _ml) _h(m), _h('${widget.data['rr'] ?? 'RR'}')]
+    ], [
+      [_c('THDS', b: true), for (final v in a) _c(_tr(v)), _c(_tr(k['rr'] as num? ?? 0), b: true)]
+    ]));
+    // 2. Ngành hàng
+    final cat = ((k['cat'] as Map?) ?? const {}).map((x, v) => MapEntry('$x', (v as num)));
+    final catTot = cat.values.fold<num>(0, (s, x) => s + x);
+    final cats = cat.keys.toList()..sort((x, y) => cat[y]!.compareTo(cat[x]!));
+    items.add(_title('2. THDS THEO NGÀNH HÀNG (${_ml.isNotEmpty ? '${_ml.first}–${_ml.last}' : ''})'));
+    if (cats.isEmpty) {
+      items.add(_para('Chưa phát sinh doanh số.', cap: true));
+    } else {
+      items.add(_tbl([
+        [_h('Ngành hàng'), _h('THDS (Tr)'), _h('Tỷ trọng')]
+      ], [
+        for (final c in cats)
+          [_c(c, b: true, al: 'l'), _c(_tr(cat[c]!)), _c(catTot > 0 ? '${(cat[c]! / catTot * 100).toStringAsFixed(1)}%' : '–')],
+        [_c('TỔNG', b: true), _c(_tr(catTot), b: true), _c('100%', b: true)],
+      ]));
+    }
+    // 3. Nhãn hàng
+    final br = ((k['br'] as Map?) ?? const {}).map((x, v) => MapEntry('$x', (v as num)));
+    final brs = br.keys.toList()..sort((x, y) => br[y]!.compareTo(br[x]!));
+    items.add(_title('3. THDS THEO NHÃN HÀNG (${_ml.length > 1 ? '${_ml.first}–${_ml[_ml.length - 2]}' : ''})'));
+    if (brs.isEmpty) {
+      items.add(_para('Chưa phát sinh doanh số theo nhãn hàng.', cap: true));
+    } else {
+      final brTot = br.values.fold<num>(0, (s, x) => s + x);
+      items.add(_tbl([
+        [_h('Nhãn hàng'), _h('Ngành hàng'), _h('THDS (Tr)'), _h('Tỷ trọng')]
+      ], [
+        for (final b in brs)
+          [
+            _c(b, b: true, al: 'l'),
+            _c(_brCat[b] ?? ''),
+            _c(_tr(br[b]!)),
+            _c(brTot > 0 ? '${(br[b]! / brTot * 100).toStringAsFixed(1)}%' : '–')
+          ],
+        [_c('TỔNG', b: true), _c(''), _c(_tr(brTot), b: true), _c('100%', b: true)],
+      ]));
+    }
+    // 4. Đề xuất
+    final nKh = _kh.length;
+    final missCat = _penCat.keys.where((c) => !cat.containsKey(c)).toList()
+      ..sort((x, y) => _penCat[y]!.compareTo(_penCat[x]!));
+    final missBr = _penBr.keys.where((b) => !br.containsKey(b)).toList()
+      ..sort((x, y) => _penBr[y]!.compareTo(_penBr[x]!));
+    items.add(_title('4. ĐỀ XUẤT – NGÀNH HÀNG CHƯA MUA'));
+    items.add(missCat.isEmpty
+        ? _para('KH đã mua đủ các ngành hàng.', cap: true)
+        : _tbl([
+            [_h('STT'), _h('Ngành hàng chưa mua'), _h('Số KH team đã mua'), _h('% KH team')]
+          ], [
+            for (var i = 0; i < missCat.length; i++)
+              [
+                _c('${i + 1}'),
+                _c(missCat[i], b: true, al: 'l'),
+                _c('${_penCat[missCat[i]]}'),
+                _c(nKh > 0 ? '${(_penCat[missCat[i]]! / nKh * 100).round()}%' : '–')
+              ]
+          ]));
+    items.add(_title('5. ĐỀ XUẤT – NHÃN HÀNG CHƯA MUA (phổ biến nhất trong team)'));
+    items.add(missBr.isEmpty
+        ? _para('KH đã mua đủ các nhãn hàng.', cap: true)
+        : _tbl([
+            [_h('STT'), _h('Nhãn hàng chưa mua'), _h('Ngành hàng'), _h('Số KH team đã mua'), _h('% KH team')]
+          ], [
+            for (var i = 0; i < missBr.length && i < 20; i++)
+              [
+                _c('${i + 1}'),
+                _c(missBr[i], b: true, al: 'l'),
+                _c(_brCat[missBr[i]] ?? ''),
+                _c('${_penBr[missBr[i]]}'),
+                _c(nKh > 0 ? '${(_penBr[missBr[i]]! / nKh * 100).round()}%' : '–')
+              ]
+          ]));
+    items.add(_para(
+        'THDS: data-2 (DS sau CK, đã bỏ dòng trùng) các tháng trước + RPT tháng này tới ${widget.data['asof'] ?? ''}. '
+        'Nhãn hàng chỉ có ở các tháng trước (RPT không có cột nhãn hàng). Đề xuất xếp theo số KH trong team đã mua.',
+        cap: true));
+    return items;
+  }
+
+  // ---------- NV ----------
+  List<Map<String, dynamic>> _nvItems(Map<String, dynamic> n) {
+    final name = '${n['n']}';
+    final a = _nums(n['a']), t = _nums(n['t']);
+    final myKh = _kh.where((k) => k['nv'] == name).toList();
+    final mcpKh = myKh.where((k) => k['mcp'] == 1).length;
+    final items = <Map<String, dynamic>>[];
+    final lastA = a.isNotEmpty ? a.last : 0, lastT = t.isNotEmpty ? t.last : 0;
+    items.add({
+      't': 'cards',
+      'it': [
+        {
+          'l': 'Nhân viên',
+          'v': name,
+          's': ['$mcpKh KH trong MCP · ${myKh.length - mcpKh} KH ngoài MCP có DS'],
+          'c': '#034ea2',
+          'bg': '#ebf8ff'
+        },
+        {
+          'l': _ml.isNotEmpty ? _ml.last : '',
+          'v': '${_tr(lastA)} / ${_tr(lastT)} Tr',
+          's': ['% TH ${_pct(lastA, lastT)}'],
+          'c': '#22543d',
+          'bg': '#f0fff4'
+        },
+      ]
+    });
+    // 1. THDS vs Chỉ tiêu từng tháng
+    items.add(_title('1. THDS SO CHỈ TIÊU DOANH SỐ TỪNG THÁNG (triệu đồng)'));
+    if (n['noperf'] == 1) {
+      items.add(_para('NV chưa có dòng trong file TARGETACTUAL BY STD SKU -BY SM (báo cáo Performance).', cap: true));
+    }
+    items.add(_tbl([
+      [_h('Chỉ số'), for (final m in _ml) _h(m)]
+    ], [
+      [_c('Chỉ tiêu DS', b: true), for (final v in t) _c(_tr(v))],
+      [_c('THDS', b: true), for (final v in a) _c(_tr(v), b: true)],
+      [
+        _c('% TH', b: true),
+        for (var i = 0; i < a.length; i++) _c(_pct(a[i], t[i]), b: true, bg: _pctBg(a[i], t[i]))
+      ],
+      [_c('Còn thiếu', b: true), for (var i = 0; i < a.length; i++) _c(t[i] > a[i] ? _tr(t[i] - a[i]) : '–')],
+    ]));
+    // 2. Ngành hàng × tháng
+    final cat = ((n['cat'] as Map?) ?? const {}).cast<String, dynamic>();
+    if (cat.isNotEmpty) {
+      final cats = cat.keys.toList()
+        ..sort((x, y) => (_nums(cat[y]['t']).fold<num>(0, (s, v) => s + v))
+            .compareTo(_nums(cat[x]['t']).fold<num>(0, (s, v) => s + v)));
+      items.add(_title('2. THDS / CHỈ TIÊU THEO NGÀNH HÀNG (triệu đồng)'));
+      items.add(_tbl([
+        [_h('Ngành hàng', rs: 2), for (final m in _ml) _h(m, cs: 3)],
+        [for (final _ in _ml) ...[_h('CT'), _h('TH'), _h('%')]],
+      ], [
+        for (final c in cats)
+          [
+            _c(c, b: true, al: 'l'),
+            for (var i = 0; i < _ml.length; i++) ...() {
+              final ca = _nums(cat[c]['a']), ct = _nums(cat[c]['t']);
+              final av = i < ca.length ? ca[i] : 0, tv = i < ct.length ? ct[i] : 0;
+              return [_c(_tr(tv)), _c(_tr(av)), _c(_pct(av, tv), b: true, bg: _pctBg(av, tv))];
+            }(),
+          ],
+        [
+          _c('TỔNG', b: true),
+          for (var i = 0; i < _ml.length; i++) ...[
+            _c(_tr(i < t.length ? t[i] : 0), b: true),
+            _c(_tr(i < a.length ? a[i] : 0), b: true),
+            _c(_pct(i < a.length ? a[i] : 0, i < t.length ? t[i] : 0), b: true)
+          ],
+        ],
+      ]));
+    }
+    // 3. Nhãn hàng của KH thuộc NV (các tháng trước) + độ phủ
+    final brSum = <String, num>{}, brKh = <String, int>{};
+    for (final k in myKh) {
+      final br = (k['br'] as Map?) ?? const {};
+      br.forEach((b, v) {
+        brSum['$b'] = (brSum['$b'] ?? 0) + (v as num);
+        brKh['$b'] = (brKh['$b'] ?? 0) + 1;
+      });
+    }
+    final nMy = mcpKh > 0 ? mcpKh : myKh.length;
+    if (brSum.isNotEmpty) {
+      final brs = brSum.keys.toList()..sort((x, y) => brSum[y]!.compareTo(brSum[x]!));
+      items.add(_title('3. THDS THEO NHÃN HÀNG (KH của NV, ${_ml.length > 1 ? '${_ml.first}–${_ml[_ml.length - 2]}' : ''})'));
+      items.add(_tbl([
+        [_h('Nhãn hàng'), _h('Ngành hàng'), _h('THDS (Tr)'), _h('Số KH đã mua'), _h('% phủ KH')]
+      ], [
+        for (final b in brs)
+          [
+            _c(b, b: true, al: 'l'),
+            _c(_brCat[b] ?? ''),
+            _c(_tr(brSum[b]!)),
+            _c('${brKh[b]}'),
+            _c(nMy > 0 ? '${(brKh[b]! / nMy * 100).round()}%' : '–')
+          ],
+      ]));
+    }
+    // 4. Đề xuất: ngành / nhãn phủ thấp hơn mặt bằng team
+    final nKh = _kh.length;
+    final catKh = <String, int>{};
+    for (final k in myKh) {
+      for (final c in ((k['cat'] as Map?) ?? const {}).keys) {
+        catKh['$c'] = (catKh['$c'] ?? 0) + 1;
+      }
+    }
+    final cats2 = _penCat.keys.toList()..sort((x, y) => _penCat[y]!.compareTo(_penCat[x]!));
+    items.add(_title('4. ĐỀ XUẤT – NGÀNH HÀNG CHƯA MUA (số KH của NV chưa mua)'));
+    items.add(_tbl([
+      [_h('Ngành hàng'), _h('KH đã mua'), _h('KH chưa mua'), _h('% phủ NV'), _h('% phủ team')]
+    ], [
+      for (final c in cats2)
+        [
+          _c(c, b: true, al: 'l'),
+          _c('${catKh[c] ?? 0}'),
+          _c('${(myKh.length - (catKh[c] ?? 0)).clamp(0, 1 << 30)}', b: true),
+          _c(myKh.isNotEmpty ? '${((catKh[c] ?? 0) / myKh.length * 100).round()}%' : '–'),
+          _c(nKh > 0 ? '${(_penCat[c]! / nKh * 100).round()}%' : '–'),
+        ],
+    ]));
+    final gap = _penBr.keys.where((b) {
+      final team = nKh > 0 ? _penBr[b]! / nKh : 0;
+      final mine = myKh.isNotEmpty ? (brKh[b] ?? 0) / myKh.length : 0;
+      return mine < team;
+    }).toList()
+      ..sort((x, y) => _penBr[y]!.compareTo(_penBr[x]!));
+    if (gap.isNotEmpty) {
+      items.add(_title('5. ĐỀ XUẤT – NHÃN HÀNG CHƯA MUA (NV phủ thấp hơn mặt bằng team)'));
+      items.add(_tbl([
+        [_h('STT'), _h('Nhãn hàng'), _h('Ngành hàng'), _h('KH chưa mua'), _h('% phủ NV'), _h('% phủ team')]
+      ], [
+        for (var i = 0; i < gap.length && i < 20; i++)
+          [
+            _c('${i + 1}'),
+            _c(gap[i], b: true, al: 'l'),
+            _c(_brCat[gap[i]] ?? ''),
+            _c('${myKh.length - (brKh[gap[i]] ?? 0)}', b: true),
+            _c(myKh.isNotEmpty ? '${((brKh[gap[i]] ?? 0) / myKh.length * 100).round()}%' : '–'),
+            _c(nKh > 0 ? '${(_penBr[gap[i]]! / nKh * 100).round()}%' : '–'),
+          ],
+      ]));
+    }
+    items.add(_para(
+        'Chỉ tiêu DS & THDS theo NV: file TARGETACTUAL BY STD SKU -BY SM (cùng logic báo cáo Performance; tháng này THDS lấy từ RPT). '
+        'Nhãn hàng / độ phủ: KH đang thuộc NV (MCP) theo data-2 các tháng trước.',
+        cap: true));
+    return items;
+  }
+}

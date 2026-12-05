@@ -5,6 +5,7 @@ import '../logic/pyfmt.dart';
 import '../logic/turnover_logic.dart';
 import 'app_scale.dart';
 import 'app_theme_mode.dart';
+import 'search_panel.dart';
 import 'kpi_table.dart';
 import 'report_table.dart';
 import 'theme.dart';
@@ -181,6 +182,7 @@ class _TurnoverPageState extends State<TurnoverPage> {
           ],
         ),
         actions: [
+          const SearchButton(),
           const ThemeModeButton(),
           const ScaleButton(),
           IconButton(

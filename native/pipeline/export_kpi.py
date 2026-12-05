@@ -56,7 +56,7 @@ def report_group(nav):
 # Giai đoạn cuối: các tab còn lại của App.py (code app → tên tab trên Streamlit)
 TAB_CODES = {'🗺️ MCP VISIT': 'TAB_MCP', '📦 TRACKING MBS - CAT': 'TAB_CAT',
              '🏷️ TRACKING MBS - BRAND': 'TAB_BRAND', '📋 DSKH_Combo OFF': 'TAB_OFF',
-             '📋 DSKH_Combo ON': 'TAB_ON'}
+             '📋 DSKH_Combo ON': 'TAB_ON', '🔍 TÌM KIẾM': 'TAB_SEARCH'}
 _app = None  # HeadlessApp riêng mỗi tiến trình
 
 

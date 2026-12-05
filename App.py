@@ -15287,6 +15287,259 @@ def _hv_rr_map(sales_hist, months=HV_RR_MONTHS):
   return (s / float(len(months))).to_dict()
 
 
+# ===================== THDS lịch sử từng KH (data-2) + 🔍 TÌM KIẾM =====================
+SEARCH_NAV = '🔍 TÌM KIẾM'
+HIST_FROM = (2026, 6)  # THDS lịch sử tính từ T6/2026
+
+
+def _norm_ma(x):
+  s = str(x).strip()
+  return s[:-2] if s.endswith('.0') else s
+
+
+@st.cache_data(ttl=600, show_spinner=False)
+def _sales_hist_clean_m(month_key):
+  """data-2 gọn (1 dòng / SP bán): bỏ dòng trùng (file T07 lặp 2 lần) + đơn hủy.
+  Cột: o (Mã KH), on (Tên KH), nv, cat (ngành hàng), br (nhãn hàng), ym (năm, tháng), v (DS sau CK)."""
+  cols = ['o', 'on', 'nv', 'cat', 'br', 'ym', 'v']
+  d = _load_weekly_sales_m(month_key)
+  if d is None or getattr(d, 'empty', True):
+    return pd.DataFrame(columns=cols)
+  c_o = find_col(d, ['OUTLET_CODE', 'Outlet Code', 'Outlet_code'])
+  c_m = find_col(d, ['Month', 'Tháng'])
+  c_v = find_col(d, ['Sales After Discount', 'Sales after discount'])
+  if not (c_o and c_m and c_v):
+    return pd.DataFrame(columns=cols)
+  keep = [c for c in (find_col(d, ['ORDER_NUM']), find_col(d, ['ITEM_CODE']),
+                      find_col(d, ['FREE_ITEM_FLAG']), c_o, c_v) if c]
+  x = d.drop_duplicates(subset=keep) if len(keep) >= 4 else d
+  c_st = find_col(x, ['STATUS_CD', 'Status'])
+  if c_st:
+    x = x[~x[c_st].astype(str).str.lower().str.contains('cancel|hủy|huy', na=False)]
+
+  def _s(names):
+    c = find_col(x, names)
+    if not c:
+      return pd.Series('', index=x.index)
+    return x[c].astype(str).str.strip().replace({'nan': '', 'None': '', 'NaN': ''})
+  out = pd.DataFrame({
+      'o': x[c_o].map(_norm_ma), 'on': _s(['OUTLET NAME', 'OUTLET_NAME']), 'nv': _s(['SM_NAME', 'SM NAME']),
+      'cat': _s(['SUB_DIVISION', 'SUB DIVISION', 'Sub Division']), 'br': _s(['BRAND_DESC', 'BRAND']),
+      'ym': x[c_m].map(_parse_ym_value), 'v': pd.to_numeric(x[c_v], errors='coerce').fillna(0.0),
+  })
+  return out[out['ym'].notna()].reset_index(drop=True)
+
+
+def _sales_hist_months():
+  """Data lịch sử trước tháng đang xem: (bảng gọn, [các tháng (năm, tháng) từ T6/2026])."""
+  h = _sales_hist_clean_m(get_month_key())
+  if h.empty:
+    return h, []
+  cur = _weekly_cur()
+  h = h[h['ym'].map(lambda t: HIST_FROM <= t < cur)]
+  return h, sorted(set(h['ym']))
+
+
+def kh_hist_pivot():
+  """Mã KH × tháng → THDS (data-2) + RR T6–T9 (bình quân 4 tháng)."""
+  h, months = _sales_hist_months()
+  if h.empty:
+    return pd.DataFrame(), []
+  piv = h.pivot_table(index='o', columns='ym', values='v', aggfunc='sum', fill_value=0.0)
+  piv['RR'] = sum(piv[m] if m in piv.columns else 0.0 for m in HV_RR_MONTHS) / float(len(HV_RR_MONTHS))
+  return piv, months
+
+
+def _rpt_mtd(df_rpt, report_date):
+  """Data bán hàng tháng đang xem (RPT) tới ngày BC, bỏ đơn hủy: o, on, nv, cat, v."""
+  cols = ['o', 'on', 'nv', 'cat', 'v']
+  if df_rpt is None or getattr(df_rpt, 'empty', True):
+    return pd.DataFrame(columns=cols)
+  d = df_rpt
+  stc = find_col(d, ['Tình trạng đơn hàng', 'Trạng thái'])
+  if stc:
+    d = d[~d[stc].astype(str).str.contains('hủy|cancel', case=False, na=False)]
+  if report_date is not None and 'date' in d.columns:
+    try:
+      rd = report_date if isinstance(report_date, date) else pd.Timestamp(report_date).date()
+      d = d[(d['date'] >= date(rd.year, rd.month, 1)) & (d['date'] <= rd)]
+    except Exception:
+      pass
+  c_o = find_col(d, ['Mã CH', 'Outlet_code', 'Outlet Code'])
+  c_v = find_col(d, ['Tổng tiền', 'Giá trị sau CK', 'Doanh thu'])
+  if not (c_o and c_v):
+    return pd.DataFrame(columns=cols)
+
+  def _s(names):
+    c = find_col(d, names)
+    return d[c].astype(str).str.strip() if c else pd.Series('', index=d.index)
+  return pd.DataFrame({'o': d[c_o].map(_norm_ma), 'on': _s(['Tên CH']), 'nv': _s(['Tên NVBH']),
+                       'cat': _s(['Sub Division', 'SUB DIV']),
+                       'v': pd.to_numeric(d[c_v], errors='coerce').fillna(0.0)})
+
+
+def build_search_index(df_rpt, mcp_df, report_date):
+  """Dữ liệu cho ô 🔍 Tìm kiếm của app: từng KH (NV phụ trách, THDS các tháng, theo ngành hàng / nhãn hàng)
+  và từng NV (THDS + Chỉ tiêu DS các tháng theo logic báo cáo Performance, ngành hàng, nhãn hàng)."""
+  h, hm = _sales_hist_months()
+  cur = _weekly_cur()
+  months = list(hm) + [cur]
+  ml = [f'T{m}' for _, m in hm] + [f'T{cur[1]} MTD']
+  r = _rpt_mtd(df_rpt, report_date)
+  # --- KH: danh sách từ MCP (NV hiện tại) + KH có bán trong lịch sử / tháng này
+  info = {}
+  if mcp_df is not None and not getattr(mcp_df, 'empty', True):
+    c_o = find_col(mcp_df, ['Outlet_code', 'Outlet Code', 'Mã CH'])
+    c_n = find_col(mcp_df, ['Outlet_name', 'Outlet Name', 'Tên CH'])
+    c_nv = find_col(mcp_df, ['SM name', 'SM Name', 'Tên NVBH'])
+    c_ad = find_col(mcp_df, ['Address', 'Địa chỉ'])
+    c_w = find_col(mcp_df, ['Ward', 'Phường'])
+    c_l1 = find_col(mcp_df, ['L1'])
+    c_t = find_col(mcp_df, ['Type Outlet', 'Type Outlet2'])
+    c_th = find_col(mcp_df, ['Thứ'])
+    if c_o:
+      for _, row in mcp_df.iterrows():
+        k = _norm_ma(row[c_o])
+        if not k or k in info:
+          continue
+
+        def _g(c):
+          v = row[c] if c else ''
+          return '' if pd.isna(v) else str(v).strip()
+        ad = ', '.join(x for x in (_g(c_ad), _g(c_w)) if x)
+        info[k] = {'c': k, 'n': _g(c_n), 'nv': _g(c_nv), 'ad': ad, 'l1': _g(c_l1).replace('Kênh ', ''),
+                   'ty': _g(c_t), 'th': _g(c_th), 'mcp': 1}
+  for src in (h.sort_values('ym'), r):
+    for k, n, nv in zip(src['o'], src['on'], src['nv']):
+      if k and k not in info:
+        info[k] = {'c': k, 'n': n, 'nv': nv, 'ad': '', 'l1': '', 'ty': '', 'th': '', 'mcp': 0}
+  m_ix = {m: i for i, m in enumerate(months)}
+  a = {}
+  for k, ym, v in zip(h['o'], h['ym'], h['v']):
+    a.setdefault(k, [0.0] * len(months))[m_ix[ym]] += float(v)
+  for k, v in zip(r['o'], r['v']):
+    a.setdefault(k, [0.0] * len(months))[-1] += float(v)
+  # ngành hàng / nhãn hàng (data-2 các tháng trước + ngành hàng tháng này từ RPT)
+  kc = h.groupby(['o', 'cat'])['v'].sum()
+  kr = r.groupby(['o', 'cat'])['v'].sum()
+  kb = h.groupby(['o', 'br'])['v'].sum()
+  k_cat, k_br = {}, {}
+  for (k, c), v in list(kc.items()) + list(kr.items()):
+    if c:
+      k_cat.setdefault(k, {})[c] = round(k_cat.get(k, {}).get(c, 0.0) + float(v))
+  for (k, b), v in kb.items():
+    if b:
+      k_br.setdefault(k, {})[b] = round(float(v))
+  kh = []
+  for k, it in info.items():
+    it['a'] = [round(x) for x in a.get(k, [0.0] * len(months))]
+    it['rr'] = round(sum(it['a'][m_ix[m]] for m in HV_RR_MONTHS if m in m_ix) / float(len(HV_RR_MONTHS)))
+    it['cat'] = k_cat.get(k, {})
+    it['br'] = k_br.get(k, {})
+    kh.append(it)
+  # nhãn hàng thuộc ngành nào + độ phủ (số KH đã mua) để đề xuất
+  br_cat = {}
+  for (c, b), _v in h.groupby(['cat', 'br'])['v'].sum().sort_values(ascending=False).items():
+    if b and c and b not in br_cat:
+      br_cat[b] = c
+  pen_cat = {c: int(n) for c, n in pd.concat([h[['o', 'cat']], r[['o', 'cat']]]).drop_duplicates()
+             .groupby('cat')['o'].count().items() if c}
+  pen_br = {b: int(n) for b, n in h[['o', 'br']].drop_duplicates().groupby('br')['o'].count().items() if b}
+  # --- NV: THDS + Chỉ tiêu DS từng tháng (TARGETACTUAL BY STD SKU -BY SM, như báo cáo Performance)
+  nvs = {}
+  df_perf = load_perf_sku_data()
+  if df_perf is not None and not getattr(df_perf, 'empty', True):
+    for i, (y, m) in enumerate(months):
+      try:
+        dm, cm = build_perf_nv_matrix(df_perf, f'{m:02d}/{y}', None, df_rpt=df_rpt, report_date=report_date)
+      except Exception:
+        continue
+      if dm is None or dm.empty:
+        continue
+      for _, row in dm.iterrows():
+        n = str(row.get('Tên NVBH', '')).strip()
+        if not n or 'TỔNG' in n.upper():
+          continue
+        e = nvs.setdefault(n, {'n': n, 'a': [0] * len(months), 't': [0] * len(months), 'cat': {}})
+        for c in cm:
+          tv = float(pd.to_numeric(row.get(f'{c}|TARGET', 0), errors='coerce') or 0)
+          sv = float(pd.to_numeric(row.get(f'{c}|SELL OUT', 0), errors='coerce') or 0)
+          e['t'][i] += round(tv)
+          e['a'][i] += round(sv)
+          cc = e['cat'].setdefault(c, {'a': [0] * len(months), 't': [0] * len(months)})
+          cc['a'][i] += round(sv)
+          cc['t'][i] += round(tv)
+  for it in kh:  # NV chỉ có trong MCP / data (không có dòng Performance) vẫn tìm được
+    if it['nv'] and it['nv'] not in nvs and it['mcp']:
+      nvs[it['nv']] = {'n': it['nv'], 'a': [0] * len(months), 't': [0] * len(months), 'cat': {}, 'noperf': 1}
+  # gọn JSON: số tiền theo nghìn đồng ('u': 1000), bỏ nhãn hàng = 0 (chỉ hàng KM)
+  def _k(v):
+    return int(round(float(v) / 1000.0))
+  for it in kh:
+    it['a'] = [_k(v) for v in it['a']]
+    it['rr'] = _k(it['rr'])
+    it['cat'] = {c: _k(v) for c, v in it['cat'].items() if _k(v)}
+    it['br'] = {b: _k(v) for b, v in it['br'].items() if _k(v)}
+  for e in nvs.values():
+    e['a'] = [_k(v) for v in e['a']]
+    e['t'] = [_k(v) for v in e['t']]
+    for cc in e['cat'].values():
+      cc['a'] = [_k(v) for v in cc['a']]
+      cc['t'] = [_k(v) for v in cc['t']]
+  return {'v': 1, 'u': 1000, 'ml': ml, 'rr': 'RR T6–T9', 'kh': kh, 'nv': sorted(nvs.values(), key=lambda e: e['n']),
+          'br_cat': br_cat, 'pen_cat': pen_cat, 'pen_br': pen_br,
+          'asof': report_date.strftime('%d/%m/%Y') if hasattr(report_date, 'strftime') else ''}
+
+
+def _srch_fold(s):
+  import unicodedata
+  s = unicodedata.normalize('NFD', str(s or '').lower().replace('đ', 'd'))
+  return ''.join(ch for ch in s if unicodedata.category(ch) != 'Mn')
+
+
+def _srch_tr(v):
+  return f'{float(v) / 1e3:,.1f}'.replace(',', 'X').replace('.', ',').replace('X', '.')
+
+
+def render_search_tab(df_rpt, mcp_df, report_date):
+  """Tab 🔍 TÌM KIẾM. App native: gói dữ liệu cho ô tìm kiếm (app tự tìm + vẽ tại máy).
+  Web (Streamlit): ô tìm + kết quả dạng bảng."""
+  idx = build_search_index(df_rpt, mcp_df, report_date)
+  rec = getattr(st, '_rec', None)
+  if rec is not None:
+    rec.add('search', data=idx)
+    return
+  st.markdown('<h3 style="color:#034ea2;font-weight:800;">🔍 TÌM KIẾM KH / NV</h3>', unsafe_allow_html=True)
+  q = st.text_input('Tìm kiếm', key='gsearch', placeholder='Nhập Mã KH, Tên KH hoặc Tên NV…')
+  if not str(q or '').strip():
+    st.caption(f'{len(idx["kh"]):,} KH · {len(idx["nv"])} NV · THDS {", ".join(idx["ml"])}')
+    return
+  f = _srch_fold(q).strip()
+  nv_hit = [e for e in idx['nv'] if f in _srch_fold(e['n'])]
+  kh_hit = [e for e in idx['kh'] if f in _srch_fold(e['c']) or f in _srch_fold(e['n'])]
+  ml = idx['ml']
+  for e in nv_hit[:3]:
+    st.markdown(f'#### 👤 NV {e["n"]}')
+    rows = [[('Chỉ tiêu DS', 'left', None, True)] + [(_srch_tr(v), 'right', None, False) for v in e['t']],
+            [('THDS', 'left', None, True)] + [(_srch_tr(v), 'right', None, False) for v in e['a']],
+            [('% TH', 'left', None, True)] + [(f'{a / t * 100:.0f}%' if t else '–', 'center', None, True)
+                                             for a, t in zip(e['a'], e['t'])]]
+    st.markdown(_hv_table('<tr>' + _hv_th('Triệu đồng') + ''.join(_hv_th(m) for m in ml) + '</tr>', rows),
+                unsafe_allow_html=True)
+  for e in kh_hit[:5]:
+    st.markdown(f'#### 🏪 {e["c"]} – {e["n"]} · NV: {e["nv"] or "–"}')
+    rows = [[('THDS', 'left', None, True)] + [(_srch_tr(v), 'right', None, False) for v in e['a']]
+            + [(_srch_tr(e['rr']), 'right', None, True)]]
+    st.markdown(_hv_table('<tr>' + _hv_th('Triệu đồng') + ''.join(_hv_th(m) for m in ml) + _hv_th(idx['rr'])
+                          + '</tr>', rows), unsafe_allow_html=True)
+    miss_c = [c for c in sorted(idx['pen_cat'], key=lambda c: -idx['pen_cat'][c]) if c not in e['cat']]
+    miss_b = [b for b in sorted(idx['pen_br'], key=lambda b: -idx['pen_br'][b]) if b not in e['br']][:15]
+    st.caption('Ngành hàng chưa mua: ' + (', '.join(miss_c) or '–'))
+    st.caption('Nhãn hàng chưa mua (phổ biến nhất): ' + (', '.join(miss_b) or '–'))
+  if not nv_hit and not kh_hit:
+    st.info('Không tìm thấy KH / NV phù hợp.')
+
+
 def build_hv_tracking(df_detail, sales_hist, report_date):
   """Chi tiết từng KH Hội viên: Nhóm target, nhóm A–G, GAP 95/100/105%, GAP tiến độ, RR T6–T9."""
   if df_detail is None or df_detail.empty:
@@ -25657,6 +25910,7 @@ if get_month_cfg().get('no_mbs_cat'):
   _nav_opts.remove('📦 TRACKING MBS - CAT')
 if get_month_cfg().get('sup'):
   _nav_opts.append(SUP_NAV)
+_nav_opts.append(SEARCH_NAV)
 # đổi tháng: tab đang chọn không còn (MBS Cat ẩn / Brand đổi tên) → về tab tương ứng / tab đầu
 _cur_nav = st.session_state.get('main_nav_section')
 if _cur_nav is not None and _cur_nav not in _nav_opts:
@@ -30998,6 +31252,21 @@ if _nav == '🗺️ MCP VISIT':
       _pct = _pct.where(_ct_num > 0, 0.0)
       df_total_show['% DS'] = _pct.apply(lambda x: f'{float(x):.1f}%' if pd.notna(x) else '0.0%')
 
+    # THDS các tháng trước (data-2, từ T6) + RR T6–T9 (bình quân 4 tháng) của từng KH
+    _hist_cols = []
+    try:
+      _piv, _hm = kh_hist_pivot()
+      if _ma_total and _ma_total in df_total_show.columns and not _piv.empty:
+        _k = df_total_show[_ma_total].map(_norm_ma)
+        for _ym in _hm:
+          _c = f'THDS T{_ym[1]}'
+          df_total_show[_c] = _k.map(_piv[_ym]).fillna(0.0).apply(format_number_vn)
+          _hist_cols.append(_c)
+        df_total_show['RR T6–T9'] = _k.map(_piv['RR']).fillna(0.0).apply(format_number_vn)
+        _hist_cols.append('RR T6–T9')
+    except Exception:
+      _hist_cols = []
+
     # format Chỉ Tiêu + DS sau khi đã tính % DS
     if 'Chỉ Tiêu' in df_total_show.columns:
       df_total_show['Chỉ Tiêu'] = pd.to_numeric(
@@ -31024,6 +31293,7 @@ if _nav == '🗺️ MCP VISIT':
       total_all_cols.append('Chỉ Tiêu')
     if '% DS' in df_total_show.columns and '% DS' not in total_all_cols:
       total_all_cols.append('% DS')
+    total_all_cols += [c for c in _hist_cols if c in df_total_show.columns and c not in total_all_cols]
 
     saved_mcp_total_cols = st.query_params.get('mcp_total_cols', None)
     default_total_cols = total_all_cols
@@ -32727,6 +32997,9 @@ def render_sup12(_prog, _d, _d_all):
     _sup_summary(_t, sum_cols=['CH redeem đạt', 'Thưởng'], kq_key='sup12_tlx_kq')
     _sup_detail('CHI TIẾT CỬA HÀNG ĐỔI PHIẾU', _det, 'sup12_tlx_d', extra=[('Đạt', 'Kết quả')])
 
+
+if _nav == SEARCH_NAV:
+  render_search_tab(df, mcp, report_date)
 
 if _nav == SUP_NAV:
   st.markdown('<h3 style="text-align:center;color:#1a365d;font-weight:800;">'
