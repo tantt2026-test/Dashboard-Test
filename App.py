@@ -16096,7 +16096,10 @@ def render_hv_band_detail_html(d, band, color, tg, nv_ct=None, lvl='M1 95%'):
             f' · {_ps} · GAP 95%: {_hv_tr(x["_can95"].sum())} · GAP 100%: {_hv_tr(x["_can100"].sum())}'
             f' · GAP 105%: {_hv_tr(x["_can105"].sum())}')
   fz_w = HV_DETAIL_FZ_W
-  head = (f'<tr>{_hv_th(banner, color, colspan=len(cols))}</tr><tr>'
+  # banner tách khỏi bảng: ô gộp trải hết các cột làm app không cố định được 4 cột đầu
+  pre = (f'<div style="background-color:{color};color:#ffffff;font-weight:800;font-size:12px;padding:6px 10px;'
+         f'border-radius:6px 6px 0 0;margin-top:4px;">{banner}</div>')
+  head = ('<tr>'
           + ''.join(_hv_th(c).replace('style="', f'style="{_hv_sticky(j, fz_w)}z-index:3;', 1) if j < len(fz_w) else _hv_th(c)
                     for j, c in enumerate(cols)) + '</tr>')
   chk_bg = {'Đạt': '#c6f6d5', 'Rớt': '#fed7d7'}
@@ -16131,7 +16134,7 @@ def render_hv_band_detail_html(d, band, color, tg, nv_ct=None, lvl='M1 95%'):
          (_hv_tr(x['_can100'].sum()), 'right', None, True), (_hv_tr(x['_can105'].sum()), 'right', None, True),
          (str(n_tot), 'center', None, True), (_hv_mtvt(float(x[gcol].sum()), n_tot), 'right', None, True),
          ('', 'center', None, False), ('', 'center', None, False)])
-  return _hv_table(head, rows, tot, fz_w)
+  return pre + _hv_table(head, rows, tot, fz_w)
 
 
 def _hv_detail_slicers(x):
