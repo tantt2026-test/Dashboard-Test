@@ -269,6 +269,221 @@ class _SearchPanelState extends State<SearchPanel> {
 
   List<num> _nums(Object? v) => [for (final x in (v as List? ?? const [])) x as num];
 
+  num get _tg => (widget.data['tg'] as num?) ?? 100;
+  List<String> get _hvl => ((widget.data['hvl'] as List?) ?? const ['', '']).map((e) => '$e').toList();
+  List<List<String>> get _cbp => [
+        for (final x in (widget.data['cbp'] as List? ?? const [])) [for (final y in x as List) '$y']
+      ];
+
+  /// % TH tô màu: tháng T so tiến độ (timegone), tháng T-1 so 100%
+  String? _bgTg(num a, num t, num tg) {
+    if (t <= 0) return null;
+    final p = a / t * 100;
+    return p >= tg ? '#c6f6d5' : (p >= tg * 0.8 ? '#fefcbf' : '#fed7d7');
+  }
+
+  static const _letters = ['A', 'B', 'C', 'D', 'E', 'F', 'G'];
+
+  // ----- Hội viên của 1 KH: tháng T-1 và tháng T -----
+  List<Map<String, dynamic>> _khHv(Map<String, dynamic> k, int no) {
+    final hv = k['hv'] as Map?, hp = k['hvp'] as Map?;
+    final out = <Map<String, dynamic>>[_title('$no. ${('${widget.data['hvname'] ?? 'HỘI VIÊN'}').toUpperCase()} – SO SÁNH ${_hvl[0]} / ${_hvl[1]}')];
+    if (hv == null && hp == null) {
+      out.add(_para('KH không thuộc chương trình Hội viên tháng ${_hvl[1]} và ${_hvl[0]}.', cap: true));
+      return out;
+    }
+    List<Map<String, dynamic>> row(String lab, Map? h, num tg) {
+      if (h == null) return [_c(lab, b: true), _c('Không tham gia'), _c('–'), _c('–'), _c('–'), _c('–'), _c('–'), _c('–')];
+      final t = h['t'] as num, a = h['a'] as num;
+      return [
+        _c(lab, b: true),
+        _c('${h['mt']}'),
+        _c(_tr(t)),
+        _c(_tr(a), b: true),
+        _c(_pct(a, t), b: true, bg: _bgTg(a, t, tg)),
+        _c(t > a ? _tr(t - a) : '–'),
+        _c('${h['g']}', b: true),
+        _c('${h['nb']}'.isEmpty ? '–' : '${h['nb']}', al: 'l'),
+      ];
+    }
+    out.add(_tbl([
+      [_h('Tháng'), _h('Member type'), _h('CT (Tr)'), _h('TH (Tr)'), _h('% TH'), _h('GAP 100%'), _h('Nhóm'), _h('Brand chưa mua')]
+    ], [
+      row(_hvl[0], hp, 100),
+      row('${_hvl[1]} (tới ${widget.data['asof'] ?? ''})', hv, _tg),
+    ]));
+    if (hv != null && hp != null) {
+      final pT = (hv['t'] as num) > 0 ? (hv['a'] as num) / (hv['t'] as num) * 100 : 0;
+      final pP = (hp['t'] as num) > 0 ? (hp['a'] as num) / (hp['t'] as num) * 100 : 0;
+      out.add(_para(
+          '${_hvl[1]}: % TH ${pT.round()}% so tiến độ ${_tg.round()}% · ${_hvl[0]} cả tháng ${pP.round()}% · '
+          'CT ${_hvl[1]} ${(hv['t'] as num) >= (hp['t'] as num) ? 'tăng' : 'giảm'} ${_tr(((hv['t'] as num) - (hp['t'] as num)).abs())} Tr so ${_hvl[0]}.',
+          cap: true));
+    }
+    return out;
+  }
+
+  // ----- Hội viên tổng quan NV -----
+  List<Map<String, dynamic>> _nvHv(String name, int no) {
+    final out = <Map<String, dynamic>>[
+      _title('$no. ${('${widget.data['hvname'] ?? 'HỘI VIÊN'}').toUpperCase()} – TỔNG QUAN ${_hvl[0]} / ${_hvl[1]}')
+    ];
+    List<Map<String, dynamic>> agg(String key, String lab, num tg) {
+      var n = 0;
+      num t = 0, a = 0;
+      final cnt = <String, int>{};
+      for (final k in _kh) {
+        final h = k[key] as Map?;
+        if (h == null || h['nv'] != name) continue;
+        n++;
+        t += h['t'] as num;
+        a += h['a'] as num;
+        cnt['${h['g']}'] = (cnt['${h['g']}'] ?? 0) + 1;
+      }
+      if (n == 0) return [_c(lab, b: true), _c('0'), for (var i = 0; i < 4 + _letters.length; i++) _c('–')];
+      return [
+        _c(lab, b: true),
+        _c('$n', b: true),
+        _c(_tr(t)),
+        _c(_tr(a), b: true),
+        _c(_pct(a, t), b: true, bg: _bgTg(a, t, tg)),
+        _c(t > a ? _tr(t - a) : '–'),
+        for (final l in _letters) _c(cnt[l] == null ? '–' : '${cnt[l]}'),
+      ];
+    }
+    out.add(_tbl([
+      [_h('Tháng', rs: 2), _h('Số KH', rs: 2), _h('CT (Tr)', rs: 2), _h('TH (Tr)', rs: 2), _h('% TH', rs: 2), _h('GAP 100%', rs: 2), _h('Số KH theo nhóm', cs: 7)],
+      [for (final l in _letters) _h(l)],
+    ], [
+      agg('hvp', _hvl[0], 100),
+      agg('hv', '${_hvl[1]} (tới ${widget.data['asof'] ?? ''})', _tg),
+    ]));
+    // từng KH Hội viên của NV: % TH T-1 so T
+    final rows = <List<Map<String, dynamic>>>[];
+    final ks = _kh.where((k) => (k['hv'] as Map?)?['nv'] == name || (k['hvp'] as Map?)?['nv'] == name).toList()
+      ..sort((x, y) => (((y['hv'] as Map?)?['t'] as num?) ?? 0).compareTo(((x['hv'] as Map?)?['t'] as num?) ?? 0));
+    for (final k in ks) {
+      final hv = k['hv'] as Map?, hp = k['hvp'] as Map?;
+      final tP = (hp?['t'] as num?) ?? 0, aP = (hp?['a'] as num?) ?? 0;
+      final tT = (hv?['t'] as num?) ?? 0, aT = (hv?['a'] as num?) ?? 0;
+      rows.add([
+        _c('${k['c']}'),
+        _c('${k['n']}', al: 'l'),
+        _c(hp == null ? '–' : _pct(aP, tP), b: true, bg: hp == null ? null : _bgTg(aP, tP, 100)),
+        _c(hv == null ? '–' : _tr(tT)),
+        _c(hv == null ? '–' : _tr(aT)),
+        _c(hv == null ? '–' : _pct(aT, tT), b: true, bg: hv == null ? null : _bgTg(aT, tT, _tg)),
+        _c(hv == null || tT <= aT ? '–' : _tr(tT - aT)),
+        _c('${hv?['g'] ?? '–'}', b: true),
+        _c('${hv?['nb'] ?? ''}'.isEmpty ? '–' : '${hv?['nb']}', al: 'l'),
+      ]);
+    }
+    if (rows.isNotEmpty) {
+      out.add(_tbl([
+        [_h('Mã KH'), _h('Tên KH'), _h('% TH ${_hvl[0]}'), _h('CT ${_hvl[1]}'), _h('TH ${_hvl[1]}'), _h('% TH ${_hvl[1]}'), _h('GAP 100%'), _h('Nhóm'), _h('Brand chưa mua')]
+      ], rows, fz: 2));
+    }
+    return out;
+  }
+
+  // ----- Combo tổng quan NV -----
+  List<Map<String, dynamic>> _nvCombo(Map<String, dynamic> n, int no) {
+    final name = '${n['n']}';
+    final out = <Map<String, dynamic>>[_title('$no. COMBO THÁNG ${_hvl[1]} (tới ${widget.data['asof'] ?? ''})')];
+    final cb = n['cb'] as Map?;
+    final keys = ((widget.data['cbk'] as List?) ?? const []).map((e) => '$e').toList();
+    if (cb != null) {
+      out.add(_tbl([
+        [_h('Kênh'), for (final k in keys) _h(k)]
+      ], [
+        for (final ch in ['OFF', 'ON'])
+          if (cb[ch] != null)
+            [
+              _c(ch, b: true),
+              for (var i = 0; i < keys.length; i++)
+                _c('${(cb[ch] as List)[i]}', b: keys[i].startsWith('%')),
+            ],
+      ]));
+      out.add(_para('Target / MTD CH: số CH trong DS Combo / số CH đã có ĐH Combo · Chỉ tiêu DS, TH DS: nghìn đồng (như báo cáo Combo).',
+          cap: true));
+    }
+    final names = _cbp;
+    final byProg = <int, List<int>>{}; // chỉ số CT → [số KH, đã tham gia]
+    final withOrder = <Map<String, dynamic>>[];
+    for (final k in _kh) {
+      final c = k['cb'] as Map?;
+      if (c == null) continue;
+      final mine = (c['nv'] == name) || (c['nv'] == '' && k['nv'] == name);
+      if (!mine) continue;
+      for (final p in (c['p'] as List? ?? const [])) {
+        final e = byProg.putIfAbsent((p as List)[0] as int, () => [0, 0]);
+        e[0]++;
+        if ('${p[1]}'.startsWith('Đã')) e[1]++;
+      }
+      if (((c['n'] as num?) ?? 0) > 0) withOrder.add(k);
+    }
+    if (byProg.isNotEmpty) {
+      out.add(_tbl([
+        [_h('Nhóm Combo'), _h('Chương trình'), _h('Số KH áp dụng'), _h('Đã tham gia'), _h('Chưa tham gia')]
+      ], [
+        for (final e in byProg.entries)
+          [
+            _c(names[e.key][0], b: true),
+            _c(names[e.key][1], al: 'l'),
+            _c('${e.value[0]}'),
+            _c('${e.value[1]}', b: true),
+            _c('${e.value[0] - e.value[1]}'),
+          ],
+      ]));
+    }
+    if (withOrder.isNotEmpty) {
+      withOrder.sort((x, y) => (((y['cb'] as Map)['n'] as num)).compareTo(((x['cb'] as Map)['n'] as num)));
+      out.add(_para('KH đã có ĐH Combo tháng này (${withOrder.length} KH):'));
+      out.add(_tbl([
+        [_h('Mã KH'), _h('Tên KH'), _h('Kênh'), _h('Số ĐH Combo'), _h('Ngày gần nhất')]
+      ], [
+        for (final k in withOrder)
+          [
+            _c('${k['c']}'),
+            _c('${k['n']}', al: 'l'),
+            _c('${(k['cb'] as Map)['ch']}'),
+            _c('${(k['cb'] as Map)['n']}', b: true),
+            _c('${(k['cb'] as Map)['last'] ?? ''}'),
+          ],
+      ]));
+    }
+    return out;
+  }
+
+  // ----- Combo của 1 KH -----
+  List<Map<String, dynamic>> _khCombo(Map<String, dynamic> k, int no) {
+    final cb = k['cb'] as Map?;
+    final out = <Map<String, dynamic>>[_title('$no. COMBO THÁNG ${_hvl[1]}')];
+    if (cb == null) {
+      out.add(_para('KH không có trong DS Combo và chưa có ĐH Combo tháng này.', cap: true));
+      return out;
+    }
+    final ps = (cb['p'] as List? ?? const []);
+    final n = (cb['n'] as num?) ?? 0;
+    out.add(_para(
+        'Kênh ${cb['ch']} · ĐH Combo MTD: ${n > 0 ? '$n ĐH (gần nhất ${cb['last'] ?? ''})' : 'chưa có'}'
+        '${ps.isEmpty ? ' · không có trong DS KH áp dụng Combo' : ''}'));
+    if (ps.isNotEmpty) {
+      final names = _cbp;
+      out.add(_tbl([
+        [_h('Nhóm Combo'), _h('Chương trình'), _h('Trạng thái tham gia')]
+      ], [
+        for (final p in ps)
+          [
+            _c(names[(p as List)[0] as int][0], b: true),
+            _c(names[p[0] as int][1], al: 'l'),
+            _c('${p[1]}', b: true, bg: '${p[1]}'.startsWith('Đã') ? '#c6f6d5' : '#fed7d7'),
+          ],
+      ]));
+    }
+    return out;
+  }
+
   // ---------- KH ----------
   List<Map<String, dynamic>> _khItems(Map<String, dynamic> k) {
     final a = _nums(k['a']);
@@ -373,6 +588,8 @@ class _SearchPanelState extends State<SearchPanel> {
                 _c(nKh > 0 ? '${(_penBr[missBr[i]]! / nKh * 100).round()}%' : '–')
               ]
           ]));
+    items.addAll(_khHv(k, 6));
+    items.addAll(_khCombo(k, 7));
     items.add(_para(
         'THDS: data-2 (DS sau CK, đã bỏ dòng trùng) các tháng trước + RPT tháng này tới ${widget.data['asof'] ?? ''}. '
         'Nhãn hàng chỉ có ở các tháng trước (RPT không có cột nhãn hàng). Đề xuất xếp theo số KH trong team đã mua.',
@@ -523,6 +740,8 @@ class _SearchPanelState extends State<SearchPanel> {
           ],
       ]));
     }
+    items.addAll(_nvHv(name, 6));
+    items.addAll(_nvCombo(n, 7));
     items.add(_para(
         'Chỉ tiêu DS & THDS theo NV: file TARGETACTUAL BY STD SKU -BY SM (cùng logic báo cáo Performance; tháng này THDS lấy từ RPT). '
         'Nhãn hàng / độ phủ: KH đang thuộc NV (MCP) theo data-2 các tháng trước.',

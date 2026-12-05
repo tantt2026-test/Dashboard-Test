@@ -15378,6 +15378,145 @@ def _rpt_mtd(df_rpt, report_date):
                        'v': pd.to_numeric(d[c_v], errors='coerce').fillna(0.0)})
 
 
+def _search_hv_map(mcp_df, report_date):
+  """Hội viên từng KH (tháng đang xem): Member type, Target, Actual, nhóm A–G, brand chưa mua."""
+  out = {}
+  try:
+    res = build_mbs_brand_report(load_prepared_brand(get_month_key()), None, mcp_df=mcp_df)
+  except Exception:
+    return out
+  det = res.get('df_detail') if isinstance(res, dict) else None
+  if det is None or getattr(det, 'empty', True):
+    return out
+  try:
+    tg = float(get_timegone_stats(report_date)[3])
+  except Exception:
+    tg = 100.0
+  c_o = find_col(det, ['Outlet Code', 'Outlet_code', 'Mã CH'])
+  if not c_o:
+    return out
+  for _, r in det.iterrows():
+    k = _norm_ma(r[c_o])
+    t = float(pd.to_numeric(r.get('Target', 0), errors='coerce') or 0)
+    a = float(pd.to_numeric(r.get('Actual', 0), errors='coerce') or 0)
+    p = a / t * 100 if t > 0 else 0.0
+    try:
+      g = _hv_letter(r.get('Nhóm'), p, tg) if 'Nhóm' in det.columns else ''
+    except Exception:
+      g = ''
+    nb = r.get('Brand Chưa mua', '')
+    out[k] = {'mt': str(r.get('Member type', '') or ''), 't': int(round(t / 1000.0)), 'a': int(round(a / 1000.0)),
+              'g': g, 'nv': str(r.get('Tên NVBH', '') or '').strip(),
+              'nb': '' if nb is None or (isinstance(nb, float) and pd.isna(nb)) else str(nb)}
+  return out
+
+
+def _prev_month_key():
+  y, m = _weekly_cur()
+  py, pm = (y, m - 1) if m > 1 else (y - 1, 12)
+  for k, v in MONTH_OPTIONS.items():
+    if int(v.get('year', 0) or 0) == py and int(v.get('month', 0) or 0) == pm:
+      return k, date(py, pm, calendar.monthrange(py, pm)[1])
+  return None, None
+
+
+def _search_hv_prev():
+  """Hội viên tháng T-1 (cùng cách tính tab Báo Cáo Hội Viên của tháng đó, tới cuối tháng)."""
+  global _MONTH_KEY_OVERRIDE
+  pk, pend = _prev_month_key()
+  if not pk:
+    return {}, ''
+  _old = _MONTH_KEY_OVERRIDE
+  _MONTH_KEY_OVERRIDE = pk
+  try:
+    try:
+      _refresh_paths()
+    except Exception:
+      pass
+    _d, _mcp = load_prepared_core(pk)
+    try:
+      if _d is not None and 'date' in _d.columns and _d['date'].notna().any():
+        pend = min(pend, max(_d['date'].dropna()))
+    except Exception:
+      pass
+    return _search_hv_map(_mcp, pend), f'T{pend.month}'
+  except Exception:
+    return {}, ''
+  finally:
+    _MONTH_KEY_OVERRIDE = _old
+    try:
+      _refresh_paths()
+    except Exception:
+      pass
+
+
+def _search_combo(df_rpt, mcp_df, report_date):
+  """Combo: từng KH (CT Combo áp dụng + trạng thái + số ĐH Combo MTD) và từng NV (bảng như báo cáo Combo)."""
+  kh, nv = {}, {}
+  try:
+    off, on = load_combo_data()
+  except Exception:
+    off, on = None, None
+  import re
+  # CT Combo từng KH: đọc thẳng file Combo gốc (PROMOTION_NAME / PROMO_GROUP / TRẠNG THÁI THAM GIA)
+  try:
+    _files = [f for f in sorted(os.listdir(get_data_dir()))
+              if 'combo' in f.lower() and f.lower().endswith(('.xlsx', '.xls')) and not f.startswith(('~$', '.'))]
+  except Exception:
+    _files = []
+  for fn in _files:
+    try:
+      raw = pd.read_excel(os.path.join(get_data_dir(), fn))
+    except Exception:
+      continue
+    c_o = find_col(raw, ['OUTLET_CD', 'outlet_code', 'Outlet_code'])
+    c_p = find_col(raw, ['PROMOTION_NAME'])
+    if not (c_o and c_p):
+      continue
+    c_g = find_col(raw, ['PROMO_GROUP'])
+    c_st = find_col(raw, ['TRẠNG THÁI THAM GIA', 'Trạng thái tham gia'])
+    c_nv = find_col(raw, ['SM Name', 'Tên NV', 'Tên NVBH'])
+    ch = 'ON' if re.search(r'\bon\b', fn.lower().replace('_', ' ').replace('.', ' ')) else 'OFF'
+    for _, r in raw.iterrows():
+      k = _norm_ma(r[c_o])
+      if not k or k.lower() == 'nan':
+        continue
+      e = kh.setdefault(k, {'ch': ch, 'nv': '', 'p': [], 'n': 0})
+      e['ch'] = ch
+      if c_nv and not e['nv']:
+        e['nv'] = str(r[c_nv]).strip()
+      nm = re.sub(r'_\d{6}[A-Z]*$', '', str(r[c_p]).strip())
+      st_ = str(r[c_st]).strip() if c_st else ''
+      grp = str(r[c_g]).strip() if c_g else ''
+      if nm and nm.lower() != 'nan' and nm not in [x[1] for x in e['p']]:
+        e['p'].append([grp, nm, st_])
+  # ĐH Combo MTD (cùng cách nhận diện báo cáo Combo)
+  try:
+    rd = report_date if isinstance(report_date, date) else pd.Timestamp(report_date).date()
+    d = df_rpt[(df_rpt['date'] >= date(rd.year, rd.month, 1)) & (df_rpt['date'] <= rd)]
+    c = tag_combo_orders_t10(d, mcp_df=mcp_df)
+    if c is not None and not c.empty and '_ma' in c.columns:
+      c_dh = find_col(c, ['Mã đơn hàng', 'Mã ĐH'])
+      g = c.groupby(c['_ma'].map(_norm_ma))
+      for k, x in g:
+        e = kh.setdefault(k, {'ch': str(x['channel'].iloc[0]) if 'channel' in x else '', 'nv': '', 'p': [], 'n': 0})
+        e['n'] = int(x[c_dh].nunique()) if c_dh else len(x)
+        e['last'] = max(x['date']).strftime('%d/%m') if 'date' in x and x['date'].notna().any() else ''
+  except Exception:
+    pass
+  try:
+    m = build_combo_matrix(df_rpt, report_date, off, on, None, mcp_df=mcp_df, full_month=True)[0]
+    keep = ['Target', 'MTD', '% MTD', 'Suất MTD', 'Chỉ Tiêu', 'TH', '% DS']
+    for _, r in m.iterrows():
+      n = str(r.get('Tên NVBH', '')).strip()
+      if not n or 'TỔNG' in n.upper() or 'TOTAL' in n.upper():
+        continue
+      nv[n] = {ch: [str(r.get(f'{c} ({ch})', '')) for c in keep] for ch in ('OFF', 'ON')}
+  except Exception:
+    pass
+  return kh, nv
+
+
 def build_search_index(df_rpt, mcp_df, report_date):
   """Dữ liệu cho ô 🔍 Tìm kiếm của app: từng KH (NV phụ trách, THDS các tháng, theo ngành hàng / nhãn hàng)
   và từng NV (THDS + Chỉ tiêu DS các tháng theo logic báo cáo Performance, ngành hàng, nhãn hàng)."""
@@ -15472,6 +15611,38 @@ def build_search_index(df_rpt, mcp_df, report_date):
   for it in kh:  # NV chỉ có trong MCP / data (không có dòng Performance) vẫn tìm được
     if it['nv'] and it['nv'] not in nvs and it['mcp']:
       nvs[it['nv']] = {'n': it['nv'], 'a': [0] * len(months), 't': [0] * len(months), 'cat': {}, 'noperf': 1}
+  # --- Hội viên (tháng T + T-1) & Combo
+  hv_t = _search_hv_map(mcp_df, report_date)
+  hv_p, hv_pl = _search_hv_prev()
+  cb_kh, cb_nv = _search_combo(df_rpt, mcp_df, report_date)
+  _known = {it['c'] for it in kh}
+  for k in set(hv_t) | set(cb_kh):
+    if k and k not in _known:
+      src = hv_t.get(k) or cb_kh.get(k) or {}
+      kh.append({'c': k, 'n': '', 'nv': src.get('nv', ''), 'ad': '', 'l1': '', 'ty': '', 'th': '', 'mcp': 0,
+                 'a': [0.0] * len(months), 'rr': 0.0, 'cat': {}, 'br': {}})
+      _known.add(k)
+  for it in kh:
+    if it['c'] in hv_t:
+      it['hv'] = hv_t[it['c']]
+    if it['c'] in hv_p:
+      it['hvp'] = hv_p[it['c']]
+    if it['c'] in cb_kh:
+      it['cb'] = cb_kh[it['c']]
+  for n, v in cb_nv.items():
+    if n in nvs:
+      nvs[n]['cb'] = v
+  cbp = []  # tên CT Combo lưu 1 lần: [nhóm, tên]; KH trỏ [chỉ số, trạng thái]
+  for it in kh:
+    cb = it.get('cb')
+    if not cb:
+      continue
+    ps = []
+    for grp, nm, st_ in cb.get('p', []):
+      if [grp, nm] not in cbp:
+        cbp.append([grp, nm])
+      ps.append([cbp.index([grp, nm]), st_])
+    cb['p'] = ps
   # gọn JSON: số tiền theo nghìn đồng ('u': 1000), bỏ nhãn hàng = 0 (chỉ hàng KM)
   def _k(v):
     return int(round(float(v) / 1000.0))
@@ -15486,7 +15657,14 @@ def build_search_index(df_rpt, mcp_df, report_date):
     for cc in e['cat'].values():
       cc['a'] = [_k(v) for v in cc['a']]
       cc['t'] = [_k(v) for v in cc['t']]
-  return {'v': 1, 'u': 1000, 'ml': ml, 'rr': 'RR T6–T9', 'kh': kh, 'nv': sorted(nvs.values(), key=lambda e: e['n']),
+  _hv_lab = f'T{cur[1]}'
+  try:
+    _tgp = round(float(get_timegone_stats(report_date)[3]), 1)
+  except Exception:
+    _tgp = 100.0
+  return {'v': 2, 'u': 1000, 'tg': _tgp, 'ml': ml, 'rr': 'RR T6–T9', 'hvl': [hv_pl, _hv_lab],
+          'hvname': get_month_cfg().get('mbs_brand_name') or 'Hội Viên',
+          'cbp': cbp, 'cbk': ['Target', 'MTD CH', '% MTD', 'Suất MTD', 'Chỉ Tiêu DS', 'TH DS', '% DS'], 'kh': kh, 'nv': sorted(nvs.values(), key=lambda e: e['n']),
           'br_cat': br_cat, 'pen_cat': pen_cat, 'pen_br': pen_br,
           'asof': report_date.strftime('%d/%m/%Y') if hasattr(report_date, 'strftime') else ''}
 
