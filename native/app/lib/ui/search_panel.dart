@@ -471,7 +471,7 @@ class _SearchPanelState extends State<SearchPanel> {
           if (key == 'cb' || !label.containsKey(pk)) label[pk] = idx;
           final e = agg.putIfAbsent(pk, () => {}).putIfAbsent(lab, () => [0, 0]);
           e[0]++;
-          if ('${p[1]}'.startsWith('Đã')) e[1]++;
+          if (_joined(c, p)) e[1]++;
         }
         final nn = (c['n'] as num?) ?? 0;
         if (nn > 0) (orders['${k['c']}'] ??= [0, 0])[key == 'cb1' ? 0 : 1] = nn;
@@ -528,6 +528,9 @@ class _SearchPanelState extends State<SearchPanel> {
     return out;
   }
 
+  // Đã tham gia = có ĐH Combo trong tháng (cùng logic báo cáo ĐH Combo) hoặc file Combo ghi "Đã tham gia"
+  bool _joined(Map? c, List p) => ((c?['n'] as num?) ?? 0) > 0 || '${p[1]}'.startsWith('Đã');
+
   // ----- Combo của 1 KH: tháng T-1 và tháng T (header 2 tầng) -----
   List<Map<String, dynamic>> _khCombo(Map<String, dynamic> k, int no) {
     final out = <Map<String, dynamic>>[_title('$no. COMBO – SO SÁNH ${_hvl[0]} / ${_hvl[1]}')];
@@ -540,7 +543,7 @@ class _SearchPanelState extends State<SearchPanel> {
     List<Map<String, dynamic>> cells(Map? c) {
       if (c == null) return [_c('–'), _c('Không có'), _c('–'), _c('–'), _c('–')];
       final ps = (c['p'] as List? ?? const []);
-      final da = ps.where((p) => '${(p as List)[1]}'.startsWith('Đã')).length;
+      final da = ps.where((p) => _joined(c, p as List)).length;
       final n = (c['n'] as num?) ?? 0;
       return [
         _c('${c['ch']}'),
@@ -566,7 +569,7 @@ class _SearchPanelState extends State<SearchPanel> {
         final idx = (p as List)[0] as int;
         final pk = _progKey(idx);
         if (mi == 1 || !label.containsKey(pk)) label[pk] = idx;
-        st.putIfAbsent(pk, () => {})[mi] = '${p[1]}';
+        st.putIfAbsent(pk, () => {})[mi] = _joined(c, p) ? 'Đã tham gia' : 'Chưa tham gia';
       }
     }
     if (st.isNotEmpty) {
