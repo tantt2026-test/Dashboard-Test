@@ -214,6 +214,33 @@ def plan_month(app_path, mk, now_utc):
     }
 
 
+def run_now_utc():
+    """Mốc giờ cố định cho CẢ lượt CI (mọi máy/giai đoạn): giờ tạo lượt chạy (GITHUB_RUN_ID).
+    Trước đây mỗi giai đoạn tự lấy giờ hiện tại → lượt chạy vắt qua 0h (giờ VN) thì lượt 1 xuất tab
+    cho ngày D-1 nhưng giai đoạn sau ghi index ngày D → app tải tab (Tìm kiếm, Brand…) ngày D bị 404."""
+    v = os.environ.get('KPI_NOW_UTC')
+    if v:
+        return dt.datetime.fromisoformat(v.replace('Z', '')).replace(tzinfo=None)
+    rid, repo = os.environ.get('GITHUB_RUN_ID'), os.environ.get('GITHUB_REPOSITORY')
+    if rid and repo:
+        import urllib.request
+        tok = os.environ.get('TOKEN') or os.environ.get('GITHUB_TOKEN')
+        for _ in range(3):
+            try:
+                req = urllib.request.Request(f'https://api.github.com/repos/{repo}/actions/runs/{rid}',
+                                             headers={'Accept': 'application/vnd.github+json',
+                                                      **({'Authorization': f'Bearer {tok}'} if tok else {})})
+                ts = json.load(urllib.request.urlopen(req, timeout=20))['created_at']
+                v = ts.replace('Z', '')
+                os.environ['KPI_NOW_UTC'] = v
+                print(f'⏱ mốc giờ lượt CI: {v} UTC', file=sys.stderr)
+                return dt.datetime.fromisoformat(v)
+            except Exception as e:
+                print(f'⚠ không lấy được giờ tạo lượt CI: {e}', file=sys.stderr)
+                time.sleep(3)
+    return dt.datetime.utcnow()
+
+
 def _default_date(y, m, now_utc):
     start = dt.date(y, m, 1)
     end = dt.date(y, m, calendar.monthrange(y, m)[1])
@@ -247,7 +274,7 @@ def export_month(app_path, mk, out_root, workers, prev_root=None, now_utc=None, 
     skip_probe: báo cáo nặng chỉ xuất số (không dò ô lọc) → lượt 1 đưa lên app sớm hơn;
     only_probe: chỉ dò ô lọc cho các báo cáo này (máy riêng chạy song song, run.sh ghép vào sau).
     Tháng đã qua: chỉ ngày cuối tháng. Tháng không đổi (fingerprint) → dùng lại bản trước."""
-    now_utc = now_utc or dt.datetime.utcnow()
+    now_utc = now_utc or run_now_utc()
     repo = os.path.dirname(os.path.abspath(app_path))
     out_dir = os.path.join(out_root, 'kpi', mk)
 
