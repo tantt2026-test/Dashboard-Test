@@ -178,12 +178,19 @@ class _KpiReportPageState extends State<KpiReportPage> {
       _error = null;
     });
     try {
-      final r = await widget.repo.kpiDoc(
-        idx,
-        widget.code,
-        _fileDate,
-        _isTab ? null : _exactNv,
-      );
+      Loaded<ReportDoc> r;
+      try {
+        r = await widget.repo.kpiDoc(
+          idx,
+          widget.code,
+          _fileDate,
+          _isTab ? null : _exactNv,
+        );
+      } catch (e) {
+        // file ngày đang chọn chưa có trên GitHub (HTTP 404) → lùi về ngày gần nhất còn file
+        if (!'$e'.contains('404')) rethrow;
+        r = await _loadEarlier(idx, e);
+      }
       if (!mounted) return;
       setState(() {
         _doc = r.value;
@@ -199,6 +206,19 @@ class _KpiReportPageState extends State<KpiReportPage> {
         _loading = false;
       });
     }
+  }
+
+  Future<Loaded<ReportDoc>> _loadEarlier(KpiIndex idx, Object err) async {
+    var d = DateTime.parse(_fileDate);
+    for (var i = 0; i < 4; i++) {
+      d = d.subtract(const Duration(days: 1));
+      if (d.month != idx.month) break;
+      final iso = '${d.year}-${d.month.toString().padLeft(2, '0')}-${d.day.toString().padLeft(2, '0')}';
+      try {
+        return await widget.repo.kpiDoc(idx, widget.code, iso, _isTab ? null : _exactNv);
+      } catch (_) {}
+    }
+    throw err;
   }
 
   void _loadVariant(String file) {

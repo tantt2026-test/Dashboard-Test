@@ -16,6 +16,8 @@ git config core.bigFileThreshold 16m
 if git fetch -q --depth 1 --filter=blob:none "$URL" "+refs/heads/reports:refs/remotes/origin/reports" 2>/dev/null; then
   echo "Đã lấy cây bản trước $(git rev-parse --short refs/remotes/origin/reports) — chỉ gửi phần thay đổi"
 fi
+# chốt chặn: index mọi Sale Sup chỉ trỏ ngày có đủ file (không để app báo HTTP 404)
+python3 "$(dirname "$0")/../pipeline/fix_index.py" "$DIR" || true
 git --work-tree="$DIR" add -A
 TREE=$(git write-tree)
 C=$(git commit-tree "$TREE" -m "$MSG")

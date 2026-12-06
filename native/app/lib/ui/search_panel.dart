@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:flutter/material.dart';
+import 'package:speech_to_text/speech_to_text.dart' as stt;
 
 import 'report_view.dart';
 import 'text_norm.dart';
@@ -129,6 +130,9 @@ class _SearchPanelState extends State<SearchPanel> {
   Timer? _deb;
   String _q = '';
   Map<String, dynamic>? _selKh, _selNv;
+  final _stt = stt.SpeechToText();
+  bool _sttReady = false, _listening = false;
+  String? _viLocale;
 
   late final List<Map<String, dynamic>> _kh =
       ((widget.data['kh'] as List?) ?? const []).cast<Map<String, dynamic>>();
@@ -155,9 +159,62 @@ class _SearchPanelState extends State<SearchPanel> {
   @override
   void dispose() {
     _deb?.cancel();
+    if (_listening) _stt.cancel();
     _ctl.dispose();
     _focus.dispose();
     super.dispose();
+  }
+
+  /// Giọng nói → chữ: '2 0 0 7 7 6 5' / '2.007.765' → '2007765' (đọc Mã KH), bỏ dấu câu cuối.
+  static String _spoken(String t) => t
+      .replaceAll(RegExp(r'(?<=\d)[\s.,-]+(?=\d)'), '')
+      .replaceAll(RegExp(r'[.?!,]+$'), '')
+      .trim();
+
+  Future<void> _mic() async {
+    if (_listening) {
+      await _stt.stop();
+      if (mounted) setState(() => _listening = false);
+      return;
+    }
+    try {
+      if (!_sttReady) {
+        _sttReady = await _stt.initialize(
+          onStatus: (s) {
+            if ((s == 'done' || s == 'notListening') && mounted) setState(() => _listening = false);
+          },
+          onError: (e) {
+            if (mounted) setState(() => _listening = false);
+          },
+        );
+        if (_sttReady) {
+          final ls = await _stt.locales();
+          _viLocale = ls.where((l) => l.localeId.toLowerCase().startsWith('vi')).map((l) => l.localeId).firstOrNull;
+        }
+      }
+    } catch (_) {
+      _sttReady = false;
+    }
+    if (!mounted) return;
+    if (!_sttReady) {
+      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
+          content: Text('Không bật được micro: máy chưa cấp quyền micro / nhận dạng giọng nói cho app KPI Dashboard.')));
+      return;
+    }
+    setState(() => _listening = true);
+    await _stt.listen(
+      localeId: _viLocale,
+      listenFor: const Duration(seconds: 20),
+      pauseFor: const Duration(seconds: 3),
+      listenOptions: stt.SpeechListenOptions(partialResults: true, listenMode: stt.ListenMode.search),
+      onResult: (r) {
+        if (!mounted) return;
+        final t = _spoken(r.recognizedWords);
+        _ctl.value = TextEditingValue(text: t, selection: TextSelection.collapsed(offset: t.length));
+        _onChanged(t);
+        if (r.finalResult) setState(() => _listening = false);
+      },
+    );
   }
 
   void _onChanged(String v) {
@@ -196,20 +253,27 @@ class _SearchPanelState extends State<SearchPanel> {
       textInputAction: TextInputAction.search,
       decoration: InputDecoration(
         prefixIcon: const Icon(Icons.search),
-        hintText: 'Nhập Mã KH, Tên KH hoặc Tên NV…',
+        hintText: _listening ? 'Đang nghe… đọc Mã KH, Tên KH hoặc Tên NV' : 'Nhập Mã KH, Tên KH hoặc Tên NV… (🎤 nói)',
         isDense: true,
         filled: true,
         fillColor: dark ? Brand.darkTileBg : Colors.white,
         border: OutlineInputBorder(borderRadius: BorderRadius.circular(10)),
-        suffixIcon: _ctl.text.isEmpty
-            ? null
-            : IconButton(
-                icon: const Icon(Icons.clear),
-                onPressed: () {
-                  _ctl.clear();
-                  _onChanged('');
-                },
-              ),
+        suffixIcon: Row(mainAxisSize: MainAxisSize.min, children: [
+          if (_ctl.text.isNotEmpty)
+            IconButton(
+              icon: const Icon(Icons.clear),
+              onPressed: () {
+                _ctl.clear();
+                _onChanged('');
+              },
+            ),
+          IconButton(
+            tooltip: _listening ? 'Đang nghe… bấm để dừng' : 'Tìm bằng giọng nói',
+            icon: Icon(_listening ? Icons.mic : Icons.mic_none,
+                color: _listening ? Colors.red : null),
+            onPressed: _mic,
+          ),
+        ]),
       ),
     );
     final children = <Widget>[field, const SizedBox(height: 10)];
