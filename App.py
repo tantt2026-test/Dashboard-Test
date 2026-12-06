@@ -16102,7 +16102,8 @@ def render_hv_band_detail_html(d, band, color, tg, nv_ct=None, lvl='M1 95%'):
   fz_w = HV_DETAIL_FZ_W
   # banner tách khỏi bảng: ô gộp trải hết các cột làm app không cố định được 4 cột đầu
   pre = (f'<div style="background-color:{color};color:#ffffff;font-weight:800;font-size:12px;padding:6px 10px;'
-         f'border-radius:6px 6px 0 0;margin-top:4px;">{banner}</div>')
+         f'border-radius:6px 6px 0 0;margin-top:4px;text-align:center;">'
+         f'<div style="text-align:center;">{banner}</div></div>')  # canh giữa (div trong → app cũng canh giữa)
   head = ('<tr>'
           + ''.join(_hv_th(c).replace('style="', f'style="{_hv_sticky(j, fz_w)}z-index:3;', 1) if j < len(fz_w) else _hv_th(c)
                     for j, c in enumerate(cols)) + '</tr>')
