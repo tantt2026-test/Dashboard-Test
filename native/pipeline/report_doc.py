@@ -410,7 +410,7 @@ class Converter:
                 if al:
                     h['al'] = al
                 if 'hv-title' in (node.get('class') or []):
-                    h['fs'] = 3  # tiêu đề bảng chữ to ×3 (Tracking Hội Viên)
+                    h['fs'] = 2.1  # tiêu đề bảng chữ to (Tracking Hội Viên: ×3 rồi giảm còn 70%)
                 self.out.append(h)
             return
         if self.is_box(node):

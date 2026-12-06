@@ -66,7 +66,7 @@ class ReportItems extends StatelessWidget {
             style: TextStyle(
               // 'fs': tiêu đề bảng phóng to (×3 cỡ chữ thường 13), màn hẹp tự nhỏ lại cho vừa
               fontSize: it['fs'] is num
-                  ? math.min(13.0 * (it['fs'] as num), math.max(20.0, MediaQuery.of(context).size.width / 16))
+                  ? (it['fs'] as num) / 3 * math.min(39.0, math.max(20.0, MediaQuery.of(context).size.width / 16))
                   : (lv <= 2 ? 18 : (lv == 3 ? 16 : 14)),
               height: it['fs'] is num ? 1.2 : null,
               fontWeight: FontWeight.w800,

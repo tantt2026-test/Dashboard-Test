@@ -16247,10 +16247,10 @@ def render_hv_band_cards_html(d, tg):
 
 
 def _hv_title(txt):
-  """Tiêu đề bảng Tracking Hội Viên: chữ to gấp 3 (14px → 42px, màn hẹp tự nhỏ lại), canh giữa (user 06/12).
-  class hv-title → app native cũng phóng ×3 (report_doc: 'fs': 3)."""
+  """Tiêu đề bảng Tracking Hội Viên: chữ to ~2,1 lần (29px; user 06/12: ×3 rồi giảm còn 70%), canh giữa.
+  class hv-title → app native cũng phóng (report_doc: 'fs': 2.1)."""
   return (f'<h3 class="hv-title" style="color:#034ea2;font-weight:800;text-align:center;margin:22px 0 8px;'
-          f'font-size:clamp(22px,4.2vw,42px);line-height:1.2;padding:0;">{txt}</h3>')
+          f'font-size:clamp(16px,2.95vw,29px);line-height:1.2;padding:0;">{txt}</h3>')
 
 
 def render_hv_tracking(df_brand, filter_nv, mcp_df, report_date, f_thu_vt=None):
