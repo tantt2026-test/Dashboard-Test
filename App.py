@@ -16268,10 +16268,8 @@ def render_hv_tracking(df_brand, filter_nv, mcp_df, report_date, f_thu_vt=None):
     det = _hv_track_filters(det, res.get('groups') or {})
   d, tg, (el_d, tot_d) = build_hv_tracking(det, load_weekly_sales(), report_date)
   _bn = get_month_cfg().get('mbs_brand_name') or 'HỘI VIÊN'
-  st.markdown(
-      '<h3 style="color:#034ea2;font-weight:800;margin-bottom:2px;text-align:center;'
-      'font-size:clamp(18px,3.6vw,30px);line-height:1.2;">TRACKING HỘI VIÊN – PHÂN NHÓM THEO TARGET KH</h3>',
-      unsafe_allow_html=True)
+  # cùng cỡ với tiêu đề từng bảng (user 06/12)
+  st.markdown(_hv_title('TRACKING HỘI VIÊN – PHÂN NHÓM THEO TARGET KH'), unsafe_allow_html=True)
   if d.empty:
     st.warning('Không có dữ liệu Data_Brand để tracking hội viên.')
     return
