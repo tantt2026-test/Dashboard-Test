@@ -16246,6 +16246,13 @@ def render_hv_band_cards_html(d, tg):
   return ''.join(out)
 
 
+def _hv_title(txt):
+  """Tiêu đề bảng Tracking Hội Viên: chữ to gấp 3 (14px → 42px, màn hẹp tự nhỏ lại), canh giữa (user 06/12).
+  class hv-title → app native cũng phóng ×3 (report_doc: 'fs': 3)."""
+  return (f'<h3 class="hv-title" style="color:#034ea2;font-weight:800;text-align:center;margin:22px 0 8px;'
+          f'font-size:clamp(22px,4.2vw,42px);line-height:1.2;padding:0;">{txt}</h3>')
+
+
 def render_hv_tracking(df_brand, filter_nv, mcp_df, report_date, f_thu_vt=None):
   """Tab nhỏ 'Tracking Hội Viên' trong Báo Cáo Hội Viên (T12)."""
   res = build_mbs_brand_report(df_brand, filter_nv, mcp_df=mcp_df)
@@ -16271,19 +16278,17 @@ def render_hv_tracking(df_brand, filter_nv, mcp_df, report_date, f_thu_vt=None):
   st.caption(f'CT {_bn} · Actual tới {report_date.strftime("%d/%m/%Y")} · Tiến độ {tg:.1f}% ({el_d}/{tot_d} ngày)'
              f' · DS: triệu đồng · Lọc NV: {nv_label(filter_nv)} · RR = bình quân DS sau CK T6–T9 (data-2)')
   st.markdown(render_hv_band_cards_html(d, tg), unsafe_allow_html=True)
-  st.markdown('<p style="font-weight:800;color:#034ea2;margin:10px 0 4px;">1. TỔNG HỢP 5 NHÓM TARGET</p>',
-              unsafe_allow_html=True)
+  st.markdown(_hv_title('1. TỔNG HỢP 5 NHÓM TARGET'), unsafe_allow_html=True)
   st.markdown(render_hv_band_summary_html(d, tg), unsafe_allow_html=True)
-  st.markdown('<p style="font-weight:800;color:#034ea2;margin:14px 0 4px;">'
-              '2. TỪNG NV × 5 NHÓM TARGET (Số KH · % TH · GAP 95% / 100% / 105%)</p>', unsafe_allow_html=True)
+  st.markdown(_hv_title('2. TỪNG NV × 5 NHÓM TARGET (Số KH · % TH · GAP 95% / 100% / 105%)'),
+              unsafe_allow_html=True)
   st.markdown(render_hv_nv_band_html(d, tg), unsafe_allow_html=True)
   _nv_ct = hv_nv_sales_ct(report_date)
   dd, _lvl = _hv_detail_slicers(hv_detail_prep(d, mcp_df, report_date))
   for i, (band, _, _, color) in enumerate(HV_BANDS, 3):
     x_ = dd[dd['Nhóm target'] == band]
     # bảng 3 trở đi: hiện luôn (user 05/12 — bỏ thu gọn)
-    st.markdown(f'<p style="font-weight:800;color:#034ea2;margin:14px 0 4px;">{i}. CHI TIẾT KH '
-                f'{HV_BAND_TITLE[band]} · {len(x_)} KH</p>', unsafe_allow_html=True)
+    st.markdown(_hv_title(f'{i}. CHI TIẾT KH {HV_BAND_TITLE[band]} · {len(x_)} KH'), unsafe_allow_html=True)
     if len(x_):
       st.markdown(render_hv_band_detail_html(dd, band, color, tg, _nv_ct, _lvl), unsafe_allow_html=True)
     else:

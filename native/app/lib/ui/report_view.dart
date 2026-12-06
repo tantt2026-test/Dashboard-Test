@@ -64,7 +64,11 @@ class ReportItems extends StatelessWidget {
             TextSpan(children: runSpans(it['r'] as List, color: adaptFg(context, Brand.blue), ctx: context)),
             textAlign: lv <= 3 ? TextAlign.center : _align(it['al']),
             style: TextStyle(
-              fontSize: lv <= 2 ? 18 : (lv == 3 ? 16 : 14),
+              // 'fs': tiêu đề bảng phóng to (×3 cỡ chữ thường 13), màn hẹp tự nhỏ lại cho vừa
+              fontSize: it['fs'] is num
+                  ? math.min(13.0 * (it['fs'] as num), math.max(20.0, MediaQuery.of(context).size.width / 16))
+                  : (lv <= 2 ? 18 : (lv == 3 ? 16 : 14)),
+              height: it['fs'] is num ? 1.2 : null,
               fontWeight: FontWeight.w800,
               color: adaptFg(context, Brand.blue),
             ),

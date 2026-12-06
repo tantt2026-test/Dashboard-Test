@@ -409,6 +409,8 @@ class Converter:
                 al = align_of(st)
                 if al:
                     h['al'] = al
+                if 'hv-title' in (node.get('class') or []):
+                    h['fs'] = 3  # tiêu đề bảng chữ to ×3 (Tracking Hội Viên)
                 self.out.append(h)
             return
         if self.is_box(node):
