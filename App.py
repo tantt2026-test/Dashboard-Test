@@ -15945,7 +15945,7 @@ HV_NV_FZ_W = [170]    # bảng 2: cố định cột Tên NVBH
 
 def render_hv_band_summary_html(d, tg, sup_ct=0.0):
   head = ('<tr>' + _hv_th('Nhóm target', rowspan=2, fz=_hv_sticky(0, HV_SUM_FZ_W)) + _hv_th('Số KH', rowspan=2) + _hv_th('Target', rowspan=2)
-          + _hv_th('Contribute Target / CT Sup', rowspan=2)
+          + _hv_th('Contribution', rowspan=2)
           + _hv_th('Actual', rowspan=2) + _hv_th('% TH', rowspan=2) + _hv_th('GAP 95%', rowspan=2)
           + _hv_th('GAP 100%', rowspan=2) + _hv_th('GAP 105%', rowspan=2)
           + _hv_th('GAP tiến độ', rowspan=2) + _hv_th('Số KH theo nhóm', colspan=len(HV_LETTERS)) + '</tr><tr>'
@@ -16094,7 +16094,7 @@ def render_hv_band_detail_html(d, band, color, tg, nv_ct=None, lvl='M1 95%'):
   sup_ct = float(sum(nv_ct.values())) if share else 0.0
   gcol = HV_MT_LEVELS.get(lvl, '_can95')
   cols = (['STT', 'NVBH', 'Mã CH', 'Tên CH', 'Check NV', 'Thứ VT', 'Member type', 'RR T6–T9', 'Target']
-          + (['% Target / CT NV'] if share else [])
+          + (['Contribution'] if share else [])
           + ['Actual', '% TH', 'GAP 95%', 'GAP 100%', 'GAP 105%', 'Số lần VT còn lại', f'MT/VT {lvl}',
              'Brand chưa mua', 'Nhóm'])
   t, a = float(x['_t'].sum()), float(x['_a'].sum())
@@ -16299,7 +16299,7 @@ def render_hv_tracking(df_brand, filter_nv, mcp_df, report_date, f_thu_vt=None):
   st.caption('Nhóm: ' + ' · '.join(f'{l} {n}' for l, n, _ in HV_LETTERS)
              + f'. GAP 95% / 100% / 105% = max(95% / 100% / 105% × Target − Actual, 0). GAP tiến độ = max(Target × {tg:.1f}% − Actual, 0).'
              f' % TH: xanh ≥ {tg:.1f}% · vàng {tg * 0.8:.1f}–{tg:.1f}% · đỏ < {tg * 0.8:.1f}%.'
-             ' % Target / CT NV (nhóm 50–100tr, ≥ 100tr) = Target HV của KH ÷ Tổng chỉ tiêu doanh số tháng của NV phụ trách'
+             ' Contribution (nhóm 50–100tr, ≥ 100tr) = Target HV của KH ÷ Tổng chỉ tiêu doanh số tháng của NV phụ trách'
              ' (như báo cáo Performance); dòng TỔNG = Tổng Target nhóm ÷ Tổng chỉ tiêu doanh số của Sup.'
              f' Check NV: Đạt / Rớt Nhiệm vụ 2 của Hội viên (cột Đạt nhiệm vụ).'
              f' MT/VT (từ bảng 3) = GAP mức chọn (M1 95% / M2 100% / M3 105%) ÷ Số lần VT còn lại trong tháng (các ngày sau {report_date.strftime("%d/%m")},'
