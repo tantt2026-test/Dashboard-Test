@@ -15381,8 +15381,9 @@ def _norm_ma(x):
 @st.cache_data(ttl=600, show_spinner=False)
 def _sales_hist_clean_m(month_key):
   """data-2 gọn (1 dòng / SP bán): bỏ dòng trùng (file T07 lặp 2 lần) + đơn hủy.
-  Cột: o (Mã KH), on (Tên KH), nv, cat (ngành hàng), br (nhãn hàng), ym (năm, tháng), v (DS sau CK)."""
-  cols = ['o', 'on', 'nv', 'cat', 'br', 'ym', 'v']
+  Cột: o (Mã KH), on (Tên KH), nv, cat (ngành hàng), br (nhãn hàng), g (nhóm STD SKU), od (mã đơn),
+  ym (năm, tháng), v (DS sau CK)."""
+  cols = ['o', 'on', 'nv', 'cat', 'br', 'g', 'od', 'ym', 'v']
   d = _load_weekly_sales_m(month_key)
   if d is None or getattr(d, 'empty', True):
     return pd.DataFrame(columns=cols)
@@ -15406,6 +15407,7 @@ def _sales_hist_clean_m(month_key):
   out = pd.DataFrame({
       'o': x[c_o].map(_norm_ma), 'on': _s(['OUTLET NAME', 'OUTLET_NAME']), 'nv': _s(['SM_NAME', 'SM NAME']),
       'cat': _s(['SUB_DIVISION', 'SUB DIVISION', 'Sub Division']), 'br': _s(['BRAND_DESC', 'BRAND']),
+      'g': _s(['DMS OBJ', 'Group STD SKU']), 'od': _s(['ORDER_NUM']),
       'ym': x[c_m].map(_parse_ym_value), 'v': pd.to_numeric(x[c_v], errors='coerce').fillna(0.0),
   })
   return out[out['ym'].notna()].reset_index(drop=True)
@@ -15432,8 +15434,8 @@ def kh_hist_pivot():
 
 
 def _rpt_mtd(df_rpt, report_date):
-  """Data bán hàng tháng đang xem (RPT) tới ngày BC, bỏ đơn hủy: o, on, nv, cat, v."""
-  cols = ['o', 'on', 'nv', 'cat', 'v']
+  """Data bán hàng tháng đang xem (RPT) tới ngày BC, bỏ đơn hủy: o, on, nv, cat, g (nhóm STD), od (mã đơn), v."""
+  cols = ['o', 'on', 'nv', 'cat', 'g', 'od', 'v']
   if df_rpt is None or getattr(df_rpt, 'empty', True):
     return pd.DataFrame(columns=cols)
   d = df_rpt
@@ -15455,7 +15457,8 @@ def _rpt_mtd(df_rpt, report_date):
     c = find_col(d, names)
     return d[c].astype(str).str.strip() if c else pd.Series('', index=d.index)
   return pd.DataFrame({'o': d[c_o].map(_norm_ma), 'on': _s(['Tên CH']), 'nv': _s(['Tên NVBH']),
-                       'cat': _s(['Sub Division', 'SUB DIV']),
+                       'cat': _s(['Sub Division', 'SUB DIV']), 'g': _s(['Group STD SKU', 'Group STD']),
+                       'od': _s(['Mã đơn hàng']),
                        'v': pd.to_numeric(d[c_v], errors='coerce').fillna(0.0)})
 
 
@@ -15635,6 +15638,127 @@ def _search_combo(df_rpt, mcp_df, report_date):
   return kh, nv
 
 
+# ---------- Hỏi đáp trong ô 🔍 Tìm kiếm (app tự hiểu câu hỏi, tính tại máy) ----------
+# Từ khoá app dùng để hiểu câu hỏi. Sửa / thêm cách hỏi ở đây (CI xuất lại là app nhận, KHÔNG cần build app).
+# App bỏ dấu + chữ thường trước khi so, khớp cụm dài trước.
+QA_VOCAB = {
+    'ds': ['doanh số', 'doanh so', 'ds', 'thds', 'doanh thu', 'bán được', 'bán bao nhiêu', 'sales', 'sell out',
+           'thực hiện', 'tiền hàng'],
+    'ct': ['chỉ tiêu', 'target', 'ct', 'mục tiêu', 'kế hoạch'],
+    'pct': ['% th', '%th', 'tỷ lệ', 'tỉ lệ', 'phần trăm', 'đạt bao nhiêu', 'đạt', '% đạt', 'hoàn thành', 'tiến độ'],
+    'od': ['số đơn', 'đơn hàng', 'bao nhiêu đơn', 'đơn', 'order'],
+    'kh': ['số kh mua', 'số khách mua', 'số kh', 'số khách', 'bao nhiêu kh', 'bao nhiêu khách', 'kh mua', 'khách mua', 'độ phủ', 'phủ', 'số điểm',
+           'số cửa hàng', 'outlet', 'aso', 'bao nhiêu điểm'],
+    'chua': ['chưa mua', 'không mua', 'chưa lấy', 'chưa đặt', 'chưa có đơn', 'không lấy', 'chưa phủ', 'chưa bán'],
+    'rot': ['rớt', 'bỏ mua', 'ngưng mua', 'ngừng mua', 'mất khách', 'tháng trước có', 'không mua lại', 'chưa mua lại',
+            'chưa quay lại'],
+    'top': ['top', 'cao nhất', 'nhiều nhất', 'mạnh nhất', 'lớn nhất', 'tốt nhất', 'giỏi nhất', 'dẫn đầu', 'xếp hạng',
+            'tăng mạnh', 'tăng nhiều', 'tăng mạnh nhất', 'tăng nhiều nhất', 'bán chạy nhất', 'bán chạy'],
+    'bot': ['thấp nhất', 'ít nhất', 'yếu nhất', 'kém nhất', 'tệ nhất', 'giảm mạnh', 'giảm nhiều', 'đội sổ', 'chậm nhất',
+            'giảm mạnh nhất', 'giảm nhiều nhất', 'bán chậm nhất', 'bán chậm', 'bán ít nhất'],
+    'cmp': ['so với', 'so sánh', 'tăng', 'giảm', 'chênh lệch', 'cùng kỳ', 'tăng trưởng', 'growth', 'vs'],
+    'by_nv': ['nv nào', 'nhân viên nào', 'theo nv', 'từng nv', 'các nv', 'mỗi nv', 'theo nhân viên', 'từng nhân viên',
+              'ai bán', 'ai', 'nvbh nào', 'nv', 'nhân viên', 'nvbh'],
+    'by_kh': ['kh nào', 'khách nào', 'khách hàng nào', 'theo kh', 'từng kh', 'các kh', 'danh sách kh', 'list kh',
+              'cửa hàng nào', 'điểm nào', 'tiệm nào', 'những kh', 'những khách', 'kh', 'khách', 'khách hàng',
+              'cửa hàng', 'tiệm'],
+    'by_br': ['nhãn nào', 'nhãn hàng nào', 'theo nhãn', 'từng nhãn', 'các nhãn', 'brand nào', 'theo brand', 'nhãn',
+              'nhãn hàng', 'brand'],
+    'by_cat': ['ngành nào', 'ngành hàng nào', 'theo ngành', 'từng ngành', 'các ngành', 'category', 'ngành',
+               'ngành hàng'],
+    'by_grp': ['sp nào', 'sản phẩm nào', 'theo sp', 'từng sp', 'theo sản phẩm', 'sku nào', 'theo sku', 'mặt hàng nào',
+               'hàng nào', 'món nào', 'sp', 'sản phẩm', 'sku'],
+    'by_m': ['từng tháng', 'theo tháng', 'các tháng', 'mỗi tháng', 'xu hướng', 'trend', 'lịch sử'],
+    'cur': ['tháng này', 'tháng nay', 'mtd', 'hiện tại', 'bây giờ', 'đến nay', 'tới nay'],
+    'prev': ['tháng trước', 'tháng rồi', 'tháng vừa rồi', 'tháng qua'],
+    # từ thường gặp trùng tên NV 1 chữ (Nhật, Tài…): bỏ qua; muốn lọc NV đó thì gõ 2 chữ cuối (vd "Minh Nhật")
+    'stop': ['nhất', 'của', 'nào', 'theo', 'và', 'với', 'bán', 'mua', 'những', 'các'],
+    'ngay': ['hôm qua', 'hôm nay', 'tuần này', 'tuần trước', 'tuần', 'ngày'],
+    'team': ['team', 'tổng', 'toàn team', 'cả team', 'npp', 'sup', 'tất cả', 'toàn bộ'],
+}
+# Tên gọi khác của SP → nhãn hàng / ngành hàng / tiền tố nhóm SP (STD). App tự thêm tên nhãn, ngành, nhóm STD có sẵn.
+QA_PROD_ALIAS = {
+    'mì': ['Convenience Foods'], 'mì gói': ['Convenience Foods'], 'mì ăn liền': ['Convenience Foods'],
+    'thực phẩm tiện lợi': ['Convenience Foods'], 'cf': ['Convenience Foods'],
+    'gia vị': ['Seasoning'], 'nước chấm': ['Seasoning'],
+    'nước mắm': ['Nước mắm', 'Nước chấm Nam Ngư'], 'nước tương': ['Nước tương'], 'xì dầu': ['Nước tương'],
+    'tương ớt': ['Tương Ớt'], 'tương cà': ['Tương Cà'], 'hạt nêm': ['Hạt nêm'], 'tương': ['Tương Ớt', 'Tương Cà'],
+    'xúc xích': ['Processed Meats'], 'thịt chế biến': ['Processed Meats'], 'meat': ['Processed Meats'],
+    'cao bồi': ['Heo cao bồi'], 'heo cao bồi': ['Heo cao bồi'],
+    'cà phê': ['Coffee'], 'cafe': ['Coffee'], 'café': ['Coffee'], 'coffee': ['Coffee'],
+    'nước giải khát': ['Refreshment Drinks'], 'nước uống': ['Refreshment Drinks'], 'đồ uống': ['Refreshment Drinks'],
+    'nước tăng lực': ['Nước tăng lực'], 'tăng lực': ['Nước tăng lực'], '247': ['Wake up 247'],
+    'wake up 247': ['Wake up 247'], 'wakeup 247': ['Wake up 247'], 'wake up': ['Wake up'], 'wakeup': ['Wake up'],
+    'nước khoáng': ['Nước khoáng'], 'trà': ['Trà'], 'tea': ['Bupnon TEA365'], 'tea 365': ['Bupnon TEA365'],
+    'tea365': ['Bupnon TEA365'], 'búp non': ['Bupnon TEA365'], 'trà búp non': ['Bupnon TEA365'],
+    'phúc long': ['Phúc Long'], 'bia': ['Bia'],
+    'hóa phẩm': ['Home Care'], 'hpc': ['Home Care'], 'home care': ['Home Care'], 'nước giặt': ['Nước giặt xả'],
+    'giặt xả': ['Nước giặt xả'], 'bột giặt': ['Bột giặt'], 'rửa chén': ['rửa chén'],
+    'ngũ cốc': ["Ngũ cốc B'fast", "Sữa B'fast"], 'bfast': ["B'fast"], 'b fast': ["B'fast"],
+    'ttt': ['Tam Thái Tử'], 'tam thái tử': ['Tam Thái Tử'], 'chin su': ['Chinsu'], 'nam ngư': ['Nam Ngư'],
+    'vina cafe': ['Vinacafe'], 'vinacafé': ['Vinacafe'], 'o ma chi': ['Omachi'], 'ko ko mi': ['Kokomi'],
+    'nhất ca': ['Nước tương Tam Thái Tử Nhất Ca'], 'nhị ca': ['Nước tương Tam Thái Tử Nhị Ca'],
+    'đệ nhị': ['Nước mắm Nam Ngư Đệ II'], 'đệ 2': ['Nước mắm Nam Ngư Đệ II'],
+}
+QA_CAT_VN = {'Convenience Foods': 'Mì (Convenience Foods)', 'Seasoning': 'Gia vị (Seasoning)',
+             'Processed Meats': 'Xúc xích (Processed Meats)', 'Refreshment Drinks': 'Nước giải khát',
+             'Coffee': 'Cà phê', 'Home Care': 'Hóa phẩm (Home Care)', 'Nutrition': "Ngũ cốc (Nutrition)",
+             'Beer': 'Bia', 'Tea': 'Trà'}
+QA_EXAMPLES = ['DS Omachi theo NV tháng này so T11', 'NV nào bán Wake up 247 thấp nhất',
+               'KH nào chưa mua nước mắm tháng này', 'KH rớt tháng này của Thủy', 'Top 10 KH tháng 11',
+               '% TH chỉ tiêu theo NV', 'Số KH mua xúc xích theo NV', 'DS team từng tháng',
+               'Nhãn nào tăng mạnh nhất so T11', 'Số đơn theo NV tháng này']
+
+
+def _qa_cube(h, r, kh, months, m_ix, _k):
+  """Dữ liệu hỏi đáp: từng KH × nhóm SP (STD SKU) × tháng → DS (nghìn đ) + số đơn từng tháng.
+  Nhóm SP kèm nhãn hàng + ngành hàng để app gộp. Gắn thẳng vào từng KH: it['g'] = {chỉ số nhóm: [DS các tháng]},
+  it['od'] = [số đơn các tháng]."""
+  try:
+    cur_i = len(months) - 1
+    hh = h[['o', 'g', 'br', 'cat', 'od', 'ym', 'v']].copy()
+    hh['mi'] = hh['ym'].map(m_ix)
+    rr = r[['o', 'g', 'cat', 'od', 'v']].copy()
+    rr['mi'] = cur_i
+    # nhóm STD → nhãn + ngành (theo data-2; nhóm chỉ có ở tháng này → đoán nhãn theo tên)
+    g_br, g_cat = {}, {}
+    for (g, b, c), _v in hh.groupby(['g', 'br', 'cat'])['v'].sum().sort_values(ascending=False).items():
+      if g and g not in g_br:
+        g_br[g], g_cat[g] = b, c
+    brands = sorted({b for b in g_br.values() if b}, key=len, reverse=True)
+    for g, c in rr.groupby('g')['cat'].first().items():
+      if g and g not in g_br:
+        fg = _srch_fold(g)
+        g_br[g] = next((b for b in brands if _srch_fold(b) in fg), '')
+        g_cat[g] = c
+    rr['br'] = rr['g'].map(g_br).fillna('')
+    allx = pd.concat([hh[['o', 'g', 'od', 'mi', 'v']], rr[['o', 'g', 'od', 'mi', 'v']]], ignore_index=True)
+    allx = allx[allx['mi'].notna()]
+    allx['mi'] = allx['mi'].astype(int)
+    grp = sorted(g for g in set(allx['g']) if g and g in g_br)
+    gi = {g: i for i, g in enumerate(grp)}
+    nm = len(months)
+    by_k = {}
+    for (o, g, mi), v in allx.groupby(['o', 'g', 'mi'])['v'].sum().items():
+      if g in gi:
+        by_k.setdefault(o, {}).setdefault(str(gi[g]), [0.0] * nm)[mi] += float(v)
+    od_k = {}
+    for (o, mi), n in allx[allx['od'] != ''].groupby(['o', 'mi'])['od'].nunique().items():
+      od_k.setdefault(o, [0] * nm)[mi] = int(n)
+    for it in kh:
+      gm = by_k.get(it['c'])
+      if gm:
+        it['g'] = {k: [_k(x) for x in v] for k, v in gm.items() if any(_k(x) for x in v)}
+      if it['c'] in od_k:
+        it['od'] = od_k[it['c']]
+    cats = sorted({c for c in g_cat.values() if c})
+    return {'grp': [[g, g_br.get(g, ''), g_cat.get(g, '')] for g in grp],
+            'catvn': {c: QA_CAT_VN.get(c, c) for c in cats},
+            'vocab': QA_VOCAB, 'alias': QA_PROD_ALIAS, 'ex': QA_EXAMPLES}
+  except Exception as e:  # không để lỗi phần hỏi đáp làm hỏng tab Tìm kiếm
+    return {'err': str(e)[:200]}
+
+
 def build_search_index(df_rpt, mcp_df, report_date):
   """Dữ liệu cho ô 🔍 Tìm kiếm của app: từng KH (NV phụ trách, THDS các tháng, theo ngành hàng / nhãn hàng)
   và từng NV (THDS + Chỉ tiêu DS các tháng theo logic báo cáo Performance, ngành hàng, nhãn hàng)."""
@@ -15773,6 +15897,7 @@ def build_search_index(df_rpt, mcp_df, report_date):
   # gọn JSON: số tiền theo nghìn đồng ('u': 1000), bỏ nhãn hàng = 0 (chỉ hàng KM)
   def _k(v):
     return int(round(float(v) / 1000.0))
+  qa = _qa_cube(h, r, kh, months, m_ix, _k)
   for it in kh:
     it['a'] = [_k(v) for v in it['a']]
     it['rr'] = _k(it['rr'])
@@ -15792,7 +15917,7 @@ def build_search_index(df_rpt, mcp_df, report_date):
   return {'v': 2, 'u': 1000, 'tg': _tgp, 'ml': ml, 'rr': 'RR T6–T9', 'hvl': [hv_pl, _hv_lab],
           'hvname': get_month_cfg().get('mbs_brand_name') or 'Hội Viên',
           'capn': cap_n, 'cbp': cbp, 'cbk': ['Target', 'MTD CH', '% MTD', 'Suất MTD', 'Chỉ Tiêu DS', 'TH DS', '% DS'], 'kh': kh, 'nv': sorted(nvs.values(), key=lambda e: e['n']),
-          'br_cat': br_cat, 'pen_cat': pen_cat, 'pen_br': pen_br,
+          'br_cat': br_cat, 'pen_cat': pen_cat, 'pen_br': pen_br, 'qa': qa,
           'asof': report_date.strftime('%d/%m/%Y') if hasattr(report_date, 'strftime') else ''}
 
 

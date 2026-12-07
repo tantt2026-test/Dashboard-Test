@@ -5,6 +5,7 @@ import 'dart:io' show Platform;
 import 'package:flutter/material.dart';
 import 'package:speech_to_text/speech_to_text.dart' as stt;
 
+import 'qa_engine.dart';
 import 'report_view.dart';
 import 'text_norm.dart';
 import 'theme.dart';
@@ -20,7 +21,7 @@ class SearchButton extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) => IconButton(
-        tooltip: 'Tìm kiếm KH / NV',
+        tooltip: 'Tìm kiếm / hỏi số liệu',
         icon: const Icon(Icons.search),
         onPressed: () {
           final f = SearchNav.open;
@@ -149,6 +150,8 @@ class _SearchPanelState extends State<SearchPanel> {
       ((widget.data['pen_br'] as Map?) ?? const {}).map((k, v) => MapEntry('$k', (v as num).toInt()));
   late final List<String> _khKey = [for (final k in _kh) fold('${k['c']} ${k['n']}')];
   late final List<String> _nvKey = [for (final n in _nv) fold('${n['n']}')];
+  late final QaEngine _qa = QaEngine(widget.data, _kh, _nv, _ml);
+  QaAnswer? _qaAns;
 
   @override
   void initState() {
@@ -252,6 +255,11 @@ class _SearchPanelState extends State<SearchPanel> {
         _q = fold(v.trim());
         _selKh = null;
         _selNv = null;
+        try {
+          _qaAns = _qa.answer(v);
+        } catch (_) {
+          _qaAns = null;
+        }
         // gõ đúng 1 Mã KH → mở luôn
         final exact = _kh.where((k) => fold('${k['c']}') == _q).toList();
         if (_q.isNotEmpty && exact.length == 1) _selKh = exact.first;
@@ -280,7 +288,9 @@ class _SearchPanelState extends State<SearchPanel> {
       textInputAction: TextInputAction.search,
       decoration: InputDecoration(
         prefixIcon: const Icon(Icons.search),
-        hintText: _listening ? 'Đang nghe… đọc Mã KH, Tên KH hoặc Tên NV' : 'Nhập Mã KH, Tên KH hoặc Tên NV… (🎤 nói)',
+        hintText: _listening
+            ? 'Đang nghe… đọc Mã KH, Tên KH, Tên NV hoặc câu hỏi'
+            : 'Mã KH, Tên KH, Tên NV hoặc hỏi: "DS Omachi theo NV so T11"… (🎤 nói)',
         isDense: true,
         filled: true,
         fillColor: dark ? Brand.darkTileBg : Colors.white,
@@ -317,23 +327,34 @@ class _SearchPanelState extends State<SearchPanel> {
         '${_kh.length} KH · ${_nv.length} NV · THDS ${_ml.join(', ')} · số liệu tới ${widget.data['asof'] ?? ''}',
         style: TextStyle(fontSize: 12.5, color: mutedText(context)),
       ));
+      if (_qa.ok) children.add(_examples('Hoặc hỏi số liệu, ví dụ:'));
     } else {
       final nvHit = _match(_nvKey);
       final khHit = _match(_khKey);
-      if (nvHit.isEmpty && khHit.isEmpty) {
-        children.add(const Text('Không tìm thấy KH / NV phù hợp.'));
+      final qa = _qaAns;
+      if (qa != null) {
+        children.add(ReportItems(items: qa.items, wide: widget.wide));
+        if (nvHit.isNotEmpty || khHit.isNotEmpty) {
+          children.add(Padding(
+            padding: const EdgeInsets.only(top: 12, bottom: 2),
+            child: Text('KH / NV có tên khớp:', style: TextStyle(fontSize: 12.5, color: mutedText(context))),
+          ));
+        }
+      } else if (nvHit.isEmpty && khHit.isEmpty) {
+        children.add(const Text('Không tìm thấy KH / NV phù hợp, cũng chưa hiểu câu hỏi.'));
+        if (_qa.ok) children.add(_examples('Thử hỏi kiểu:'));
       }
-      for (final i in nvHit.take(10)) {
+      for (final i in nvHit.take(qa != null ? 3 : 10)) {
         final n = _nv[i];
         children.add(_hitTile(Icons.person, '${n['n']}', 'Nhân viên bán hàng', () => setState(() => _selNv = n)));
       }
-      for (final i in khHit.take(40)) {
+      for (final i in khHit.take(qa != null ? 5 : 40)) {
         final k = _kh[i];
         children.add(_hitTile(Icons.storefront, '${k['c']} – ${k['n']}',
             'NV: ${(k['nv'] as String?)?.isNotEmpty == true ? k['nv'] : '–'}${k['mcp'] == 1 ? '' : ' · ngoài MCP'}',
             () => setState(() => _selKh = k)));
       }
-      if (khHit.length > 40) {
+      if (qa == null && khHit.length > 40) {
         children.add(Padding(
           padding: const EdgeInsets.only(top: 6),
           child: Text('… còn ${khHit.length - 40} KH, gõ thêm để lọc gọn',
@@ -343,6 +364,26 @@ class _SearchPanelState extends State<SearchPanel> {
     }
     return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: children);
   }
+
+  /// Câu hỏi mẫu (App.py QA_EXAMPLES): bấm → điền vào ô tìm.
+  Widget _examples(String title) => Padding(
+        padding: const EdgeInsets.only(top: 12),
+        child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          Text(title, style: TextStyle(fontSize: 12.5, color: mutedText(context), fontWeight: FontWeight.w600)),
+          const SizedBox(height: 6),
+          Wrap(spacing: 6, runSpacing: 6, children: [
+            for (final e in _qa.examples)
+              ActionChip(
+                label: Text(e, style: const TextStyle(fontSize: 12.5)),
+                visualDensity: VisualDensity.compact,
+                onPressed: () {
+                  _ctl.value = TextEditingValue(text: e, selection: TextSelection.collapsed(offset: e.length));
+                  _onChanged(e);
+                },
+              ),
+          ]),
+        ]),
+      );
 
   Widget _back() => Align(
         alignment: Alignment.centerLeft,
