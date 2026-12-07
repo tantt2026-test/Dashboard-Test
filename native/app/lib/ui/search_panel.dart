@@ -6,6 +6,7 @@ import 'package:flutter/material.dart';
 import 'package:speech_to_text/speech_to_text.dart' as stt;
 
 import 'qa_engine.dart';
+import 'report_find.dart';
 import 'report_view.dart';
 import 'text_norm.dart';
 import 'theme.dart';
@@ -14,6 +15,14 @@ import 'theme.dart';
 /// HomeShell gán [SearchNav.open] để chuyển trang.
 class SearchNav {
   static VoidCallback? open;
+}
+
+/// Ô 🔍 dò mọi báo cáo của tháng đang xem. HomeShell gán danh sách báo cáo, cách tải bản đã xuất, cách mở.
+class ReportSearch {
+  static List<(String, String)> reports = const []; // (mã, tên)
+  static Future<List<Map<String, dynamic>>?> Function(String code)? load;
+  static void Function(String code)? open;
+  static final Map<String, List<Map<String, dynamic>>> cache = {};
 }
 
 class SearchButton extends StatelessWidget {
@@ -152,6 +161,34 @@ class _SearchPanelState extends State<SearchPanel> {
   late final List<String> _nvKey = [for (final n in _nv) fold('${n['n']}')];
   late final QaEngine _qa = QaEngine(widget.data, _kh, _nv, _ml);
   QaAnswer? _qaAns;
+  // dò nội dung mọi báo cáo
+  final List<DocIdx> _docs = [];
+  bool _docsStarted = false;
+  int _docsTotal = 0, _docsDone = 0;
+
+  Future<void> _ensureDocs() async {
+    final load = ReportSearch.load;
+    if (_docsStarted || load == null) return;
+    _docsStarted = true;
+    // MCP VISIT nặng nhất (~13 MB) → dò sau cùng
+    final reps = ReportSearch.reports.where((r) => r.$1 != 'TAB_SEARCH').toList()
+      ..sort((a, b) => (a.$1 == 'TAB_MCP' ? 1 : 0).compareTo(b.$1 == 'TAB_MCP' ? 1 : 0));
+    _docsTotal = reps.length;
+    var next = 0;
+    Future<void> worker() async {
+      while (next < reps.length) {
+        final r = reps[next++];
+        final items = await load(r.$1);
+        if (!mounted) return;
+        setState(() {
+          _docsDone++;
+          if (items != null && items.isNotEmpty) _docs.add(DocIdx(r.$1, r.$2, items));
+        });
+      }
+    }
+
+    await Future.wait([worker(), worker(), worker(), worker()]);
+  }
 
   @override
   void initState() {
@@ -260,6 +297,7 @@ class _SearchPanelState extends State<SearchPanel> {
         } catch (_) {
           _qaAns = null;
         }
+        if (_q.length >= 2) _ensureDocs();
         // gõ đúng 1 Mã KH → mở luôn
         final exact = _kh.where((k) => fold('${k['c']}') == _q).toList();
         if (_q.isNotEmpty && exact.length == 1) _selKh = exact.first;
@@ -290,7 +328,7 @@ class _SearchPanelState extends State<SearchPanel> {
         prefixIcon: const Icon(Icons.search),
         hintText: _listening
             ? 'Đang nghe… đọc Mã KH, Tên KH, Tên NV hoặc câu hỏi'
-            : 'Mã KH, Tên KH, Tên NV hoặc hỏi: "DS Omachi theo NV so T11"… (🎤 nói)',
+            : 'Gõ bất kỳ: tên báo cáo, Mã / Tên KH, Tên NV, SP… hoặc hỏi "DS Omachi theo NV" (🎤 nói)',
         isDense: true,
         filled: true,
         fillColor: dark ? Brand.darkTileBg : Colors.white,
@@ -322,6 +360,7 @@ class _SearchPanelState extends State<SearchPanel> {
       children.add(ReportItems(items: _nvItems(_selNv!), wide: widget.wide));
     } else if (_q.isEmpty) {
       children.add(Text(
+        'Gõ từ khoá bất kỳ (vd "hội viên", "trưng bày", "nhóm G") → dò tên + nội dung mọi báo cáo trong app.\n'
         'Tìm theo Mã KH / Tên KH → NV phụ trách, THDS các tháng, ngành hàng – nhãn hàng, đề xuất hàng chưa mua.\n'
         'Tìm theo Tên NV → THDS so Chỉ tiêu DS từng tháng, theo ngành hàng, nhãn hàng.\n'
         '${_kh.length} KH · ${_nv.length} NV · THDS ${_ml.join(', ')} · số liệu tới ${widget.data['asof'] ?? ''}',
@@ -340,9 +379,14 @@ class _SearchPanelState extends State<SearchPanel> {
             child: Text('KH / NV có tên khớp:', style: TextStyle(fontSize: 12.5, color: mutedText(context))),
           ));
         }
-      } else if (nvHit.isEmpty && khHit.isEmpty) {
-        children.add(const Text('Không tìm thấy KH / NV phù hợp, cũng chưa hiểu câu hỏi.'));
-        if (_qa.ok) children.add(_examples('Thử hỏi kiểu:'));
+      }
+      final words = DocIdx.words(_q);
+      final rptHit = [
+        for (final r in ReportSearch.reports)
+          if (r.$1 != 'TAB_SEARCH' && DocIdx.hit(' ${DocIdx.words(r.$2).join(' ')}', words)) r
+      ];
+      for (final r in rptHit) {
+        children.add(_hitTile(Icons.description_outlined, r.$2, 'Báo cáo · bấm để mở', () => ReportSearch.open?.call(r.$1)));
       }
       for (final i in nvHit.take(qa != null ? 3 : 10)) {
         final n = _nv[i];
@@ -354,6 +398,9 @@ class _SearchPanelState extends State<SearchPanel> {
             'NV: ${(k['nv'] as String?)?.isNotEmpty == true ? k['nv'] : '–'}${k['mcp'] == 1 ? '' : ' · ngoài MCP'}',
             () => setState(() => _selKh = k)));
       }
+      if (words.isNotEmpty && _q.length >= 2 && (qa == null || words.length <= 3)) {
+        children.addAll(_contentHits(words, rptHit.isNotEmpty || nvHit.isNotEmpty || khHit.isNotEmpty || qa != null));
+      }
       if (qa == null && khHit.length > 40) {
         children.add(Padding(
           padding: const EdgeInsets.only(top: 6),
@@ -363,6 +410,88 @@ class _SearchPanelState extends State<SearchPanel> {
       }
     }
     return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: children);
+  }
+
+  /// Kết quả dò trong nội dung mọi báo cáo: tiêu đề / đoạn chữ / dòng bảng có đủ các chữ đã gõ.
+  List<Widget> _contentHits(List<String> words, bool hasOther) {
+    final out = <Widget>[];
+    var nRpt = 0;
+    for (final d in _docs) {
+      final items = <Map<String, dynamic>>[];
+      var nText = 0;
+      for (final t in d.texts) {
+        if (nText < 4 && DocIdx.hit(t.$2, words)) {
+          items.add(_para('• ${t.$1.length > 220 ? '${t.$1.substring(0, 220)}…' : t.$1}'));
+          nText++;
+        }
+      }
+      var nTbl = 0;
+      for (final tb in d.tables) {
+        if (nTbl >= 3) break;
+        final idx = [
+          for (var i = 0; i < tb.$3.length; i++)
+            if (DocIdx.hit(tb.$3[i], words)) i
+        ];
+        if (idx.isEmpty) continue;
+        nTbl++;
+        final tbl = tb.$2;
+        final body = (tbl['b'] as List).cast<List>();
+        final rowspan = body.any((r) => r.any((c) => (((c as Map)['rs'] as int?) ?? 1) > 1));
+        if (tb.$1.isNotEmpty) items.add(_title(tb.$1));
+        if (rowspan) {
+          for (final i in idx.take(10)) {
+            items.add(_para('• ${[for (final c in body[i]) '${(c as Map)['x'] ?? ''}'].where((x) => x.isNotEmpty).join(' · ')}'));
+          }
+        } else {
+          items.add({
+            't': 'tbl',
+            'h': tbl['h'],
+            'b': [for (final i in idx.take(10)) body[i]],
+            'fz': tbl['fz'] ?? 1,
+          });
+        }
+        if (idx.length > 10) items.add(_para('… còn ${idx.length - 10} dòng khớp, mở báo cáo để xem hết', cap: true));
+      }
+      if (items.isEmpty) continue;
+      nRpt++;
+      out.add(Card(
+        margin: const EdgeInsets.symmetric(vertical: 5),
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(10, 4, 10, 8),
+          child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+            InkWell(
+              onTap: () => ReportSearch.open?.call(d.code),
+              child: Padding(
+                padding: const EdgeInsets.symmetric(vertical: 6),
+                child: Row(children: [
+                  const Icon(Icons.description_outlined, size: 18, color: Brand.blue),
+                  const SizedBox(width: 6),
+                  Expanded(child: Text(d.name, style: const TextStyle(fontWeight: FontWeight.w800, color: Brand.blue))),
+                  const Text('Mở ›', style: TextStyle(color: Brand.blue, fontSize: 12.5)),
+                ]),
+              ),
+            ),
+            ReportItems(items: items, wide: widget.wide),
+          ]),
+        ),
+      ));
+    }
+    final loading = _docsDone < _docsTotal;
+    final head = <Widget>[
+      Padding(
+        padding: const EdgeInsets.only(top: 14, bottom: 2),
+        child: Text(
+          '🔎 Trong nội dung các báo cáo: ${nRpt == 0 ? (loading ? 'đang dò' : 'không thấy') : '$nRpt báo cáo có'}'
+          '${loading ? ' · đã dò $_docsDone/$_docsTotal báo cáo…' : ''}',
+          style: TextStyle(fontSize: 12.5, color: mutedText(context), fontWeight: FontWeight.w600),
+        ),
+      ),
+    ];
+    if (nRpt == 0 && !loading && !hasOther) {
+      head.add(const Text('Không tìm thấy trong tên báo cáo, KH / NV, nội dung báo cáo, cũng chưa hiểu câu hỏi.'));
+      if (_qa.ok) head.add(_examples('Thử hỏi kiểu:'));
+    }
+    return [...head, ...out];
   }
 
   /// Câu hỏi mẫu (App.py QA_EXAMPLES): bấm → điền vào ô tìm.

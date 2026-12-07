@@ -17,7 +17,7 @@ import 'turnover_page.dart';
 /// Khung app: danh sách 18 báo cáo tab KPI (menu trượt trên điện thoại,
 /// thanh bên cố định trên Mac / màn hình rộng).
 /// Hiện ở cuối menu để biết đang dùng bản nào (tăng mỗi lần build bản mới).
-const appVersion = '1.7.49';
+const appVersion = '1.7.50';
 
 /// Icon theo từng chương trình thưởng SUP (thay ổ khoá 🔒) — áp ngay cả khi manifest GitHub còn tên cũ.
 const _supIcons = {
@@ -538,6 +538,27 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
     SearchNav.open = (_idx?.reports.any((r) => r.code == 'TAB_SEARCH') ?? false)
         ? () => _select('TAB_SEARCH')
         : null;
+    // ô 🔍 dò mọi báo cáo của tháng đang xem (bản GitHub đã xuất sẵn: báo cáo KPI ngày mặc định, tab ngày tab)
+    final idxNow = _idx;
+    ReportSearch.reports = [for (final r in idxNow?.reports ?? const <KpiReportInfo>[]) (r.code, r.name)];
+    ReportSearch.open = _select;
+    ReportSearch.load = idxNow == null
+        ? null
+        : (code) async {
+            final tab = code.startsWith('TAB_') || code.startsWith('SUP_');
+            final date = tab && idxNow.tabDates.isNotEmpty ? idxNow.tabDates.first : idxNow.defaultDate;
+            final key = '${idxNow.monthKey}|${ReportRepository.team}|${_manifest?.generatedAt}|$code|$date';
+            final hit = ReportSearch.cache[key];
+            if (hit != null) return hit;
+            try {
+              final items = await widget.repo.kpiDocPublished(idxNow, code, date);
+              if (ReportSearch.cache.length > 120) ReportSearch.cache.clear();
+              ReportSearch.cache[key] = items;
+              return items;
+            } catch (_) {
+              return null;
+            }
+          };
     final menuButton = wide
         ? null
         : IconButton(

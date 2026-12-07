@@ -421,4 +421,12 @@ extension KpiRepository on ReportRepository {
       r.fromCache,
     );
   }
+
+  /// Bản đã xuất sẵn trên GitHub (không tự tính lại) — dùng cho ô 🔍 dò nội dung mọi báo cáo.
+  Future<List<Map<String, dynamic>>> kpiDocPublished(KpiIndex idx, String code, String date) async {
+    final r = await _getPublic('kpi/${idx.monthKey}/$code/$date.json');
+    return [
+      for (final i in (jsonDecode(r.value) as Map)['items'] as List) i as Map<String, dynamic>,
+    ];
+  }
 }
