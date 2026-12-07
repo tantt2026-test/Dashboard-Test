@@ -1,4 +1,6 @@
 import 'dart:async';
+import 'dart:ffi';
+import 'dart:io' show Platform;
 
 import 'package:flutter/material.dart';
 import 'package:speech_to_text/speech_to_text.dart' as stt;
@@ -171,7 +173,32 @@ class _SearchPanelState extends State<SearchPanel> {
       .replaceAll(RegExp(r'[.?!,]+$'), '')
       .trim();
 
+  /// Windows: plugin giọng nói (SAPI) không có tiếng Việt và làm app văng → dùng "Gõ bằng giọng nói"
+  /// có sẵn của Windows (Win + H, có tiếng Việt): đặt con trỏ vào ô tìm rồi bấm giùm Win + H.
+  void _winVoiceTyping() {
+    _focus.requestFocus();
+    Future.delayed(const Duration(milliseconds: 150), () {
+      try {
+        final kb = DynamicLibrary.open('user32.dll').lookupFunction<
+            Void Function(Uint8, Uint8, Uint32, IntPtr), void Function(int, int, int, int)>('keybd_event');
+        const win = 0x5B, h = 0x48, up = 0x0002;
+        kb(win, 0, 0, 0);
+        kb(h, 0, 0, 0);
+        kb(h, 0, up, 0);
+        kb(win, 0, up, 0);
+      } catch (_) {
+        if (!mounted) return;
+        ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
+            content: Text('Bấm phím Windows + H rồi nói Mã KH / Tên KH / Tên NV.')));
+      }
+    });
+  }
+
   Future<void> _mic() async {
+    if (Platform.isWindows) {
+      _winVoiceTyping();
+      return;
+    }
     if (_listening) {
       await _stt.stop();
       if (mounted) setState(() => _listening = false);
