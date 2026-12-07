@@ -29,8 +29,13 @@ class QaEngine {
   final List<MapEntry<String, String>> _phrases = [];
   final List<_Prod> _prods = [];
   final List<List<String>> _nvAlias = []; // mỗi alias → danh sách tên NV
+  final Set<String> _names = {}; // tên KH / NV (chuẩn hoá): gõ đúng tên → tìm tên, không hỏi đáp
   late final Map<int, int> _monthIx; // tháng (6..12) → vị trí trong ml
   bool ok = false;
+
+  /// Kết quả tách câu hỏi lần gần nhất (để bộ kiểm tra tự động soi; app không dùng).
+  Map<String, dynamic>? lastParse;
+  List<MapEntry<String, String>> get phrases => _phrases;
 
   QaEngine(Map<String, dynamic> data, this.kh, this.nv, this.ml)
       : tg = (data['tg'] as num?) ?? 100 {
@@ -57,6 +62,8 @@ class QaEngine {
     void addProd(String alias, _Prod p) {
       final a = qaNorm(alias);
       if (a.isEmpty || p.groups.isEmpty) return;
+      // cùng cụm từ: cái thêm sau thắng (tên gọi khác > ngành > nhãn > nhóm SP), vd "xúc xích cao bồi" = cả nhãn
+      _phrases.removeWhere((x) => x.key == a && x.value.startsWith('p:'));
       _prods.add(p);
       _phrases.add(MapEntry(a, 'p:${_prods.length - 1}'));
     }
@@ -101,6 +108,11 @@ class QaEngine {
     });
     // --- tên NV: cả tên, 2 chữ cuối, chữ cuối
     final names = <String>{for (final n in nv) '${n['n']}', for (final k in kh) if ('${k['nv'] ?? ''}'.isNotEmpty) '${k['nv']}'};
+    _names.addAll(names.map(qaNorm));
+    for (final x in kh) {
+      final n = qaNorm('${x['n'] ?? ''}');
+      if (n.isNotEmpty) _names.add(n);
+    }
     final am = <String, Set<String>>{};
     for (final n in names) {
       final w = qaNorm(n).split(' ');
@@ -127,6 +139,7 @@ class QaEngine {
   QaAnswer? answer(String q) {
     if (!ok) return null;
     var t = ' ${qaNorm(q)} ';
+    lastParse = null;
     if (t.trim().isEmpty) return null;
     String? khCode;
     for (final m in RegExp(r' (\d{6,9}) ').allMatches(t)) {
@@ -142,13 +155,27 @@ class QaEngine {
     if (tm != null) {
       topN = int.parse(tm.group(1)!);
       t = t.replaceFirst(tm.group(0)!, ' | top | ');
+    } else {
+      // "10 kh mua nhiều nhất", "5 nv …" → top N
+      final tn = RegExp(r' (\d{1,3}) (?=(?:kh|khach|khach hang|nv|nhan vien|ban|sp|san pham|cua hang|tiem|nhan|nganh) )')
+          .firstMatch(t);
+      if (tn != null) {
+        topN = int.parse(tn.group(1)!);
+        t = t.replaceFirst(tn.group(0)!, ' | top | ');
+      }
     }
-    // "so (với) T11" → T11 là kỳ so sánh
+    // "so (với) T11", "so sánh T11 với T10" → tháng sau "so / với" là kỳ so sánh (lấy chỗ cuối câu;
+    // bỏ "doanh số T11": "số" bỏ dấu cũng là "so")
     int? baseMonth;
-    final bm = RegExp(r' so (?:voi |sanh |sanh voi )?(?:t|thang) ?(\d{1,2})(?= )').firstMatch(t);
+    final bms = RegExp(t.contains(' so sanh ')
+            ? r'(?<!doanh) (?:so voi|so|voi|vs) (?:t|thang) ?(\d{1,2})(?= )'
+            : r'(?<!doanh) (?:so voi|so|vs) (?:t|thang) ?(\d{1,2})(?= )')
+        .allMatches(t)
+        .toList();
+    final bm = bms.isEmpty ? null : bms.last;
     if (bm != null && _monthIx[int.parse(bm.group(1)!)] != null) {
       baseMonth = _monthIx[int.parse(bm.group(1)!)];
-      t = t.replaceFirst(bm.group(0)!, ' | cmp_ ');
+      t = t.replaceFirst(bm.group(0)!, ' | ');
     }
     final months = <int>[];
     final badMonths = <int>[];
@@ -186,10 +213,30 @@ class QaEngine {
     // "mì Omachi": bỏ cụm rộng (ngành Mì) khi đã có cụm hẹp nằm trong nó (nhãn Omachi)
     prods.removeWhere((p) => prods.any((o) =>
         !identical(o, p) && o.groups.length < p.groups.length && p.groups.containsAll(o.groups)));
+    lastParse = {
+      'keys': keys,
+      'prods': [for (final p in prods) p.label],
+      'nvs': nvSet,
+      'kh': khCode,
+      'months': months,
+      'base': baseMonth,
+      'left': t.replaceAll('|', ' ').replaceAll(RegExp(r'\s+'), ' ').trim(),
+    };
     const metricKeys = {'ds', 'ct', 'pct', 'od', 'kh', 'chua', 'rot', 'top', 'bot', 'cmp', 'cur', 'prev', 'ngay',
       'by_nv', 'by_kh', 'by_br', 'by_cat', 'by_grp', 'by_m'};
     final hasIntent = keys.any(metricKeys.contains) || prods.isNotEmpty || months.isNotEmpty || topN != null;
     if (!hasIntent) return null; // chỉ gõ tên NV / Mã KH / tên KH → tìm kiếm thường
+    // có ý hỏi rõ (chỉ số, kỳ, xếp hạng…) hay chỉ là tên SP / tên NV lẫn trong tên KH ("Cà Phê Cô Loan")
+    final strong = keys.any((x) => metricKeys.contains(x) && x != 'by_kh' && x != 'by_nv') ||
+        months.isNotEmpty ||
+        topN != null;
+    final left = '${lastParse!['left']}';
+    if (!strong && left.isNotEmpty) return null; // còn chữ lạ, không có ý hỏi → tìm tên KH
+    // gõ đúng tên 1 KH / NV → tìm tên (trừ khi chỉ là đúng 1 tên SP, vd "Cafe")
+    final whole = qaNorm(q);
+    if (_names.contains(whole) && !(prods.length == 1 && nvSet.isEmpty && keys.isEmpty && left.isEmpty)) {
+      return null;
+    }
     // chỉ 'kh'/'nv' trơn (vd "kh Cô Thoa") mà không có gì khác → tìm thường
     if (prods.isEmpty && months.isEmpty && topN == null &&
         keys.difference({'by_kh', 'by_nv', 'team'}).isEmpty) {
@@ -250,10 +297,10 @@ class QaEngine {
       metric = 'pct';
     } else if (k.contains('ct') && !k.contains('ds')) {
       metric = 'ct';
-    } else if (k.contains('od')) {
-      metric = 'od';
     } else if (k.contains('kh')) {
       metric = 'kh';
+    } else if (k.contains('od')) {
+      metric = 'od';
     }
     // --- sản phẩm
     final Set<int>? gset = q.prods.isEmpty ? null : {for (final p in q.prods) ...p.groups};
