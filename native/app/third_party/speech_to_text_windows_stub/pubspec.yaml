@@ -1,0 +1,6 @@
+name: speech_to_text_windows
+description: Stub rỗng thay plugin speech_to_text_windows (SAPI) — plugin thật làm app Windows văng (MSVCP140 cũ, mutex) và không có tiếng Việt. Windows dùng Win+H.
+version: 1.0.1
+publish_to: none
+environment:
+  sdk: '>=3.0.0 <4.0.0'
