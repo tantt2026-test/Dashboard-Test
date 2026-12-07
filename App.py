@@ -28670,7 +28670,7 @@ if _nav == '📊 BÁO CÁO KPI':
 
       # ===== Bộ lọc Bảng 1 (Tổng hợp) =====
       st.markdown(
-          '<p class="filter-label" style="margin-top:8px;">🏷️ Bộ lọc Bảng tổng hợp</p>',
+          '<p class="filter-label" style="margin-top:8px;">🏷️ Bộ lọc Bảng tổng hợp & Bảng chi tiết theo CT</p>',
           unsafe_allow_html=True,
       )
       f1a, f1b, f1c = st.columns(3)
@@ -28728,51 +28728,8 @@ if _nav == '📊 BÁO CÁO KPI':
       # Bảng 1
       st.markdown(render_display_summary_html(df1_view), unsafe_allow_html=True)
 
-      # ===== Bộ lọc Bảng 2: Chương trình TB | Thứ VT | Tên NVBH =====
-      st.markdown(
-          '<p class="filter-label" style="margin-top:12px;">🏷️ Bộ lọc Bảng chi tiết theo CT</p>',
-          unsafe_allow_html=True,
-      )
-      fc_p, fc_d, fc_n = st.columns(3)
-      with fc_p:
-        st.markdown(
-            '<p class="filter-label">Chương Trình TB</p>',
-            unsafe_allow_html=True,
-        )
-        f_prog_tb2 = st.multiselect(
-            '',
-            options=prog_names,
-            default=[],
-            key='disp_prog_tb2',
-            label_visibility='collapsed',
-            placeholder='Tất cả chương trình',
-        )
-      with fc_d:
-        st.markdown(
-            '<p class="filter-label">Thứ VT</p>',
-            unsafe_allow_html=True,
-        )
-        f_thu_tb2 = st.multiselect(
-            '',
-            options=thu_opts,
-            default=[],
-            key='disp_thu_tb2',
-            label_visibility='collapsed',
-            placeholder='Tất cả các thứ (2,3,4,5,6,7,25,36,47)',
-        )
-      with fc_n:
-        st.markdown(
-            '<p class="filter-label">Tên NVBH</p>',
-            unsafe_allow_html=True,
-        )
-        f_nv_tb2 = st.multiselect(
-            '',
-            options=nv_names_tb,
-            default=[],
-            key='disp_nv_tb2',
-            label_visibility='collapsed',
-            placeholder='Tất cả ĐDKD',
-        )
+      # Bảng 2 dùng chung bộ lọc với bảng 1 (user 07/12: 2 bộ lọc giống nhau → gom 1)
+      f_prog_tb2, f_thu_tb2, f_nv_tb2 = f_prog_tb1, f_thu_tb1, f_nv_tb1
 
       # Rebuild bảng 2 theo bộ lọc
       if f_thu_tb2 or f_nv_tb2 or f_prog_tb2:
