@@ -15945,20 +15945,24 @@ HV_NV_FZ_W = [170]    # bảng 2: cố định cột Tên NVBH
 
 def render_hv_band_summary_html(d, tg):
   head = ('<tr>' + _hv_th('Nhóm target', rowspan=2, fz=_hv_sticky(0, HV_SUM_FZ_W)) + _hv_th('Số KH', rowspan=2) + _hv_th('Target', rowspan=2)
+          + _hv_th('Contribute Target / Sup', rowspan=2)
           + _hv_th('Actual', rowspan=2) + _hv_th('% TH', rowspan=2) + _hv_th('GAP 95%', rowspan=2)
           + _hv_th('GAP 100%', rowspan=2) + _hv_th('GAP 105%', rowspan=2)
           + _hv_th('GAP tiến độ', rowspan=2) + _hv_th('Số KH theo nhóm', colspan=len(HV_LETTERS)) + '</tr><tr>'
           + ''.join(_hv_th(l, c) for l, _, c in HV_LETTERS) + '</tr>')
   rows = []
+  # Contribute: Target nhóm / Tổng Target của Sup (dòng TỔNG SS = 100%) — user 07/12
+  t_sup = float(d['_t'].sum())
 
   def _cells(name, x, bold=False):
     t, a = float(x['_t'].sum()), float(x['_a'].sum())
+    sh = (f'{t / t_sup * 100:.1f}%'.replace('.', ',')) if t_sup > 0 else '–'
     p = a / t * 100 if t > 0 else 0.0
     cnt = x['Nhóm KH'].value_counts()
     _bc = next((c for n, _, _, c in HV_BANDS if n == name), None)
     _first = (name, 'center', _bc, True, '#ffffff') if _bc else (name, 'center', None, True)
     return ([_first, (f'{len(x):,}'.replace(',', '.'), 'center', None, True),
-             (_hv_tr(t), 'right', None, False), (_hv_tr(a), 'right', None, False),
+             (_hv_tr(t), 'right', None, False), (sh, 'center', None, True), (_hv_tr(a), 'right', None, False),
              (f'{p:.1f}%'.replace('.', ','), 'center', None if bold else _hv_pct_bg(p, tg), True),
              (_hv_tr(x['_can95'].sum()), 'right', None, True), (_hv_tr(x['_can100'].sum()), 'right', None, True),
              (_hv_tr(x['_can105'].sum()), 'right', None, True), (_hv_tr(x['_gap'].sum()), 'right', None, False)]
