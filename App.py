@@ -15943,16 +15943,16 @@ HV_SUM_FZ_W = [120]   # bảng 1: cố định cột Nhóm target
 HV_NV_FZ_W = [170]    # bảng 2: cố định cột Tên NVBH
 
 
-def render_hv_band_summary_html(d, tg):
+def render_hv_band_summary_html(d, tg, sup_ct=0.0):
   head = ('<tr>' + _hv_th('Nhóm target', rowspan=2, fz=_hv_sticky(0, HV_SUM_FZ_W)) + _hv_th('Số KH', rowspan=2) + _hv_th('Target', rowspan=2)
-          + _hv_th('Contribute Target / Sup', rowspan=2)
+          + _hv_th('Contribute Target / CT Sup', rowspan=2)
           + _hv_th('Actual', rowspan=2) + _hv_th('% TH', rowspan=2) + _hv_th('GAP 95%', rowspan=2)
           + _hv_th('GAP 100%', rowspan=2) + _hv_th('GAP 105%', rowspan=2)
           + _hv_th('GAP tiến độ', rowspan=2) + _hv_th('Số KH theo nhóm', colspan=len(HV_LETTERS)) + '</tr><tr>'
           + ''.join(_hv_th(l, c) for l, _, c in HV_LETTERS) + '</tr>')
   rows = []
-  # Contribute: Target nhóm / Tổng Target của Sup (dòng TỔNG SS = 100%) — user 07/12
-  t_sup = float(d['_t'].sum())
+  # Contribute: Target nhóm / Tổng Chỉ tiêu doanh số của Sup (Performance) — user 07/12
+  t_sup = float(sup_ct or 0.0)
 
   def _cells(name, x, bold=False):
     t, a = float(x['_t'].sum()), float(x['_a'].sum())
@@ -16282,11 +16282,11 @@ def render_hv_tracking(df_brand, filter_nv, mcp_df, report_date, f_thu_vt=None):
              f' · DS: triệu đồng · Lọc NV: {nv_label(filter_nv)} · RR = bình quân DS sau CK T6–T9 (data-2)')
   st.markdown(render_hv_band_cards_html(d, tg), unsafe_allow_html=True)
   st.markdown(_hv_title('1. TỔNG HỢP 5 NHÓM TARGET'), unsafe_allow_html=True)
-  st.markdown(render_hv_band_summary_html(d, tg), unsafe_allow_html=True)
+  _nv_ct = hv_nv_sales_ct(report_date)
+  st.markdown(render_hv_band_summary_html(d, tg, float(sum(_nv_ct.values()))), unsafe_allow_html=True)
   st.markdown(_hv_title('2. TỪNG NV × 5 NHÓM TARGET (Số KH · % TH · GAP 95% / 100% / 105%)'),
               unsafe_allow_html=True)
   st.markdown(render_hv_nv_band_html(d, tg), unsafe_allow_html=True)
-  _nv_ct = hv_nv_sales_ct(report_date)
   dd, _lvl = _hv_detail_slicers(hv_detail_prep(d, mcp_df, report_date))
   for i, (band, _, _, color) in enumerate(HV_BANDS, 3):
     x_ = dd[dd['Nhóm target'] == band]
