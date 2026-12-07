@@ -15680,7 +15680,7 @@ QA_VOCAB = {
               'các bạn', 'bạn nào', 'đứa nào', 'em nào', 'sales man', 'salesman', 'sm', 'nhân sự'],
     'by_kh': ['kh nào', 'khách nào', 'khách hàng nào', 'theo kh', 'từng kh', 'các kh', 'danh sách kh', 'list kh',
               'cửa hàng nào', 'điểm nào', 'tiệm nào', 'những kh', 'những khách', 'kh', 'khách', 'khách hàng',
-              'cửa hàng', 'tiệm', 'điểm bán', 'outlet nào', 'tạp hoá nào', 'tạp hóa nào', 'chỗ nào'],
+              'cửa hàng', 'tiệm', 'điểm bán', 'ch', 'ch nào', 'outlet nào', 'tạp hoá nào', 'tạp hóa nào', 'chỗ nào'],
     'by_br': ['nhãn nào', 'nhãn hàng nào', 'theo nhãn', 'từng nhãn', 'các nhãn', 'brand nào', 'theo brand',
               'nhãn hàng', 'brand', 'thương hiệu', 'thương hiệu nào', 'hiệu nào'],  # không dùng 'nhãn' trơn: trùng tên "Nhàn"
     'by_cat': ['ngành nào', 'ngành hàng nào', 'theo ngành', 'từng ngành', 'các ngành', 'category', 'ngành',
@@ -15702,6 +15702,23 @@ QA_VOCAB = {
              'số liệu', 'thông tin', 'lấy', 'tính', 'bên', 'phía', 'đó', 'này', 'kia', 'ấy', 'mấy', 'bạn', 'ơi',
              'vậy', 'thế', 'rồi', 'chưa', 'nữa', 'luôn', 'hết', 'cả', 'một', 'người', 'tháng', 'năm', 'so',
              'như', 'nhau', 'giữa', 'trên', 'hơn nữa', 'đâu', 'nhiêu', 'bao'],
+    # --- Trưng bày (Báo cáo Trưng bày: CH đăng ký, đã chụp, chưa chụp, >= 6 bộ ảnh)
+    'tb': ['trưng bày', 'trung bay', 'tb', 'display', 'chụp ảnh', 'chụp hình', 'bộ ảnh', 'hình ảnh trưng bày',
+           'ảnh trưng bày', 'chương trình trưng bày', 'ct trưng bày', 'cuộc thi ảnh', 'thi ảnh', 'kệ trưng bày',
+           'hình trưng bày', 'chụp', 'cuộc thi', 'đại sứ', 'tủ mát', 'kệ sắt', 'tích lũy', 'tích luỹ', 'tbtl',
+           'tbtn', 'khách hàng trọng điểm', 'kh trọng điểm', 'trọng điểm', 'đại sứ tết', 'chương trình tích lũy',
+           'ct tích lũy', 'quầy kệ', 'kệ'],  # không dùng 'ảnh' trơn: bỏ dấu trùng 'anh'
+    'tb_dk': ['đăng ký', 'đk', 'số ch đăng ký', 'ch đăng ký', 'kh đăng ký', 'bao nhiêu ch đăng ký', 'tham gia',
+              'số ch tham gia', 'kh tham gia', 'ch tham gia'],
+    'tb_chup': ['đã chụp', 'chụp rồi', 'có ảnh', 'đã chụp ảnh', 'đã có ảnh', 'đã chụp hình', 'có chụp'],
+    'tb_chua': ['chưa chụp', 'không chụp', 'chưa có ảnh', 'chưa chụp ảnh', 'chưa chụp hình', 'chưa có hình',
+                'không có ảnh', 'chưa đi chụp'],
+    'tb_6': ['6 bộ', 'đủ 6 bộ', 'đủ ảnh', 'đủ bộ ảnh', 'từ 6 bộ', 'trên 6 bộ', 'đủ 6 bộ ảnh', '6 bộ ảnh'],
+    'tb_lt6': ['dưới 6', 'chưa đủ', 'thiếu ảnh', 'chưa đủ ảnh', 'thiếu bộ ảnh', 'chưa đủ 6 bộ',
+               'chưa đủ bộ ảnh', 'dưới 6 bộ', 'chưa đủ 6', 'thiếu hình'],
+    'by_ct': ['theo chương trình', 'từng chương trình', 'chương trình nào', 'ct nào', 'theo ct', 'từng ct',
+              'các chương trình', 'các ct', 'mỗi chương trình', 'chương trình', 'cuộc thi nào'],
+    'by_muc': ['theo mức', 'từng mức', 'mức nào', 'mức đăng ký', 'các mức', 'mức đk'],
     'ngay': ['hôm qua', 'hôm nay', 'tuần này', 'tuần trước', 'tuần rồi', 'ngày', 'theo ngày', 'từng ngày',
              'theo tuần', 'từng tuần', 'trong ngày', 'sáng nay', 'chiều nay'],
     'team': ['team', 'tổng', 'toàn team', 'cả team', 'npp', 'sup', 'tất cả', 'toàn bộ', 'cả npp', 'toàn npp', 'nhóm',
@@ -15751,6 +15768,20 @@ QA_PROD_ALIAS = {
     'bin bon': ['Bin & Bon'], 'bin & bon': ['Bin & Bon'], 'ponnie cao cấp': ['Ponnie Cao Cấp'],
     'nam ngư siêu tiết kiệm': ['Nam Ngư siêu tiết kiệm'], 'hạt nêm chinsu': ['Hạt nêm Chinsu'],
 }
+# Từ khoá → tên chương trình trưng bày chứa cụm đó (so không dấu). Nhiều từ khoá → lấy CT khớp tất cả.
+QA_TB_KW = {
+    'tủ mát': ['Tủ mát'], 'nước giải khát': ['Nước giải khát'], 'bev': ['Nước giải khát'], 'nước ngọt': ['Nước giải khát'],
+    'xốt': ['CHIN-SU'], 'sốt': ['CHIN-SU'], 'chinsu': ['CHIN-SU'], 'chin su': ['CHIN-SU'], 'mỹ vị': ['CHIN-SU'],
+    'omachi': ['Omachi'], 'tết omachi': ['Omachi'], 'ấn tượng': ['Ấn tượng'], 'đại sứ tết': ['Đại sứ Tết'],
+    'tết masan': ['Đại sứ Tết'], 'kệ sắt': ['Kệ sắt'], 'homey': ['Kệ sắt'], 'nước giặt': ['Kệ sắt'],
+    'khách hàng trọng điểm': ['trọng điểm'], 'kh trọng điểm': ['trọng điểm'], 'trọng điểm': ['trọng điểm'],
+    'gia vị': ['Gia Vị'], 'hóa mỹ phẩm': ['Hóa mỹ phẩm'], 'hóa phẩm': ['Hóa mỹ phẩm'], 'hpc': ['Hóa mỹ phẩm'],
+    'mì': ['Ngành hàng Mì', 'Omachi'], 'ngành mì': ['Ngành hàng Mì'], 'cà phê': ['Cà phê'], 'cafe': ['Cà phê'],
+    'pow': ['Cà phê'], 'thịt': ['Thịt'], 'thịt chế biến': ['Thịt'], 'xúc xích': ['Thịt'], 'meat': ['Thịt'],
+    'tích lũy': ['TBTL', 'tích lũy'], 'tích luỹ': ['TBTL', 'tích lũy'], 'tbtl': ['TBTL', 'tích lũy'],
+    'tbtn': ['TBTN'], 'cuộc thi': ['Cuộc thi'], 'cuộc thi ảnh': ['Cuộc thi'], 'thi ảnh': ['Cuộc thi'],
+    'đại sứ': ['Đại sứ'], 'tết': ['Tết'],
+}
 QA_CAT_VN = {'Convenience Foods': 'Mì (Convenience Foods)', 'Seasoning': 'Gia vị (Seasoning)',
              'Processed Meats': 'Xúc xích (Processed Meats)', 'Refreshment Drinks': 'Nước giải khát',
              'Coffee': 'Cà phê', 'Home Care': 'Hóa phẩm (Home Care)', 'Nutrition': "Ngũ cốc (Nutrition)",
@@ -15758,7 +15789,44 @@ QA_CAT_VN = {'Convenience Foods': 'Mì (Convenience Foods)', 'Seasoning': 'Gia v
 QA_EXAMPLES = ['DS Omachi theo NV tháng này so T11', 'NV nào bán Wake up 247 thấp nhất',
                'KH nào chưa mua nước mắm tháng này', 'KH rớt tháng này của Thủy', 'Top 10 KH tháng 11',
                '% TH chỉ tiêu theo NV', 'Số KH mua xúc xích theo NV', 'DS team từng tháng',
-               'Nhãn nào tăng mạnh nhất so T11', 'Số đơn theo NV tháng này']
+               'Nhãn nào tăng mạnh nhất so T11', 'Số đơn theo NV tháng này', 'Trưng bày theo NV',
+               'KH nào chưa chụp ảnh trưng bày', 'Trưng bày theo chương trình', 'KH trưng bày Omachi chưa đủ 6 bộ ảnh']
+
+
+def _qa_display(kh):
+  """Trưng bày cho hỏi đáp: từng lượt đăng ký (KH × chương trình) như Báo cáo Trưng bày
+  (load_display_data: Mức ĐK, Số bộ ảnh đã chụp; đã chụp = ≥ 1 bộ, đủ = ≥ 6 bộ)."""
+  try:
+    d = load_display_data()
+    if d is None or d.empty:
+      return None
+    c_nv = find_col(d, ['Nhân viên BH', 'Tên NVBH', 'NVBH'])
+    c_ma = find_col(d, ['Mã CH', 'Mã KH'])
+    c_ten = find_col(d, ['Tên cửa hàng', 'Tên KH', 'Tên CH'])
+    c_ct = find_col(d, ['Tên chương trình', 'Chương trình'])
+    c_muc = find_col(d, ['Mức đăng ký', 'Mức ĐK'])
+    c_anh = find_col(d, ['Số bộ ảnh đã chụp', 'Số bộ ảnh duyệt'])
+    if not (c_nv and c_ma):
+      return None
+    th = {it['c']: it.get('th', '') for it in kh}
+    progs, rows = [], []
+    for _, x in d.iterrows():
+      def _g(c):
+        v = x[c] if c else ''
+        return '' if pd.isna(v) else str(v).strip()
+      ct = _g(c_ct)
+      ct = re.sub(r'^(MSC|MSJ)[_ ]', '', ct)
+      ct = re.sub(r'_?HCM_All\d{4}_T\d+', '', ct)
+      ct = re.sub(r'_+', ' ', ct).strip()
+      if ct not in progs:
+        progs.append(ct)
+      code = _norm_ma(x[c_ma])
+      anh = pd.to_numeric(x[c_anh], errors='coerce') if c_anh else 0
+      rows.append([code, _g(c_ten), _g(c_nv), progs.index(ct), _g(c_muc), 0 if pd.isna(anh) else int(anh),
+                   th.get(code, '')])
+    return {'p': progs, 'r': rows, 'kw': QA_TB_KW}
+  except Exception as e:
+    return {'err': str(e)[:200]}
 
 
 def _qa_cube(h, r, kh, months, m_ix, _k):
@@ -15949,6 +16017,8 @@ def build_search_index(df_rpt, mcp_df, report_date):
   def _k(v):
     return int(round(float(v) / 1000.0))
   qa = _qa_cube(h, r, kh, months, m_ix, _k)
+  if isinstance(qa, dict) and 'grp' in qa:
+    qa['tb'] = _qa_display(kh)
   for it in kh:
     it['a'] = [_k(v) for v in it['a']]
     it['rr'] = _k(it['rr'])

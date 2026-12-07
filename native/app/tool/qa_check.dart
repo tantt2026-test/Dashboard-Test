@@ -160,6 +160,25 @@ const bank = <List<Object>>[
   ['thương hiệu nào bán chạy nhất tháng trước', ['theo nhãn hàng', 'T11', 'cao → thấp'], []],
   ['ngành hàng nào của Thủy thấp nhất', ['theo ngành hàng', 'Nguyễn Hoàng Bích Thủy', 'thấp → cao'], []],
   ['đơn hàng của Minh Nhật tháng này', ['Số đơn', 'Đặng Minh Nhật'], []],
+  // --- trưng bày
+  ['trưng bày theo nv', ['Trưng bày', 'theo NV'], []],
+  ['kh nào chưa chụp ảnh trưng bày', ['Trưng bày', 'chưa chụp', 'danh sách KH'], []],
+  ['trưng bày theo chương trình', ['Trưng bày', 'theo chương trình'], []],
+  ['kh trưng bày omachi chưa đủ 6 bộ ảnh', ['chưa đủ 6 bộ', 'Omachi', 'danh sách KH'], []],
+  ['trưng bày của Liên', ['Trưng bày', 'Đoàn Thị Phượng Liên'], []],
+  ['cuộc thi ảnh mì theo nv', ['Ngành hàng Mì', 'theo NV'], []],
+  ['trưng bày theo mức', ['theo mức ĐK'], []],
+  ['nv nào chụp ảnh trưng bày thấp nhất', ['Trưng bày', 'theo NV', 'thấp → cao'], []],
+  ['khách hàng trọng điểm chưa chụp', ['trọng điểm', 'chưa chụp', 'danh sách KH'], []],
+  ['bao nhiêu ch đăng ký trưng bày tủ mát', ['Tủ mát'], []],
+  ['tb tủ mát của Thủy chưa chụp', ['Tủ mát', 'Nguyễn Hoàng Bích Thủy', 'chưa chụp'], []],
+  ['kh nào đủ 6 bộ ảnh', ['đủ ≥ 6 bộ ảnh', 'danh sách KH'], []],
+  ['ch đã chụp ảnh theo nv', ['đã chụp', 'theo NV'], []],
+  ['display xốt chinsu', ['CHIN-SU'], []],
+  ['cuộc thi đại sứ cà phê', ['Cà phê'], []],
+  ['trưng bày kệ sắt homey', ['Kệ sắt'], []],
+  ['ai chụp trưng bày tốt nhất', ['Trưng bày', 'theo NV', 'cao → thấp'], []],
+  ['ch tham gia trưng bày tết', ['Tết'], []],
 ];
 
 void runBank(String path) {

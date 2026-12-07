@@ -31,6 +31,10 @@ class QaEngine {
   final List<List<String>> _nvAlias = []; // mỗi alias → danh sách tên NV
   final Set<String> _names = {}; // tên KH / NV (chuẩn hoá): gõ đúng tên → tìm tên, không hỏi đáp
   late final Map<int, int> _monthIx; // tháng (6..12) → vị trí trong ml
+  // Trưng bày: tên CT, lượt đăng ký [mã KH, tên KH, NV, chỉ số CT, mức ĐK, số bộ ảnh, thứ VT], từ khoá → CT
+  List<String> _tbProgs = const [];
+  List<List> _tbRows = const [];
+  final List<MapEntry<String, List<String>>> _tbKw = [];
   bool ok = false;
 
   /// Kết quả tách câu hỏi lần gần nhất (để bộ kiểm tra tự động soi; app không dùng).
@@ -130,6 +134,15 @@ class QaEngine {
       final c = b.key.length.compareTo(a.key.length);
       return c != 0 ? c : pri(a.value).compareTo(pri(b.value));
     });
+    final tb = qa['tb'];
+    if (tb is Map && tb['r'] is List) {
+      _tbProgs = [for (final x in tb['p'] as List) '$x'];
+      _tbRows = [for (final x in tb['r'] as List) x as List];
+      ((tb['kw'] as Map?) ?? const {}).forEach((k, v) {
+        _tbKw.add(MapEntry(qaNorm('$k'), [for (final x in v as List) qaNorm('$x')]));
+      });
+      _tbKw.sort((a, b) => b.key.length.compareTo(a.key.length));
+    }
     ok = grp.isNotEmpty;
   }
 
@@ -223,7 +236,8 @@ class QaEngine {
       'left': t.replaceAll('|', ' ').replaceAll(RegExp(r'\s+'), ' ').trim(),
     };
     const metricKeys = {'ds', 'ct', 'pct', 'od', 'kh', 'chua', 'rot', 'top', 'bot', 'cmp', 'cur', 'prev', 'ngay',
-      'by_nv', 'by_kh', 'by_br', 'by_cat', 'by_grp', 'by_m'};
+      'by_nv', 'by_kh', 'by_br', 'by_cat', 'by_grp', 'by_m', 'tb', 'tb_dk', 'tb_chup', 'tb_chua', 'tb_6', 'tb_lt6',
+      'by_ct', 'by_muc'};
     final hasIntent = keys.any(metricKeys.contains) || prods.isNotEmpty || months.isNotEmpty || topN != null;
     if (!hasIntent) return null; // chỉ gõ tên NV / Mã KH / tên KH → tìm kiếm thường
     // có ý hỏi rõ (chỉ số, kỳ, xếp hạng…) hay chỉ là tên SP / tên NV lẫn trong tên KH ("Cà Phê Cô Loan")
@@ -241,6 +255,10 @@ class QaEngine {
     if (prods.isEmpty && months.isEmpty && topN == null &&
         keys.difference({'by_kh', 'by_nv', 'team'}).isEmpty) {
       return null;
+    }
+    const tbKeys = {'tb', 'tb_dk', 'tb_chup', 'tb_chua', 'tb_6', 'tb_lt6'};
+    if (keys.any(tbKeys.contains) && _tbRows.isNotEmpty) {
+      return _display(keys, nvSet, khCode, qaNorm(q), topN);
     }
     return _run(_Q(
       keys: keys,
@@ -381,6 +399,210 @@ class QaEngine {
     } else {
       items.addAll(_cube(metric, q, gset, by, series, a, b, desc, limit, k.contains('top') || k.contains('bot')));
     }
+    for (final n in notes) {
+      items.add(_p('⚠ $n'));
+    }
+    return QaAnswer(items);
+  }
+
+  // ---- Trưng bày (như Báo cáo Trưng bày) ----
+  QaAnswer _display(Set<String> keys, Set<String> nvs, String? kh, String whole, int? topN) {
+    final k = {...keys};
+    final notes = <String>[];
+    // chương trình: từ khoá trong câu → CT có tên chứa cụm tương ứng; nhiều từ khoá → CT khớp tất cả
+    final pn = [for (final p in _tbProgs) ' ${qaNorm(p)} '];
+    var t = ' $whole ';
+    final sets = <Set<int>>[];
+    final hit = <String>[];
+    for (final kw in _tbKw) {
+      if (!t.contains(' ${kw.key} ')) continue;
+      t = t.replaceFirst(' ${kw.key} ', ' | ');
+      hit.add(kw.key);
+      sets.add({
+        for (var i = 0; i < pn.length; i++)
+          if (kw.value.any((v) => pn[i].contains(' $v '))) i
+      });
+    }
+    if (hit.any((h) => h.contains('khach') || h.split(' ').contains('kh'))) k.remove('by_kh');
+    Set<int>? sel;
+    if (sets.isNotEmpty) {
+      sel = sets.reduce((a, b) => a.intersection(b));
+      if (sel.isEmpty) {
+        sel = sets.reduce((a, b) => a.union(b));
+        if (sel.isNotEmpty) notes.add('Không có CT khớp đủ các từ "${hit.join(', ')}" → lấy CT khớp 1 trong các từ.');
+      }
+      if (sel.isEmpty) {
+        notes.add('Không có CT trưng bày nào khớp "${hit.join(', ')}" → tính tất cả CT.');
+        sel = null;
+      }
+    }
+    final rows = [
+      for (final r in _tbRows)
+        if ((nvs.isEmpty || nvs.contains('${r[2]}')) &&
+            (kh == null || '${r[0]}' == kh) &&
+            (sel == null || sel.contains(r[3] as int)))
+          r
+    ];
+    int anh(List r) => (r[5] as num).toInt();
+    final ctLab = sel == null
+        ? 'tất cả CT'
+        : (sel.length <= 3 ? [for (final i in sel) _tbProgs[i]].join(' + ') : '${sel.length} CT');
+    String? by;
+    if (k.contains('by_ct')) {
+      by = 'ct';
+    } else if (k.contains('by_muc')) {
+      by = 'muc';
+    } else if (k.contains('by_nv')) {
+      by = 'nv';
+    } else if (k.contains('by_kh')) {
+      by = 'kh';
+    }
+    // danh sách KH: chưa chụp / chưa đủ 6 bộ (trừ khi hỏi theo NV / CT / mức) hoặc hỏi "KH nào"
+    final listMode = by == 'kh' || (by == null && (k.contains('tb_chua') || k.contains('tb_lt6')));
+    final what = k.contains('tb_chua')
+        ? 'chưa chụp ảnh'
+        : k.contains('tb_lt6')
+            ? 'chưa đủ 6 bộ ảnh'
+            : k.contains('tb_6')
+                ? 'đủ ≥ 6 bộ ảnh'
+                : k.contains('tb_chup')
+                    ? 'đã chụp ảnh'
+                    : '';
+    final und = [
+      'Trưng bày',
+      if (what.isNotEmpty) 'CH $what',
+      ctLab,
+      if (nvs.isNotEmpty) 'NV ${nvs.join(', ')}',
+      if (kh != null) 'KH $kh',
+      listMode
+          ? 'danh sách KH'
+          : const {'ct': 'theo chương trình', 'muc': 'theo mức ĐK', 'nv': 'theo NV'}[by ?? 'nv']!,
+      if (k.contains('top') || k.contains('bot') || topN != null)
+        '${k.contains('bot') ? 'thấp → cao' : 'cao → thấp'}${topN != null ? ' (top $topN)' : ''}',
+    ].join(' · ');
+    final items = <Map<String, dynamic>>[
+      {
+        't': 'h',
+        'lv': 4,
+        'r': [
+          {'x': '🤖 $und'}
+        ]
+      }
+    ];
+    if (listMode) {
+      bool keep(List r) => k.contains('tb_chua')
+          ? anh(r) < 1
+          : k.contains('tb_lt6')
+              ? anh(r) < 6
+              : k.contains('tb_6')
+                  ? anh(r) >= 6
+                  : k.contains('tb_chup')
+                      ? anh(r) >= 1
+                      : true;
+      final ls = rows.where(keep).toList()
+        ..sort((a, b) {
+          final c = '${a[2]}'.compareTo('${b[2]}');
+          return c != 0 ? c : anh(a).compareTo(anh(b));
+        });
+      final lim = topN ?? 200;
+      items.add(_p('${ls.length} lượt CH${what.isEmpty ? ' đăng ký' : ' $what'} / ${rows.length} lượt đăng ký'
+          '${ls.length > lim ? ' · hiện $lim' : ''}.'));
+      if (ls.isNotEmpty) {
+        items.add({
+          't': 'tbl',
+          'h': [
+            [_hc('#'), _hc('Mã KH'), _hc('Tên KH'), _hc('NV'), _hc('Chương trình'), _hc('Mức ĐK'), _hc('Số bộ ảnh'),
+              _hc('Thứ VT')]
+          ],
+          'b': [
+            for (var i = 0; i < ls.length && i < lim; i++)
+              [
+                _cc('${i + 1}', al: 'c'),
+                _cc('${ls[i][0]}'),
+                _cc('${ls[i][1]}', al: 'l'),
+                _cc('${ls[i][2]}', al: 'l'),
+                _cc(_tbProgs[ls[i][3] as int], al: 'l'),
+                _cc('${ls[i][4]}'),
+                _cc('${anh(ls[i])}', b: true, fg: anh(ls[i]) >= 6 ? '#38a169' : (anh(ls[i]) < 1 ? '#e53e3e' : null)),
+                _cc('${ls[i][6]}'),
+              ]
+          ],
+          'fz': 3,
+        });
+      }
+    } else {
+      String keyOf(List r) => switch (by) {
+            'ct' => _tbProgs[r[3] as int],
+            'muc' => '${r[4]}'.isEmpty ? '(trống)' : '${r[4]}',
+            _ => '${r[2]}',
+          };
+      final agg = <String, List<int>>{}; // [ĐK, đã chụp, >= 6]
+      for (final r in rows) {
+        final e = agg.putIfAbsent(keyOf(r), () => [0, 0, 0]);
+        e[0]++;
+        if (anh(r) >= 1) e[1]++;
+        if (anh(r) >= 6) e[2]++;
+      }
+      double pc(int a, int b) => b > 0 ? a / b * 100 : 0;
+      final keysL = agg.keys.toList();
+      final ranked = k.contains('top') || k.contains('bot');
+      double sortV(List<int> e) => k.contains('tb_6') || k.contains('tb_lt6')
+          ? pc(e[2], e[0])
+          : (k.contains('tb_dk') && !k.contains('tb_chup') && !k.contains('tb_chua') ? e[0].toDouble() : pc(e[1], e[0]));
+      keysL.sort((a, b) {
+        final va = sortV(agg[a]!), vb = sortV(agg[b]!);
+        // mặc định như báo cáo: % chưa chụp cao trước (= % đã chụp thấp trước); "top" → cao trước
+        final desc = ranked ? !k.contains('bot') : (k.contains('tb_dk') && !k.contains('tb_chup') && !k.contains('tb_chua'));
+        final c = desc ? vb.compareTo(va) : va.compareTo(vb);
+        return c != 0 ? c : agg[b]![0].compareTo(agg[a]![0]);
+      });
+      final show = keysL.take(topN ?? 1000).toList();
+      List<Map<String, dynamic>> row(String no, String key, List<int> e) => [
+            _cc(no, al: 'c'),
+            _cc(key, al: 'l', b: true),
+            _cc('${e[0]}', b: true),
+            _cc('${e[1]}'),
+            _cc(_pctS(pc(e[1], e[0])), b: true, bg: _bg(e[1], e[0])),
+            _cc('${e[0] - e[1]}', fg: e[0] - e[1] > 0 ? '#e53e3e' : null),
+            _cc(_pctS(pc(e[0] - e[1], e[0]))),
+            _cc('${e[2]}'),
+            _cc(_pctS(pc(e[2], e[0])), b: true, bg: _bg(e[2], e[0])),
+          ];
+      final body = [for (var i = 0; i < show.length; i++) row('${i + 1}', show[i], agg[show[i]]!)];
+      if (keysL.length > 1) {
+        final tot = [0, 0, 0];
+        for (final e in agg.values) {
+          for (var j = 0; j < 3; j++) {
+            tot[j] += e[j];
+          }
+        }
+        body.add(row('', 'TỔNG', tot));
+      }
+      if (body.isEmpty) {
+        items.add(_p('Không có CH đăng ký trưng bày phù hợp.'));
+      } else {
+        items.add({
+          't': 'tbl',
+          'h': [
+            [
+              _hc('#'),
+              _hc(by == 'ct' ? 'Chương trình' : (by == 'muc' ? 'Mức ĐK' : 'Tên NV')),
+              _hc('CH ĐK'),
+              _hc('Đã chụp'),
+              _hc('% Đã chụp'),
+              _hc('Chưa chụp'),
+              _hc('% Chưa chụp'),
+              _hc('≥ 6 bộ ảnh'),
+              _hc('% ≥ 6 bộ'),
+            ]
+          ],
+          'b': body,
+          'fz': 2,
+        });
+      }
+    }
+    items.add(_p('Nguồn: Báo cáo Trưng bày (file kết quả CH tham gia CT). Đếm theo lượt đăng ký (KH × CT); '
+        'đã chụp = ≥ 1 bộ ảnh.', cap: true));
     for (final n in notes) {
       items.add(_p('⚠ $n'));
     }
