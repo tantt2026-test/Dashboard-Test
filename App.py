@@ -17333,6 +17333,20 @@ class _CsnHV:
 # CTKM Tặng Lịch Tết 2027 (CV 558 – 041226): KH trong DS, 1 ĐH ≥ 1tr (MSC Food trừ Meat + Bev) → 1 bộ lịch, tối đa 1/KH
 LICH_TET_CFG = {'start': date(2026, 12, 8), 'end': date(2026, 12, 22), 'min_dh': 1_000_000, 'mt_kh': 10_000_000,
                 'excl_sub': ('processed meats', 'beer')}
+# DS 103 KH NPP Minh Phát Thành được tặng lịch (DSKH CT TRI AN LICH TET MCH 2027_0611 FINAL) — chỉ mã KH;
+# team lọc theo MCP (Tân 15 · Vy 34 · còn lại team khác). File 'lịch tết' trong thư mục data tháng (nếu có) được ưu tiên.
+LICH_TET_KH = frozenset([
+    '2628', '2885', '3088', '3136', '3265', '3303', '3354', '3362', '3437', '3492', '3539', '3561', '3586',
+    '3605', '3709', '3723', '3801', '3821', '3857', '3870', '3893', '3898', '4007', '4053', '4054', '4070',
+    '4118', '4147', '4185', '4218', '4225', '4417', '4513', '4688', '4802', '4883', '5042', '5087', '5090',
+    '5183', '5188', '5264', '5373', '339896', '500106', '501041', '506699', '2008306', '2008361', '2008362',
+    '2035477', '2078250', '2100336', '2107714', '2147807', '2153781', '2153803', '2159029', '2203542',
+    '2225075', '2254117', '2274656', '2306780', '2332796', '2344002', '2357406', '2358446', '2430771',
+    '2430796', '2474037', '2506322', '2590954', '2697629', '2727591', '2770981', '2786107', '2791053',
+    '2816012', '2832453', '2836683', '2849087', '2860805', '2868278', '3013530', '3013534', '3035952',
+    '3035993', '3036632', '3039636', '3047218', '3062844', '3069309', '3086614', '3136356', '99924610',
+    '99934707', '99934766', '999137208', '999143586', '999157638', '999160330', '999256215', '999305122'
+])
 
 
 def _csn_lich_tet(df, mcp, rd, filter_nv=None):
@@ -17352,14 +17366,15 @@ def _csn_lich_tet(df, mcp, rd, filter_nv=None):
       if fn.lower().endswith(('.xlsx', '.xls')) and 'lich tet' in low:
         f = os.path.join(ddir, fn)
         break
-    if not f or mcp is None or mcp.empty:
-      return None
-    ds = pd.read_excel(f)
-    c_k = find_col(ds, ['Outlet', 'Outlet_code', 'Outlet Code', 'Mã KH', 'Mã CH'])
-    if not c_k:
+    if mcp is None or mcp.empty:
       return None
     norm = lambda s: s.astype(str).str.strip().str.replace(r'\.0$', '', regex=True)
-    lst = set(norm(ds[c_k]))
+    lst = set(LICH_TET_KH)
+    if f:
+      ds = pd.read_excel(f)
+      c_k = find_col(ds, ['Outlet', 'Outlet_code', 'Outlet Code', 'Mã KH', 'Mã CH'])
+      if c_k:
+        lst = set(norm(ds[c_k]))
     m = mcp
     c_nv = find_col(m, ['SM name', 'SM Name', 'Tên NVBH'])
     if c_nv and nv_selected(filter_nv):
