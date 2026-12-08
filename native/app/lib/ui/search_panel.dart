@@ -21,6 +21,8 @@ class SearchNav {
 class ReportSearch {
   static List<(String, String)> reports = const []; // (mã, tên)
   static Future<List<Map<String, dynamic>>?> Function(String code)? load;
+  /// Báo cáo [code] của ngày d/m(/y): trả (ngày thật sự lấy 'yyyy-mm-dd', items) — ngày chưa có → ngày gần nhất trước đó.
+  static Future<(String, List<Map<String, dynamic>>)?> Function(String code, int d, int m, int? y)? loadAt;
   static void Function(String code)? open;
   static final Map<String, List<Map<String, dynamic>>> cache = {};
 }
@@ -144,6 +146,12 @@ class _SearchPanelState extends State<SearchPanel> {
   Map<String, dynamic>? _selKh, _selNv;
   final _stt = stt.SpeechToText();
   bool _sttReady = false, _listening = false;
+  // Tên NV + ngày → Performance (BC Hiệu suất bán hàng) của NV đó ngày đó (user chốt 08/12/2026)
+  List<String> _pfNv = const [];
+  (int, int, int?)? _pfDay;
+  (String, List<Map<String, dynamic>>)? _pfDoc;
+  bool _pfLoading = false;
+  int _pfSeq = 0;
   String? _viLocale;
 
   late final List<Map<String, dynamic>> _kh =
@@ -297,7 +305,9 @@ class _SearchPanelState extends State<SearchPanel> {
         } catch (_) {
           _qaAns = null;
         }
-        if (_q.length >= 2) _ensureDocs();
+        _pfParse(v);
+        if (_pfNv.isNotEmpty) _qaAns = null;
+        if (_q.length >= 2 && _pfNv.isEmpty) _ensureDocs();
         // gõ đúng 1 Mã KH → mở luôn
         final exact = _kh.where((k) => fold('${k['c']}') == _q).toList();
         if (_q.isNotEmpty && exact.length == 1) _selKh = exact.first;
@@ -306,6 +316,149 @@ class _SearchPanelState extends State<SearchPanel> {
       });
     });
   }
+
+  static final _reDate = RegExp(r'(?<!\d)(\d{1,2})\s*[/\-.]\s*(\d{1,2})(?:\s*[/\-.]\s*(\d{2,4}))?(?!\d)');
+  static const _pfStop = {'ngay', 'hom', 'performance', 'perf', 'hieu', 'suat', 'cua', 'nv', 'nhan', 'vien',
+    'ket', 'qua', 'bao', 'cao', 'kpi', 'xem', 'cho', 'tao', 'toi', 'cac'};
+
+  /// "Trần Minh Thành 08/12", "Thành 8/12", "hiệu suất Thơm ngày 7/12/2026" → NV + ngày.
+  void _pfParse(String raw) {
+    final m = _reDate.firstMatch(raw);
+    var nvs = <String>[];
+    (int, int, int?)? day;
+    if (m != null) {
+      final d = int.parse(m.group(1)!), mo = int.parse(m.group(2)!);
+      var y = m.group(3) == null ? null : int.parse(m.group(3)!);
+      if (y != null && y < 100) y += 2000;
+      final rest = ('${raw.substring(0, m.start)} ${raw.substring(m.end)}')
+          .toLowerCase()
+          .replaceAll(RegExp(r'chỉ số|chi so'), ' ');
+      final ws = [
+        for (final w in rest.split(RegExp(r'[^\p{L}\p{N}]+', unicode: true)))
+          if (w.isNotEmpty && !_pfStop.contains(fold(w))) w
+      ];
+      if (d >= 1 && d <= 31 && mo >= 1 && mo <= 12 && ws.isNotEmpty) {
+        final names = <String>{for (final n in _nv) '${n['n']}'};
+        // khớp có dấu trước ("Thành" ≠ "Thanh"), không ra thì khớp bỏ dấu
+        for (final acc in [true, false]) {
+          String nz(String x) => acc ? ' ${x.toLowerCase()}' : ' ${fold(x)}';
+          nvs = [
+            for (final n in names)
+              if (ws.every((w) => nz(n).contains(' ${acc ? w : fold(w)}'))) n
+          ];
+          if (nvs.isNotEmpty) break;
+        }
+        if (nvs.isNotEmpty) day = (d, mo, y);
+      }
+    }
+    final same = day != null && _pfDay != null && day == _pfDay;
+    _pfNv = nvs.take(4).toList();
+    if (day == null) {
+      _pfDay = null;
+      _pfDoc = null;
+      _pfLoading = false;
+      return;
+    }
+    if (same && (_pfDoc != null || _pfLoading)) return;
+    _pfDay = day;
+    _pfDoc = null;
+    final f = ReportSearch.loadAt;
+    if (f == null) return;
+    _pfLoading = true;
+    final seq = ++_pfSeq;
+    f('PERFORMANCE', day.$1, day.$2, day.$3).then((r) {
+      if (!mounted || seq != _pfSeq) return;
+      setState(() {
+        _pfDoc = r;
+        _pfLoading = false;
+      });
+    });
+  }
+
+  /// Phần của 1 NV trong BC Hiệu suất bán hàng: thẻ ngày + luỹ kế tháng (mục thu gọn 👤 NV) + dòng NV ở các bảng.
+  List<Map<String, dynamic>> _pfItems(List<Map<String, dynamic>> items, String name) {
+    final head = <Map<String, dynamic>>[], tbls = <Map<String, dynamic>>[];
+    Map<String, dynamic>? title;
+    for (final it in items) {
+      final t = it['t'];
+      if (t == 'h') {
+        final tx = [for (final r in (it['r'] as List? ?? const [])) '${(r as Map)['x'] ?? ''}'].join();
+        title = tx.toUpperCase().startsWith('BÁO CÁO') ? null : it;
+      } else if (t == 'tbl') {
+        final rows = [
+          for (final r in (it['b'] as List? ?? const []))
+            if ((r as List).any((c) => '${(c as Map)['x'] ?? ''}'.trim() == name)) r
+        ];
+        if (rows.isNotEmpty) {
+          if (title != null) tbls.add(title);
+          tbls.add({...it, 'b': rows});
+        }
+      } else if (t == 'exp' && '${it['title'] ?? ''}'.contains(name)) {
+        for (final c in (it['ch'] as List? ?? const [])) {
+          if ((c as Map)['t'] != 'filters') head.add(c.cast<String, dynamic>());
+        }
+      }
+    }
+    return [...head, ...tbls];
+  }
+
+  List<Widget> _pfView() {
+    final d = _pfDay!;
+    final want = '${d.$1.toString().padLeft(2, '0')}/${d.$2.toString().padLeft(2, '0')}';
+    final out = <Widget>[];
+    if (_pfLoading) {
+      out.add(Padding(
+        padding: const EdgeInsets.symmetric(vertical: 10),
+        child: Text('⏳ Đang tải Performance ngày $want…', style: TextStyle(color: mutedText(context))),
+      ));
+      return out;
+    }
+    final doc = _pfDoc;
+    if (doc == null) {
+      out.add(_note('Chưa có báo cáo Hiệu suất bán hàng ngày $want (tháng đó chưa xuất / mất mạng).'));
+      return out;
+    }
+    final used = doc.$1.split('-');
+    final usedLab = used.length == 3 ? '${used[2]}/${used[1]}' : doc.$1;
+    if (usedLab != want) {
+      out.add(_note('Chưa có số ngày $want → hiện ngày gần nhất có data: $usedLab.'));
+    }
+    for (final n in _pfNv) {
+      final its = _pfItems(doc.$2, n);
+      out.add(Card(
+        margin: const EdgeInsets.symmetric(vertical: 5),
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(10, 4, 10, 8),
+          child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+            InkWell(
+              onTap: () => ReportSearch.open?.call('PERFORMANCE'),
+              child: Padding(
+                padding: const EdgeInsets.symmetric(vertical: 6),
+                child: Row(children: [
+                  const Icon(Icons.insights, size: 18, color: Brand.blue),
+                  const SizedBox(width: 6),
+                  Expanded(
+                      child: Text('PERFORMANCE · $n · ngày $usedLab',
+                          style: const TextStyle(fontWeight: FontWeight.w800, color: Brand.blue))),
+                  const Text('Mở BC ›', style: TextStyle(color: Brand.blue, fontSize: 12.5)),
+                ]),
+              ),
+            ),
+            if (its.isEmpty)
+              const Text('NV không có số liệu trong báo cáo ngày này.')
+            else
+              ReportItems(items: its, wide: widget.wide),
+          ]),
+        ),
+      ));
+    }
+    return out;
+  }
+
+  Widget _note(String t) => Padding(
+        padding: const EdgeInsets.symmetric(vertical: 6),
+        child: Text(t, style: TextStyle(fontSize: 12.5, color: mutedText(context), fontWeight: FontWeight.w600)),
+      );
 
   List<int> _match(List<String> keys) {
     if (_q.isEmpty) return const [];
@@ -363,10 +516,13 @@ class _SearchPanelState extends State<SearchPanel> {
         'Gõ từ khoá bất kỳ (vd "hội viên", "trưng bày", "nhóm G") → dò tên + nội dung mọi báo cáo trong app.\n'
         'Tìm theo Mã KH / Tên KH → NV phụ trách, THDS các tháng, ngành hàng – nhãn hàng, đề xuất hàng chưa mua.\n'
         'Tìm theo Tên NV → THDS so Chỉ tiêu DS từng tháng, theo ngành hàng, nhãn hàng.\n'
+        'Tên NV + ngày (vd "Thành 7/12") → chỉ số Performance (Hiệu suất bán hàng) của NV ngày đó.\n'
         '${_kh.length} KH · ${_nv.length} NV · THDS ${_ml.join(', ')} · số liệu tới ${widget.data['asof'] ?? ''}',
         style: TextStyle(fontSize: 12.5, color: mutedText(context)),
       ));
       if (_qa.ok) children.add(_examples('Hoặc hỏi số liệu, ví dụ:'));
+    } else if (_pfNv.isNotEmpty && _pfDay != null) {
+      children.addAll(_pfView());
     } else {
       final nvHit = _match(_nvKey);
       final khHit = _match(_khKey);

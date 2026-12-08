@@ -17,7 +17,7 @@ import 'turnover_page.dart';
 /// Khung app: danh sách 18 báo cáo tab KPI (menu trượt trên điện thoại,
 /// thanh bên cố định trên Mac / màn hình rộng).
 /// Hiện ở cuối menu để biết đang dùng bản nào (tăng mỗi lần build bản mới).
-const appVersion = '1.7.51';
+const appVersion = '1.7.52';
 
 /// Icon theo từng chương trình thưởng SUP (thay ổ khoá 🔒) — áp ngay cả khi manifest GitHub còn tên cũ.
 const _supIcons = {
@@ -555,6 +555,29 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
               if (ReportSearch.cache.length > 120) ReportSearch.cache.clear();
               ReportSearch.cache[key] = items;
               return items;
+            } catch (_) {
+              return null;
+            }
+          };
+    ReportSearch.loadAt = idxNow == null
+        ? null
+        : (code, d, m, y) async {
+            final yy = y ?? (m > idxNow.month ? idxNow.year - 1 : idxNow.year);
+            final mk = 'Thang${m.toString().padLeft(2, '0')}';
+            try {
+              final idx = mk == idxNow.monthKey ? idxNow : (await widget.repo.kpiIndex(mk)).value;
+              if (idx.year != yy || idx.dates.isEmpty) return null;
+              final want = '$yy-${m.toString().padLeft(2, '0')}-${d.toString().padLeft(2, '0')}';
+              final ds = [...idx.dates]..sort();
+              final le = ds.where((x) => x.compareTo(want) <= 0).toList();
+              final used = ds.contains(want) ? want : (le.isNotEmpty ? le.last : ds.first);
+              final key = '${idx.monthKey}|${ReportRepository.team}|${_manifest?.generatedAt}|$code|$used';
+              final hit = ReportSearch.cache[key];
+              if (hit != null) return (used, hit);
+              final items = await widget.repo.kpiDocPublished(idx, code, used);
+              if (ReportSearch.cache.length > 120) ReportSearch.cache.clear();
+              ReportSearch.cache[key] = items;
+              return (used, items);
             } catch (_) {
               return null;
             }
