@@ -17612,7 +17612,11 @@ def chi_so_ngay_text(res, ss_name):
 
   def day(r):
     k = r['kind']
-    return f"- Ngày: MTN {_csn_fmt(r['MTN'], k)} / CTN {_csn_fmt(r['CTN'], k)}"
+    if r.get('THN') is None:  # sáng sớm, ngày BC chưa có đơn → chỉ mục tiêu
+      return f"- Ngày: MTN {_csn_fmt(r['MTN'], k)} / CTN {_csn_fmt(r['CTN'], k)}"
+    # đã có data ngày T → thêm THN + %TH MTN (như bản chữ cũ)
+    return (f"- Ngày: THN {_csn_fmt(r['THN'], k)} / MTN {_csn_fmt(r['MTN'], k)} / CTN {_csn_fmt(r['CTN'], k)}"
+            f" / %TH MTN {_csn_pct_day(r, 0) or '–'}")
 
   def mon(r, pct=True):
     k = r['kind']
