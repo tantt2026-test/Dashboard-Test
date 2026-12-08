@@ -24382,6 +24382,9 @@ def render_hs_daily_metric_cards(df_perf, report_date, lppc_moc=4.3, aso_off=Non
   """
   if df_perf is None or df_perf.empty:
     return ''
+  # cột LPPC của bảng Hiệu suất đã đổi tên 'LPPC OFF' → 'LPPC Total' (08/12/2026: thẻ LPPC ra 0)
+  if 'LPPC OFF' not in df_perf.columns and 'LPPC Total' in df_perf.columns:
+    df_perf = df_perf.assign(**{'LPPC OFF': df_perf['LPPC Total']})
   tot = df_perf.iloc[-1]
   body = df_perf.iloc[:-1]
   _names = body['Tên NVBH'].astype(str).str.strip() if 'Tên NVBH' in body.columns else pd.Series(dtype=str)
@@ -28749,6 +28752,9 @@ if _nav == '📊 BÁO CÁO KPI':
         try:
           import plotly.graph_objects as go
           tot = df_perf.iloc[-1] if df_perf is not None and not df_perf.empty else None
+          if tot is not None and 'LPPC OFF' not in tot.index and 'LPPC Total' in tot.index:
+            tot = tot.copy()
+            tot['LPPC OFF'] = tot['LPPC Total']
           if tot is not None:
             # (label, %col, TH_col, CT_col) — text cột = TH/CT
             chart_items = [

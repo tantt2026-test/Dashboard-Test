@@ -149,7 +149,8 @@ class _SearchPanelState extends State<SearchPanel> {
   // Tên NV + ngày → Performance (BC Hiệu suất bán hàng) của NV đó ngày đó (user chốt 08/12/2026)
   List<String> _pfNv = const [];
   (int, int, int?)? _pfDay;
-  (String, List<Map<String, dynamic>>)? _pfDoc;
+  (String, List<Map<String, dynamic>>)? _pfDoc, _pfDisp, _pfCat;
+  final Map<String, Future<List<Map<String, dynamic>>?>> _futs = {};
   bool _pfLoading = false;
   int _pfSeq = 0;
   String? _viLocale;
@@ -362,14 +363,22 @@ class _SearchPanelState extends State<SearchPanel> {
     if (same && (_pfDoc != null || _pfLoading)) return;
     _pfDay = day;
     _pfDoc = null;
+    _pfDisp = null;
+    _pfCat = null;
     final f = ReportSearch.loadAt;
     if (f == null) return;
     _pfLoading = true;
     final seq = ++_pfSeq;
-    f('PERFORMANCE', day.$1, day.$2, day.$3).then((r) {
+    Future.wait([
+      f('PERFORMANCE', day.$1, day.$2, day.$3),
+      f('DISPLAY', day.$1, day.$2, day.$3).catchError((_) => null),
+      f('PERF_CAT', day.$1, day.$2, day.$3).catchError((_) => null),
+    ]).then((r) {
       if (!mounted || seq != _pfSeq) return;
       setState(() {
-        _pfDoc = r;
+        _pfDoc = r[0];
+        _pfDisp = r[1];
+        _pfCat = r[2];
         _pfLoading = false;
       });
     });
@@ -400,6 +409,115 @@ class _SearchPanelState extends State<SearchPanel> {
       }
     }
     return [...head, ...tbls];
+  }
+
+  /// Bảng "TỔNG HỢP PERFORMANCE THEO NHÂN VIÊN" (BC 16. Performance) xoay dọc cho 1 NV:
+  /// Ngành hàng | Target | Sell out | % MTD (+ GAP tiến độ khi biết % timegone [tg]). Đơn vị triệu đồng.
+  List<Map<String, dynamic>> _perfCatItems(List<Map<String, dynamic>> items, String name, String lab, {num? tg}) {
+    String x(Object? c) => '${(c as Map?)?['x'] ?? ''}'.trim();
+    num n(String v) => num.tryParse(v.replaceAll('.', '').replaceAll(',', '.').replaceAll('%', '')) ?? 0;
+    for (final t in items) {
+      if (t['t'] != 'tbl') continue;
+      final h = (t['h'] as List? ?? const []).cast<List>();
+      if (h.length < 2) continue;
+      final top = [for (final c in h[0]) x(c)];
+      final sub = [for (final c in h[1]) x(c)];
+      if (!top.contains('TÊN NVBH') || !sub.contains('SELL OUT')) continue;
+      final row = [
+        for (final r in (t['b'] as List? ?? const []))
+          if ((r as List).any((c) => x(c) == name)) [for (final c in r) x(c)]
+      ];
+      if (row.isEmpty) return const [];
+      final r = row.first;
+      final cats = top.skip(2).toList();
+      final body = <List<Map<String, dynamic>>>[];
+      for (var i = 0; i < cats.length; i++) {
+        final b = 2 + i * 3;
+        if (b + 2 >= r.length) break;
+        final tot = i == cats.length - 1;
+        final tv = n(r[b]), sv = n(r[b + 1]);
+        final pct = tv > 0 ? sv / tv * 100 : 0;
+        final gap = tg == null ? 0 : tv * tg / 100 - sv;
+        body.add([
+          _c(tot ? 'TỔNG' : cats[i], al: 'l', b: true),
+          _c(r[b], b: tot),
+          _c(r[b + 1], b: true),
+          _c(r[b + 2], b: true, bg: tv > 0 ? _stdBg(tg == null ? pct : pct / (tg > 0 ? tg : 100) * 100) : null),
+          if (tg != null) _c(gap > 0.05 ? gap.toStringAsFixed(1).replaceAll('.', ',') : '✓ đạt', b: gap <= 0.05),
+        ]);
+      }
+      return [
+        _title('📊 TỔNG HỢP TIẾN ĐỘ PERFORMANCE · $name · $lab'),
+        _tbl([
+          [
+            _h('Ngành hàng'), _h('Target (Tr)'), _h('Sell out (Tr)'), _h('% MTD'),
+            if (tg != null) _h('Cần thêm để đúng tiến độ ${tg.round()}% (Tr)'),
+          ]
+        ], body),
+        _para('Nguồn: BC 16. Performance (TARGETACTUAL BY STD SKU -BY SM).', cap: true),
+      ];
+    }
+    return const [];
+  }
+
+  /// Trưng bày của 1 NV (BC Trưng bày cùng ngày): dòng tổng hợp, từng chương trình NV có CH đăng ký, chi tiết KH.
+  List<Map<String, dynamic>> _pfDispItems(List<Map<String, dynamic>> items, String name, String day) {
+    final tbls = [for (final it in items) if (it['t'] == 'tbl') it];
+    String x(Object? c) => '${(c as Map?)?['x'] ?? ''}'.trim();
+    List<List> rowsOf(Map it) => [
+          for (final r in (it['b'] as List? ?? const []))
+            if ((r as List).any((c) => x(c) == name)) r
+        ];
+    final out = <Map<String, dynamic>>[_title('🖼️ TRƯNG BÀY · $name · tới ngày $day')];
+    var any = false;
+    for (final t in tbls) {
+      final h = (t['h'] as List? ?? const []).cast<List>();
+      final rows = rowsOf(t);
+      if (rows.isEmpty || h.isEmpty) continue;
+      final sub = h.length > 1 ? [for (final c in h[1]) x(c)] : const <String>[];
+      final top = [for (final c in h[0]) x(c)];
+      if (sub.where((c) => c == 'CH ĐĂNG KÝ').length > 1) {
+        // bảng theo chương trình: mỗi CT 5 cột → xoay dọc, chỉ CT NV có CH đăng ký
+        final r = [for (final c in rows.first) x(c)];
+        final prog = top.skip(2).toList();
+        final body = <List<Map<String, dynamic>>>[];
+        for (var i = 0; i < prog.length; i++) {
+          final b = 2 + i * 5;
+          if (b + 4 >= r.length) break;
+          if ((num.tryParse(r[b]) ?? 0) <= 0) continue;
+          final pct = num.tryParse(r[b + 2].replaceAll('%', '')) ?? 0;
+          body.add([
+            _c(prog[i], al: 'l', b: true),
+            _c(r[b]),
+            _c(r[b + 1], b: true),
+            _c(r[b + 2], b: true, bg: _stdBg(pct)),
+            _c(r[b + 3]),
+            _c(r[b + 4]),
+          ]);
+        }
+        if (body.isNotEmpty) {
+          out.add(_para('Theo từng chương trình (chỉ CT có CH đăng ký):'));
+          out.add(_tbl([
+            [_h('Chương trình'), _h('CH ĐK'), _h('Đã chụp'), _h('% Đã chụp'), _h('Chưa chụp'), _h('≥ 6 bộ ảnh')]
+          ], body));
+          any = true;
+        }
+      } else if (top.contains('Mã KH')) {
+        out.add({
+          't': 'exp',
+          'title': '📋 Chi tiết từng KH trưng bày của $name (${rows.length} dòng)',
+          'ch': [
+            {...t, 'b': rows}
+          ],
+        });
+        any = true;
+      } else {
+        out.add({...t, 'b': rows});
+        any = true;
+      }
+    }
+    if (!any) out.add(_para('NV không có CH đăng ký trưng bày.', cap: true));
+    return out;
   }
 
   List<Widget> _pfView() {
@@ -448,6 +566,15 @@ class _SearchPanelState extends State<SearchPanel> {
               const Text('NV không có số liệu trong báo cáo ngày này.')
             else
               ReportItems(items: its, wide: widget.wide),
+            if (_pfCat != null)
+              ReportItems(items: _perfCatItems(_pfCat!.$2, n, 'tới ngày $usedLab'), wide: widget.wide),
+            if (_pfDisp != null)
+              ReportItems(
+                  items: _pfDispItems(_pfDisp!.$2, n, () {
+                    final u = _pfDisp!.$1.split('-');
+                    return u.length == 3 ? '${u[2]}/${u[1]}' : _pfDisp!.$1;
+                  }()),
+                  wide: widget.wide),
           ]),
         ),
       ));
@@ -510,13 +637,29 @@ class _SearchPanelState extends State<SearchPanel> {
       children.add(ReportItems(items: _khItems(_selKh!), wide: widget.wide));
     } else if (_selNv != null) {
       children.add(_back());
+      final nm = '${_selNv!['n']}';
+      final ld = ReportSearch.load;
+      if (ld != null) {
+        children.add(FutureBuilder<List<Map<String, dynamic>>?>(
+          future: _futs['PERF_CAT'] ??= ld('PERF_CAT'),
+          builder: (c, snap) {
+            if (snap.connectionState != ConnectionState.done) {
+              return Text('⏳ Đang tải tổng hợp Performance…', style: TextStyle(color: mutedText(context)));
+            }
+            final its = snap.data == null
+                ? const <Map<String, dynamic>>[]
+                : _perfCatItems(snap.data!, nm, 'luỹ kế tới ${widget.data['asof'] ?? ''}', tg: _tg);
+            return its.isEmpty ? const SizedBox.shrink() : ReportItems(items: its, wide: widget.wide);
+          },
+        ));
+      }
       children.add(ReportItems(items: _nvItems(_selNv!), wide: widget.wide));
     } else if (_q.isEmpty) {
       children.add(Text(
         'Gõ từ khoá bất kỳ (vd "hội viên", "trưng bày", "nhóm G") → dò tên + nội dung mọi báo cáo trong app.\n'
         'Tìm theo Mã KH / Tên KH → NV phụ trách, THDS các tháng, ngành hàng – nhãn hàng, đề xuất hàng chưa mua.\n'
         'Tìm theo Tên NV → THDS so Chỉ tiêu DS từng tháng, theo ngành hàng, nhãn hàng.\n'
-        'Tên NV + ngày (vd "Thành 7/12") → chỉ số Performance (Hiệu suất bán hàng) của NV ngày đó.\n'
+        'Tên NV + ngày (vd "Thành 7/12") → chỉ số Performance (Hiệu suất bán hàng) + Trưng bày của NV ngày đó.\n'
         '${_kh.length} KH · ${_nv.length} NV · THDS ${_ml.join(', ')} · số liệu tới ${widget.data['asof'] ?? ''}',
         style: TextStyle(fontSize: 12.5, color: mutedText(context)),
       ));
