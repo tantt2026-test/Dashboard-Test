@@ -640,6 +640,30 @@ class _SearchPanelState extends State<SearchPanel> {
       final nm = '${_selNv!['n']}';
       final ld = ReportSearch.load;
       if (ld != null) {
+        // Luỹ kế tháng của NV (BC Hiệu suất bán hàng, mục 👤 NV): KPI / Thực đạt / Target / % đạt / Tiến độ + Combo, HV
+        children.add(FutureBuilder<List<Map<String, dynamic>>?>(
+          future: _futs['PERFORMANCE'] ??= ld('PERFORMANCE'),
+          builder: (c, snap) {
+            if (snap.connectionState != ConnectionState.done) {
+              return Text('⏳ Đang tải luỹ kế Performance…', style: TextStyle(color: mutedText(context)));
+            }
+            final ch = <Map<String, dynamic>>[];
+            for (final it in snap.data ?? const <Map<String, dynamic>>[]) {
+              if (it['t'] == 'exp' && '${it['title'] ?? ''}'.contains(nm)) {
+                var on = false;
+                for (final x in (it['ch'] as List? ?? const [])) {
+                  final m = (x as Map).cast<String, dynamic>();
+                  final tx = [for (final r in (m['r'] as List? ?? const [])) '${(r as Map)['x'] ?? ''}'].join();
+                  if (m['t'] == 'p' && fold(tx).startsWith('luy ke')) on = true;
+                  if (on) ch.add(m);
+                }
+              }
+            }
+            return ch.isEmpty
+                ? const SizedBox.shrink()
+                : ReportItems(items: [_title('📈 TIẾN ĐỘ PERFORMANCE · $nm'), ...ch], wide: widget.wide);
+          },
+        ));
         children.add(FutureBuilder<List<Map<String, dynamic>>?>(
           future: _futs['PERF_CAT'] ??= ld('PERF_CAT'),
           builder: (c, snap) {
