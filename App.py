@@ -17387,7 +17387,7 @@ def _csn_lich_tet(df, mcp, rd, filter_nv=None):
     thu = str(rd.weekday() + 2) if rd.weekday() < 6 else '#'
     route = int(mo['t'].map(lambda v: thu in v).sum())
     th, vpo, n_dh = 0, 0.0, 0
-    thn, n_dh_day = 0.0, 0
+    thn, n_dh_day, n_kh_day = 0.0, 0, 0
     if df is not None and not df.empty and team:
       d = df
       c_st = find_col(d, ['Tình trạng đơn hàng'])
@@ -17406,6 +17406,7 @@ def _csn_lich_tet(df, mcp, rd, filter_nv=None):
       if not dd.empty:
         thn = float(pd.to_numeric(dd['Tổng tiền'], errors='coerce').fillna(0).sum())
         n_dh_day = int(dd['Mã đơn hàng'].astype(str).nunique())
+        n_kh_day = int(norm(dd['Mã CH']).nunique())
       end = min(rd, cfg['end'])
       d = d[(dt >= cfg['start']) & (dt <= end)]
       d = d[norm(d['Mã CH']).isin(team)]
@@ -17422,7 +17423,7 @@ def _csn_lich_tet(df, mcp, rd, filter_nv=None):
         n_dh = len(g)
         vpo = float(g['v'].sum()) / n_dh if n_dh else 0.0
     return {'route': route, 'mt': route * cfg['mt_kh'], 'vpo': vpo, 'n_dh': n_dh, 'th': th, 'pb': len(team),
-            'thn': thn, 'n_dh_day': n_dh_day, 'vpo_day': (thn / n_dh_day) if n_dh_day else 0.0,
+            'thn': thn, 'n_dh_day': n_dh_day, 'n_kh_day': n_kh_day, 'vpo_day': (thn / n_dh_day) if n_dh_day else 0.0,
             'start': cfg['start'], 'end': cfg['end']}
   except Exception:
     return None
@@ -17740,10 +17741,12 @@ def chi_so_ngay_text(res, ss_name):
   lt = res.get('lt')
   if lt:
     trv = lambda v: f'{v / 1e6:,.1f}'.replace(',', 'X').replace('.', ',').replace('X', '.')
+    trs = lambda v: trv(v)[:-2] if trv(v).endswith(',0') else trv(v)
     L += ['6. Lịch Tết',
-          (f"- Ngày: KH import trên tuyến {lt['route']} / MT DS {trv(lt['mt'])} tr / THN {trv(lt['thn'])} tr"
-           f" / VPO {trv(lt['vpo_day'])} tr ({lt['n_dh_day']} ĐH)" if res.get('has_day')
-           else f"- Ngày: KH import trên tuyến {lt['route']} / MT DS {trv(lt['mt'])} tr / VPO –"),
+          # user chốt 08/12/2026: THN (số KH có ĐH thoả ĐK tặng lịch trong ngày) / KH Import / DS ngày / MT DS / VPO TH/MT
+          (f"- Ngày: THN {lt['n_kh_day']} / KH Import {lt['route']} / DS Ngày {trv(lt['thn'])}tr / MT DS {trs(lt['mt'])}tr"
+           f" / VPO {trv(lt['vpo_day'])}/{trs(LICH_TET_CFG['mt_kh'])}" if res.get('has_day')
+           else f"- Ngày: KH Import {lt['route']} / MT DS {trs(lt['mt'])}tr / VPO –/{trs(LICH_TET_CFG['mt_kh'])}"),
           f"- Tháng: THCD {lt['th']} / Phân bổ {lt['pb']} / {round(lt['th'] / lt['pb'] * 100) if lt['pb'] else 0}%"]
   return '\n'.join(L)
 
