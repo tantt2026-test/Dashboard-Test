@@ -17260,6 +17260,52 @@ class _CsnHV:
     return [k for k, v in self.hv.items() if thu in v['thu']]
 
 
+def _csn_hv30_rot(df, rd, filter_nv=None):
+  """HV MBS 30Tr up rớt tháng trước (user chốt 08/12/2026): Data_Brand tháng trước, KH có
+  Chỉ tiêu nền ≥ 30tr và Mức đạt = 0 → Tổng rớt. Đã mời tham gia = KH nhóm này có ĐH (không hủy)
+  trong tháng BC tính đến hết ngày BC. Trả (đã mời, tổng rớt, nhãn tháng trước) hoặc None."""
+  try:
+    py, pm = (rd.year, rd.month - 1) if rd.month > 1 else (rd.year - 1, 12)
+    pk = next((k for k, v in MONTH_OPTIONS.items()
+               if int(v.get('year', 0) or 0) == py and int(v.get('month', 0) or 0) == pm), None)
+    if not pk:
+      return None
+    p = os.path.join('data', MONTH_OPTIONS[pk].get('folder', pk), 'Data_Brand.xlsx')
+    if not os.path.exists(p):
+      return None
+    b = pd.read_excel(p)
+    c_ma = find_col(b, ['Mã KH', 'Outlet Code'])
+    c_t = find_col(b, ['Chỉ tiêu nền'])
+    c_md = find_col(b, ['Mức đạt'])
+    if not (c_ma and c_t and c_md):
+      return None
+    c_nv = find_col(b, ['SM Name', 'Tên NVBH'])
+    if c_nv and nv_selected(filter_nv):
+      b = filter_df_by_nv(b, c_nv, filter_nv)
+    b = pd.DataFrame({
+        'ma': b[c_ma].astype(str).str.strip().str.replace(r'\.0$', '', regex=True),
+        't': pd.to_numeric(b[c_t], errors='coerce').fillna(0),
+        'md': pd.to_numeric(b[c_md], errors='coerce').fillna(0),
+    }).groupby('ma').agg(t=('t', 'max'), md=('md', 'max'))
+    grp = set(b[(b['t'] >= 30e6) & (b['md'] <= 0)].index)
+    moi = 0
+    if grp and df is not None and not df.empty:
+      d = df
+      c_st = find_col(d, ['Tình trạng đơn hàng', 'Trạng thái', 'Status'])
+      if c_st:
+        d = d[~d[c_st].astype(str).str.contains('hủy|huy|cancel', case=False, na=False)]
+      c_ma2 = find_col(d, ['Mã CH', 'Outlet Code', 'Outlet_code', 'Mã KH'])
+      c_dt = 'date' if 'date' in d.columns else find_col(d, ['Ngày', 'Order Date', 'ORDER_DATE', 'Ngày đơn'])
+      if c_ma2 and c_dt:
+        dt = pd.to_datetime(d[c_dt], errors='coerce').dt.date
+        ok = (dt >= date(rd.year, rd.month, 1)) & (dt <= rd)
+        ma = d.loc[ok, c_ma2].astype(str).str.strip().str.replace(r'\.0$', '', regex=True)
+        moi = len(grp & set(ma))
+    return moi, len(grp), f'T{pm}'
+  except Exception:
+    return None
+
+
 def build_chi_so_ngay(df, mcp, report_date, targets, filter_nv=None, df_mtn=None,
                       df_brand=None, df_combo_off=None, df_combo_on=None):
   """Các dòng Báo cáo Chỉ số ngày: list dict {grp, name, unit, kind, THN, T7, CTN, MTN, THCD, CTT, lab}.
@@ -17374,7 +17420,8 @@ def build_chi_so_ngay(df, mcp, report_date, targets, filter_nv=None, df_mtn=None
   _r['Doanh số MBS']['MTN'] = 0.75 * _r['SO Turnover']['MTN']             # 75% MTN SO Turnover
   _r['Combo OFF']['MTN'] = 0.5 * _r['Combo OFF']['CTN']
   _r['Combo ON']['MTN'] = 0.35 * _r['Combo ON']['CTN']
-  return {'rows': rows, 'has_day': has_day, 'left': left, 't7': t7}
+  return {'rows': rows, 'has_day': has_day, 'left': left, 't7': t7, 'rd': rd,
+          'hv30': _csn_hv30_rot(df, rd, filter_nv)}
 
 
 def _csn_fmt(v, kind):
@@ -17478,30 +17525,46 @@ def render_chi_so_ngay_html(res):
 
 
 def chi_so_ngay_text(res, ss_name):
-  """Báo cáo Chỉ số ngày dạng chữ (format theo biên bản — không có cột TH (T-7))."""
+  """Báo cáo Chỉ số ngày dạng chữ — mẫu "Mục tiêu chiến đấu" (user chốt 08/12/2026).
+  Trung đoàn: Tân = 10, Vy = 11. Sell out = SO Turnover (triệu đồng). MBS = Hội viên Tết."""
   rows = (res or {}).get('rows') or []
   if not rows:
     return ''
   by = {r['name']: r for r in rows}
+  rd = res.get('rd')
+  nm = str(ss_name or '')
+  base = nm.split(' — ')[0]
+  td = []
+  if 'Tân' in base:
+    td.append('10')
+  if 'Vy' in base:
+    td.append('11')
 
-  def two(r):
+  def day(r):
     k = r['kind']
-    thn = _csn_fmt(r['THN'], k) if r['THN'] is not None else '___'
-    pdy = _csn_pct_day(r, 0) or '___'  # nhận xét dạng chữ: % làm tròn, không thập phân
-    return [
-        f"Ngày: THN {thn} / MTN {_csn_fmt(r['MTN'], k)} / CTN {_csn_fmt(r['CTN'], k)} / %TH MTN {pdy}",
-        f"Tháng: THCD {_csn_fmt(r['THCD'], k)} / {r['lab']} {_csn_fmt(r['CTT'], k)} / %TH {_csn_pct_month(r, 0)}",
-    ]
-  L = [f'Tên: SS {ss_name}']
-  L += ['1. SO Turnover — triệu đồng'] + two(by['SO Turnover'])
-  L += ['2. ASO — KH'] + two(by['ASO (OFF + ON)'])
-  L += ['3. PC tổng OFF + ON'] + two(by['PC OFF + ON'])
-  L += ['4. LPPC — không tính Meat và Bia'] + two(by['LPPC'])
-  L += ['5. MBS PHỦ DÀY', '• Hội viên chưa mua hàng — KH'] + two(by['Hội viên chưa mua hàng'])
-  L += ['• Đạt cả 2 nhiệm vụ — KH'] + two(by['Đạt cả 2 nhiệm vụ'])
-  L += ['• Doanh số MBS — triệu đồng'] + two(by['Doanh số MBS'])
-  L += ['6. MBS COMBO — KH', '• Combo OFF'] + two(by['Combo OFF'])
-  L += ['• Combo ON'] + two(by['Combo ON'])
+    return f"- Ngày: MTN {_csn_fmt(r['MTN'], k)} / CTN {_csn_fmt(r['CTN'], k)}"
+
+  def mon(r, pct=True):
+    k = r['kind']
+    t = f"- Tháng: THCD {_csn_fmt(r['THCD'], k)} / CTT {_csn_fmt(r['CTT'], k)}"
+    return t + (f" / {_csn_pct_month(r, 0)}" if pct else '')
+
+  ngay = f'{rd.day}/{rd.month}' if rd else ''
+  L = ['Gửi Anh', f'Mục tiêu chiến đấu ngày {ngay}:']
+  L.append(f"Trung đoàn {' & '.join(td)}" if td else f'Trung đoàn — SS {nm}')
+  if ' — ' in nm:
+    L.append('Lọc: ' + nm.split(' — ', 1)[1])
+  for t, key in (('1. Sell out (triệu đồng)', 'SO Turnover'), ('2. ASO', 'ASO (OFF + ON)'),
+                 ('3. PC', 'PC OFF + ON')):
+    L += [t, day(by[key]), mon(by[key])]
+  L += ['4. LPPC', day(by['LPPC']), mon(by['LPPC'], pct=False)]
+  L += ['5. MBS', '* Hội viên chưa PSDS:', day(by['Hội viên chưa mua hàng']), mon(by['Hội viên chưa mua hàng'])]
+  L += ['* Doanh số MBS (triệu đồng):', day(by['Doanh số MBS']), mon(by['Doanh số MBS'])]
+  h = res.get('hv30')
+  if h:
+    L.append(f'* Hội viên MBS 30Tr up rớt {h[2]}: Đã mời tham gia T{rd.month if rd else ""} {h[0]} / Tổng rớt {h[1]}')
+  else:
+    L.append('* Hội viên MBS 30Tr up rớt tháng trước: chưa có data tháng trước')
   return '\n'.join(L)
 
 
@@ -30029,13 +30092,13 @@ if _nav == '📊 BÁO CÁO KPI':
           _ss_csn = f'{_ss_csn} — {nv_label(filter_nv)}'
         _txt_csn = chi_so_ngay_text(_csn, _ss_csn)
         _lines_csn = ''.join(
-            f'<div style="margin:0;{"font-weight:800;color:#034ea2;margin-top:4px;" if not ln.startswith(("Ngày:", "Tháng:")) else ""}">'
+            f'<div style="margin:0;{"font-weight:800;color:#034ea2;margin-top:4px;" if not ln.startswith(("- ", "Ngày:", "Tháng:")) else ""}">'
             f'{__import__("html").escape(ln)}</div>'
             for ln in _txt_csn.split('\n')
         )
         st.markdown(
             '<div class="note-box">'
-            '<div style="font-weight:800;color:#034ea2;margin-bottom:6px;font-size:13px;">📝 NHẬN XÉT — BÁO CÁO CHỈ SỐ NGÀY (DẠNG CHỮ)</div>'
+            '<div style="font-weight:800;color:#034ea2;margin-bottom:6px;font-size:13px;">📝 MỤC TIÊU CHIẾN ĐẤU NGÀY (DẠNG CHỮ)</div>'
             f'<div style="font-size:13px;line-height:1.55;">{_lines_csn}</div>'
             '</div>',
             unsafe_allow_html=True,
