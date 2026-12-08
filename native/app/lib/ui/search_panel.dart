@@ -413,7 +413,8 @@ class _SearchPanelState extends State<SearchPanel> {
 
   /// Bảng "TỔNG HỢP PERFORMANCE THEO NHÂN VIÊN" (BC 16. Performance) xoay dọc cho 1 NV:
   /// Ngành hàng | Target | Sell out | % MTD (+ GAP tiến độ khi biết % timegone [tg]). Đơn vị triệu đồng.
-  List<Map<String, dynamic>> _perfCatItems(List<Map<String, dynamic>> items, String name, String lab, {num? tg}) {
+  List<Map<String, dynamic>> _perfCatItems(List<Map<String, dynamic>> items, String name, String lab,
+      {num? tg, String no = ''}) {
     String x(Object? c) => '${(c as Map?)?['x'] ?? ''}'.trim();
     num n(String v) => num.tryParse(v.replaceAll('.', '').replaceAll(',', '.').replaceAll('%', '')) ?? 0;
     for (final t in items) {
@@ -447,7 +448,7 @@ class _SearchPanelState extends State<SearchPanel> {
         ]);
       }
       return [
-        _title('📊 TỔNG HỢP TIẾN ĐỘ PERFORMANCE · $name · $lab'),
+        _title('$no📊 TỔNG HỢP TIẾN ĐỘ PERFORMANCE THEO NGÀNH HÀNG · $name · $lab'),
         _tbl([
           [
             _h('Ngành hàng'), _h('Target (Tr)'), _h('Sell out (Tr)'), _h('% MTD'),
@@ -582,6 +583,17 @@ class _SearchPanelState extends State<SearchPanel> {
     return out;
   }
 
+  /// Tiêu đề "N. …" → "N+[by]. …"
+  Map<String, dynamic> _renum(Map<String, dynamic> h, int by) {
+    if (by == 0) return h;
+    final r = [for (final x in (h['r'] as List? ?? const [])) (x as Map).cast<String, dynamic>()];
+    if (r.isEmpty) return h;
+    final m = RegExp(r'^(\d+)\.').firstMatch('${r.first['x'] ?? ''}');
+    if (m == null) return h;
+    final tx = '${r.first['x']}';
+    return {...h, 'r': [{...r.first, 'x': '${int.parse(m.group(1)!) + by}${tx.substring(m.group(1)!.length)}'}, ...r.skip(1)]};
+  }
+
   Widget _note(String t) => Padding(
         padding: const EdgeInsets.symmetric(vertical: 6),
         child: Text(t, style: TextStyle(fontSize: 12.5, color: mutedText(context), fontWeight: FontWeight.w600)),
@@ -638,6 +650,9 @@ class _SearchPanelState extends State<SearchPanel> {
     } else if (_selNv != null) {
       children.add(_back());
       final nm = '${_selNv!['n']}';
+      final nvIts = _nvItems(_selNv!);
+      // thẻ NV + T MTD → 1. Tiến độ Performance → 2. Theo ngành hàng → các mục cũ (đánh số lại từ 3)
+      children.add(ReportItems(items: nvIts.take(1).toList(), wide: widget.wide));
       final ld = ReportSearch.load;
       if (ld != null) {
         // Luỹ kế tháng của NV (BC Hiệu suất bán hàng, mục 👤 NV): KPI / Thực đạt / Target / % đạt / Tiến độ + Combo, HV
@@ -659,9 +674,11 @@ class _SearchPanelState extends State<SearchPanel> {
                 }
               }
             }
-            return ch.isEmpty
-                ? const SizedBox.shrink()
-                : ReportItems(items: [_title('📈 TIẾN ĐỘ PERFORMANCE · $nm'), ...ch], wide: widget.wide);
+            return ReportItems(items: [
+              _title('1. 📈 TIẾN ĐỘ PERFORMANCE · $nm'),
+              if (ch.isEmpty) _para('Chưa có số liệu luỹ kế trong BC Hiệu suất bán hàng.', cap: true),
+              ...ch,
+            ], wide: widget.wide);
           },
         ));
         children.add(FutureBuilder<List<Map<String, dynamic>>?>(
@@ -672,12 +689,22 @@ class _SearchPanelState extends State<SearchPanel> {
             }
             final its = snap.data == null
                 ? const <Map<String, dynamic>>[]
-                : _perfCatItems(snap.data!, nm, 'luỹ kế tới ${widget.data['asof'] ?? ''}', tg: _tg);
-            return its.isEmpty ? const SizedBox.shrink() : ReportItems(items: its, wide: widget.wide);
+                : _perfCatItems(snap.data!, nm, 'luỹ kế tới ${widget.data['asof'] ?? ''}', tg: _tg, no: '2. ');
+            return ReportItems(
+                items: its.isNotEmpty
+                    ? its
+                    : [
+                        _title('2. 📊 TỔNG HỢP TIẾN ĐỘ PERFORMANCE THEO NGÀNH HÀNG · $nm'),
+                        _para('Chưa có số liệu trong BC Performance.', cap: true),
+                      ],
+                wide: widget.wide);
           },
         ));
       }
-      children.add(ReportItems(items: _nvItems(_selNv!), wide: widget.wide));
+      children.add(ReportItems(items: [
+        for (final it in nvIts.skip(1))
+          if (it['t'] == 'h') _renum(it, ReportSearch.load != null ? 2 : 0) else it
+      ], wide: widget.wide));
     } else if (_q.isEmpty) {
       children.add(Text(
         'Gõ từ khoá bất kỳ (vd "hội viên", "trưng bày", "nhóm G") → dò tên + nội dung mọi báo cáo trong app.\n'
