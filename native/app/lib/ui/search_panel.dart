@@ -462,14 +462,15 @@ class _SearchPanelState extends State<SearchPanel> {
   }
 
   /// Trưng bày của 1 NV (BC Trưng bày cùng ngày): dòng tổng hợp, từng chương trình NV có CH đăng ký, chi tiết KH.
-  List<Map<String, dynamic>> _pfDispItems(List<Map<String, dynamic>> items, String name, String day) {
+  List<Map<String, dynamic>> _pfDispItems(List<Map<String, dynamic>> items, String name, String day,
+      {String no = ''}) {
     final tbls = [for (final it in items) if (it['t'] == 'tbl') it];
     String x(Object? c) => '${(c as Map?)?['x'] ?? ''}'.trim();
     List<List> rowsOf(Map it) => [
           for (final r in (it['b'] as List? ?? const []))
             if ((r as List).any((c) => x(c) == name)) r
         ];
-    final out = <Map<String, dynamic>>[_title('🖼️ TRƯNG BÀY · $name · tới ngày $day')];
+    final out = <Map<String, dynamic>>[_title('$no🖼️ TRƯNG BÀY · $name · tới ngày $day')];
     var any = false;
     for (final t in tbls) {
       final h = (t['h'] as List? ?? const []).cast<List>();
@@ -700,10 +701,26 @@ class _SearchPanelState extends State<SearchPanel> {
                 wide: widget.wide);
           },
         ));
+        children.add(FutureBuilder<List<Map<String, dynamic>>?>(
+          future: _futs['DISPLAY'] ??= ld('DISPLAY'),
+          builder: (c, snap) {
+            if (snap.connectionState != ConnectionState.done) {
+              return Text('⏳ Đang tải trưng bày…', style: TextStyle(color: mutedText(context)));
+            }
+            return ReportItems(
+                items: snap.data == null
+                    ? [
+                        _title('3. 🖼️ TRƯNG BÀY · $nm'),
+                        _para('Chưa có số liệu trong BC Trưng bày.', cap: true),
+                      ]
+                    : _pfDispItems(snap.data!, nm, '${widget.data['asof'] ?? ''}', no: '3. '),
+                wide: widget.wide);
+          },
+        ));
       }
       children.add(ReportItems(items: [
         for (final it in nvIts.skip(1))
-          if (it['t'] == 'h') _renum(it, ReportSearch.load != null ? 2 : 0) else it
+          if (it['t'] == 'h') _renum(it, ReportSearch.load != null ? 3 : 0) else it
       ], wide: widget.wide));
     } else if (_q.isEmpty) {
       children.add(Text(
