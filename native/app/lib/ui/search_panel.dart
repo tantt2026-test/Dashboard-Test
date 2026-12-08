@@ -1018,11 +1018,69 @@ class _SearchPanelState extends State<SearchPanel> {
           ]));
     items.addAll(_khHv(k, 6));
     items.addAll(_khCombo(k, 7));
+    items.addAll(_khOrders(k, 8));
     items.add(_para(
         'THDS: data-2 (DS sau CK, đã bỏ dòng trùng) các tháng trước + RPT tháng này tới ${widget.data['asof'] ?? ''}. '
         'Nhãn hàng chỉ có ở các tháng trước (RPT không có cột nhãn hàng). Đề xuất xếp theo số KH trong team đã mua.',
         cap: true));
     return items;
+  }
+
+  // ----- Chi tiết ĐH tháng T-1 & T của 1 KH (App.py _search_orders, user chốt 08/12/2026) -----
+  List<Map<String, dynamic>> _khOrders(Map<String, dynamic> k, int no) {
+    final ml = [for (final x in (widget.data['odm'] as List? ?? const [])) '$x'];
+    if (ml.length < 2) return const [];
+    final pn = [for (final x in (widget.data['odp'] as List? ?? const [])) '$x'];
+    final ods = (k['odl'] as List? ?? const []).cast<List>();
+    String d(num v) => _fmtNum(v * 1000);
+    final out = <Map<String, dynamic>>[_title('$no. CHI TIẾT ĐƠN HÀNG ${ml[0]} & ${ml[1]}')];
+    if (ods.isEmpty) {
+      out.add(_para('KH chưa có đơn hàng nào trong ${ml[0]} và ${ml[1]} (đã bỏ đơn hủy).', cap: true));
+      return out;
+    }
+    final n = [0, 0], v = [0, 0];
+    for (final o in ods) {
+      final m = (o[0] as num).toInt();
+      n[m]++;
+      v[m] += (o[4] as num).toInt();
+    }
+    out.add(_tbl([
+      [_h('Tháng'), _h('Số ĐH'), _h('Tổng tiền (đồng)'), _h('TB / ĐH (đồng)')]
+    ], [
+      for (final m in [1, 0])
+        [
+          _c(m == 1 ? '${ml[1]} (tới ${widget.data['asof'] ?? ''})' : ml[0], b: true),
+          _c('${n[m]}', b: true),
+          _c(d(v[m]), b: true),
+          _c(n[m] > 0 ? d((v[m] / n[m]).round()) : '–'),
+        ]
+    ]));
+    out.add(_para('Bấm từng đơn để xem sản phẩm. Mới nhất ở trên, đã bỏ đơn hủy.', cap: true));
+    for (final o in ods) {
+      final lines = (o[6] as List).cast<List>();
+      out.add({
+        't': 'exp',
+        'title': '${ml[(o[0] as num).toInt()]} · ${o[1]} · ${d(o[4] as num)} đ · ${o[3]} · ${lines.length} SP · ${o[2]}',
+        'ch': [
+          _para('NV: ${o[5]}', cap: true),
+          _tbl([
+            [_h('STT'), _h('Sản phẩm'), _h('SL chẵn'), _h('SL lẻ'), _h('Tổng tiền (đồng)')]
+          ], [
+            for (var i = 0; i < lines.length; i++)
+              [
+                _c('${i + 1}'),
+                _c('${((lines[i][0] as num).toInt() < pn.length) ? pn[(lines[i][0] as num).toInt()] : ''}'
+                    '${(lines[i][4] as num) > 0 ? ' (KM)' : ''}', al: 'l', fg: (lines[i][4] as num) > 0 ? '#2f855a' : null),
+                _c('${lines[i][1]}'),
+                _c('${lines[i][2]}'),
+                _c(d(lines[i][3] as num), b: true),
+              ],
+            [_c('TỔNG', b: true), _c(''), _c(''), _c(''), _c(d(o[4] as num), b: true)],
+          ]),
+        ],
+      });
+    }
+    return out;
   }
 
   // ---------- NV ----------

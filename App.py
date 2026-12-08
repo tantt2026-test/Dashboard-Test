@@ -15878,6 +15878,69 @@ def _qa_cube(h, r, kh, months, m_ix, _k):
     return {'err': str(e)[:200]}
 
 
+def _search_orders(df_rpt, report_date):
+  """Chi tiết ĐH tháng trước + tháng này cho ô Tìm kiếm (user chốt 08/12/2026), bỏ đơn Đã hủy.
+  Trả (nhãn tháng [T11, T12], tên SP, {Mã CH: [[i tháng, 'dd/mm', mã ĐH, tình trạng, tổng (nghìn đ),
+  NV, [[i SP, SL chẵn, SL lẻ, tiền (nghìn đ), KM 0/1]]]]}) — mới nhất trước."""
+  rd = report_date.date() if hasattr(report_date, 'date') else report_date
+  py, pm = (rd.year, rd.month - 1) if rd.month > 1 else (rd.year - 1, 12)
+  parts = []
+  pk = next((k for k, v in MONTH_OPTIONS.items()
+             if int(v.get('year', 0) or 0) == py and int(v.get('month', 0) or 0) == pm), None)
+  if pk:
+    fd = os.path.join('data', MONTH_OPTIONS[pk].get('folder', pk))
+    pp = []
+    try:
+      for fn in sorted(os.listdir(fd)):
+        if _is_sales_filename(fn):
+          pp.append(_read_sales_excel(os.path.join(fd, fn)))
+    except Exception:
+      pp = []
+    if pp:
+      parts.append((0, pd.concat(pp, ignore_index=True)))
+  if df_rpt is not None and not getattr(df_rpt, 'empty', True):
+    parts.append((1, df_rpt))
+  pnames, pix, out = [], {}, {}
+  for mi, d in parts:
+    need = ['Mã đơn hàng', 'Mã CH', 'Ngày tạo đơn hàng', 'Tên sản phẩm', 'Tổng tiền']
+    if any(c not in d.columns for c in need):
+      continue
+    d = d.copy()
+    if 'Tình trạng đơn hàng' in d.columns:
+      d = d[d['Tình trạng đơn hàng'].astype(str).str.strip() != 'Đã hủy']
+    d = d.drop_duplicates(subset=[c for c in ['Mã đơn hàng', 'Mã CH', 'Mã sản phẩm', 'Tên sản phẩm',
+                                             'Ngày tạo đơn hàng', 'Tổng tiền'] if c in d.columns])
+    dt = pd.to_datetime(d['Ngày tạo đơn hàng'], dayfirst=True, errors='coerce')
+    d['_dt'] = dt
+    d = d[dt.notna()]
+    if mi == 1:
+      d = d[(d['_dt'].dt.date <= rd) & (d['_dt'].dt.month == rd.month)]
+    else:
+      d = d[(d['_dt'].dt.month == pm) & (d['_dt'].dt.year == py)]
+    d['_ma'] = d['Mã CH'].astype(str).str.strip().str.replace(r'\.0$', '', regex=True)
+    num = lambda c: pd.to_numeric(d[c], errors='coerce').fillna(0) if c in d.columns else 0
+    d['_v'], d['_c'], d['_l'] = num('Tổng tiền'), num('SL Chẵn'), num('SL lẻ')
+    d['_km'] = d['Hàng KM'].astype(str).str.strip().str.upper().eq('Y') if 'Hàng KM' in d.columns else False
+    for (ma, od), g in d.sort_values('_dt').groupby(['_ma', 'Mã đơn hàng'], sort=False):
+      lines = []
+      for nm, c, l, v, km in zip(g['Tên sản phẩm'].astype(str).str.strip(), g['_c'], g['_l'], g['_v'], g['_km']):
+        if nm not in pix:
+          pix[nm] = len(pnames)
+          pnames.append(nm)
+        lines.append([pix[nm], int(c), int(l), int(round(float(v) / 1000.0)), 1 if km else 0])
+      t0 = g['_dt'].iloc[0]
+      out.setdefault(ma, []).append([
+          mi, t0.strftime('%d/%m'), str(od), str(g['Tình trạng đơn hàng'].iloc[0]).strip()
+          if 'Tình trạng đơn hàng' in g.columns else '',
+          int(round(float(g['_v'].sum()) / 1000.0)),
+          str(g['Tên NVBH'].iloc[0]).strip() if 'Tên NVBH' in g.columns else '', lines, t0.value])
+  for ma, lst in out.items():
+    lst.sort(key=lambda x: -x[-1])
+    for x in lst:
+      x.pop()
+  return [f'T{pm}', f'T{rd.month}'], pnames, out
+
+
 def build_search_index(df_rpt, mcp_df, report_date):
   """Dữ liệu cho ô 🔍 Tìm kiếm của app: từng KH (NV phụ trách, THDS các tháng, theo ngành hàng / nhãn hàng)
   và từng NV (THDS + Chỉ tiêu DS các tháng theo logic báo cáo Performance, ngành hàng, nhãn hàng)."""
@@ -16016,6 +16079,13 @@ def build_search_index(df_rpt, mcp_df, report_date):
   # gọn JSON: số tiền theo nghìn đồng ('u': 1000), bỏ nhãn hàng = 0 (chỉ hàng KM)
   def _k(v):
     return int(round(float(v) / 1000.0))
+  try:
+    odl, odp, odk = _search_orders(df_rpt, report_date)
+  except Exception:
+    odl, odp, odk = [], [], {}
+  for it in kh:
+    if it['c'] in odk:
+      it['odl'] = odk[it['c']]
   qa = _qa_cube(h, r, kh, months, m_ix, _k)
   if isinstance(qa, dict) and 'grp' in qa:
     qa['tb'] = _qa_display(kh)
@@ -16038,7 +16108,7 @@ def build_search_index(df_rpt, mcp_df, report_date):
   return {'v': 2, 'u': 1000, 'tg': _tgp, 'ml': ml, 'rr': 'RR T6–T9', 'hvl': [hv_pl, _hv_lab],
           'hvname': get_month_cfg().get('mbs_brand_name') or 'Hội Viên',
           'capn': cap_n, 'cbp': cbp, 'cbk': ['Target', 'MTD CH', '% MTD', 'Suất MTD', 'Chỉ Tiêu DS', 'TH DS', '% DS'], 'kh': kh, 'nv': sorted(nvs.values(), key=lambda e: e['n']),
-          'br_cat': br_cat, 'pen_cat': pen_cat, 'pen_br': pen_br, 'qa': qa,
+          'br_cat': br_cat, 'pen_cat': pen_cat, 'pen_br': pen_br, 'qa': qa, 'odm': odl, 'odp': odp,
           'asof': report_date.strftime('%d/%m/%Y') if hasattr(report_date, 'strftime') else ''}
 
 
