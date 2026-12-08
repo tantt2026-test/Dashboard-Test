@@ -17394,8 +17394,15 @@ def _csn_lich_tet(df, mcp, rd, filter_nv=None):
       if c_st:
         d = d[d[c_st].astype(str).str.strip() != 'Đã hủy']
       dt = pd.to_datetime(d['date'], errors='coerce').dt.date
-      # THN = DS ngày BC của nhóm KH tặng lịch (team) · VPO = THN ÷ số ĐH ngày (user chốt 08/12/2026)
-      dd = d[(dt == rd) & norm(d['Mã CH']).isin(team)]
+      # ĐH tặng lịch = ĐH có dòng KM "Lịch đại Tết" (POSM 97KM04232) — user chốt 08/12/2026
+      nm_sp = d['Tên sản phẩm'].astype(str).str.lower() if 'Tên sản phẩm' in d.columns else pd.Series('', index=d.index)
+      ma_sp = d['Mã sản phẩm'].astype(str) if 'Mã sản phẩm' in d.columns else pd.Series('', index=d.index)
+      gift = nm_sp.str.contains('lịch đại tết|lich dai tet', regex=True) | ma_sp.str.contains('97KM04232')
+      gk = d.loc[gift & norm(d['Mã CH']).isin(team), ['Mã CH', 'Mã đơn hàng']]
+      gk = gk.assign(dt=dt[gk.index] if len(gk) else [])
+      gift_od = set(gk['Mã đơn hàng'].astype(str))
+      # THN = DS ngày BC các ĐH tặng lịch của team · VPO = THN ÷ số ĐH đó
+      dd = d[(dt == rd) & d['Mã đơn hàng'].astype(str).isin(gift_od)]
       if not dd.empty:
         thn = float(pd.to_numeric(dd['Tổng tiền'], errors='coerce').fillna(0).sum())
         n_dh_day = int(dd['Mã đơn hàng'].astype(str).nunique())
@@ -17409,6 +17416,9 @@ def _csn_lich_tet(df, mcp, rd, filter_nv=None):
                           'ok': v.where(~sub.isin(cfg['excl_sub']), 0)})
         g = o.groupby(['k', 'od']).agg(v=('v', 'sum'), ok=('ok', 'sum'))
         th = int(g[g['ok'] >= cfg['min_dh']].reset_index()['k'].nunique())
+        if gift_od:  # có dòng tặng lịch thật → THCD = số KH đã được tặng (trong thời gian CT)
+          gp = gk[(gk['dt'] >= cfg['start']) & (gk['dt'] <= end)]
+          th = int(norm(gp['Mã CH']).nunique())
         n_dh = len(g)
         vpo = float(g['v'].sum()) / n_dh if n_dh else 0.0
     return {'route': route, 'mt': route * cfg['mt_kh'], 'vpo': vpo, 'n_dh': n_dh, 'th': th, 'pb': len(team),
