@@ -17330,6 +17330,72 @@ class _CsnHV:
     return [k for k, v in self.hv.items() if thu in v['thu']]
 
 
+# CTKM Tặng Lịch Tết 2027 (CV 558 – 041226): KH trong DS, 1 ĐH ≥ 1tr (MSC Food trừ Meat + Bev) → 1 bộ lịch, tối đa 1/KH
+LICH_TET_CFG = {'start': date(2026, 12, 8), 'end': date(2026, 12, 22), 'min_dh': 1_000_000, 'mt_kh': 10_000_000,
+                'excl_sub': ('processed meats', 'beer')}
+
+
+def _csn_lich_tet(df, mcp, rd, filter_nv=None):
+  """Mục 6 Lịch Tết (user chốt 08/12/2026). DS KH = file trong thư mục data tháng có tên chứa "lịch tết"/"lich tet"
+  (cột Outlet / Mã KH), chỉ lấy KH thuộc MCP team (lọc NV nếu có).
+  Ngày: KH import trên tuyến ngày BC / MT DS = KH trên tuyến × 10tr / VPO = DS ÷ số ĐH của nhóm (từ ngày bắt đầu CT tới ngày BC).
+  Tháng: THCD = KH đã có ĐH thoả điều kiện tặng lịch / Phân bổ = số KH trong DS / %."""
+  try:
+    cfg = LICH_TET_CFG
+    if rd < cfg['start'] - timedelta(days=7) or rd.month != cfg['start'].month:
+      return None
+    import unicodedata
+    ddir = get_data_dir()
+    f = None
+    for fn in sorted(os.listdir(ddir)):
+      low = unicodedata.normalize('NFD', fn.lower()).encode('ascii', 'ignore').decode().replace('_', ' ')
+      if fn.lower().endswith(('.xlsx', '.xls')) and 'lich tet' in low:
+        f = os.path.join(ddir, fn)
+        break
+    if not f or mcp is None or mcp.empty:
+      return None
+    ds = pd.read_excel(f)
+    c_k = find_col(ds, ['Outlet', 'Outlet_code', 'Outlet Code', 'Mã KH', 'Mã CH'])
+    if not c_k:
+      return None
+    norm = lambda s: s.astype(str).str.strip().str.replace(r'\.0$', '', regex=True)
+    lst = set(norm(ds[c_k]))
+    m = mcp
+    c_nv = find_col(m, ['SM name', 'SM Name', 'Tên NVBH'])
+    if c_nv and nv_selected(filter_nv):
+      m = filter_df_by_nv(m, c_nv, filter_nv)
+    c_o = find_col(m, ['Outlet_code', 'Outlet Code', 'Mã CH'])
+    c_t = find_col(m, ['Thứ'])
+    mo = pd.DataFrame({'k': norm(m[c_o]), 't': m[c_t].astype(str) if c_t else ''}).drop_duplicates('k')
+    mo = mo[mo['k'].isin(lst)]
+    team = set(mo['k'])
+    thu = str(rd.weekday() + 2) if rd.weekday() < 6 else '#'
+    route = int(mo['t'].map(lambda v: thu in v).sum())
+    th, vpo, n_dh = 0, 0.0, 0
+    if df is not None and not df.empty and team:
+      d = df
+      c_st = find_col(d, ['Tình trạng đơn hàng'])
+      if c_st:
+        d = d[d[c_st].astype(str).str.strip() != 'Đã hủy']
+      dt = pd.to_datetime(d['date'], errors='coerce').dt.date
+      end = min(rd, cfg['end'])
+      d = d[(dt >= cfg['start']) & (dt <= end)]
+      d = d[norm(d['Mã CH']).isin(team)]
+      if not d.empty:
+        v = pd.to_numeric(d['Tổng tiền'], errors='coerce').fillna(0)
+        sub = d['Sub Division'].astype(str).str.lower() if 'Sub Division' in d.columns else pd.Series('', index=d.index)
+        o = pd.DataFrame({'k': norm(d['Mã CH']), 'od': d['Mã đơn hàng'].astype(str), 'v': v,
+                          'ok': v.where(~sub.isin(cfg['excl_sub']), 0)})
+        g = o.groupby(['k', 'od']).agg(v=('v', 'sum'), ok=('ok', 'sum'))
+        th = int(g[g['ok'] >= cfg['min_dh']].reset_index()['k'].nunique())
+        n_dh = len(g)
+        vpo = float(g['v'].sum()) / n_dh if n_dh else 0.0
+    return {'route': route, 'mt': route * cfg['mt_kh'], 'vpo': vpo, 'n_dh': n_dh, 'th': th, 'pb': len(team),
+            'start': cfg['start'], 'end': cfg['end']}
+  except Exception:
+    return None
+
+
 def _csn_hv30_rot(df, rd, filter_nv=None):
   """HV MBS 30Tr up rớt tháng trước (user chốt 08/12/2026): Data_Brand tháng trước, KH có
   Chỉ tiêu nền ≥ 30tr và Mức đạt = 0 → Tổng rớt. Đã mời tham gia = KH nhóm này có ĐH (không hủy)
@@ -17491,7 +17557,7 @@ def build_chi_so_ngay(df, mcp, report_date, targets, filter_nv=None, df_mtn=None
   _r['Combo OFF']['MTN'] = 0.5 * _r['Combo OFF']['CTN']
   _r['Combo ON']['MTN'] = 0.35 * _r['Combo ON']['CTN']
   return {'rows': rows, 'has_day': has_day, 'left': left, 't7': t7, 'rd': rd,
-          'hv30': _csn_hv30_rot(df, rd, filter_nv)}
+          'hv30': _csn_hv30_rot(df, rd, filter_nv), 'lt': _csn_lich_tet(df, mcp, rd, filter_nv)}
 
 
 def _csn_fmt(v, kind):
@@ -17639,6 +17705,12 @@ def chi_so_ngay_text(res, ss_name):
     L.append(f'* Hội viên MBS 30Tr up rớt {h[2]}: Đã mời tham gia T{rd.month if rd else ""} {h[0]} / Tổng rớt {h[1]}')
   else:
     L.append('* Hội viên MBS 30Tr up rớt tháng trước: chưa có data tháng trước')
+  lt = res.get('lt')
+  if lt:
+    trv = lambda v: f'{v / 1e6:,.1f}'.replace(',', 'X').replace('.', ',').replace('X', '.')
+    L += ['6. Lịch Tết',
+          f"- Ngày: KH import trên tuyến {lt['route']} / MT DS {trv(lt['mt'])} tr / VPO {trv(lt['vpo'])} tr",
+          f"- Tháng: THCD {lt['th']} / Phân bổ {lt['pb']} / {round(lt['th'] / lt['pb'] * 100) if lt['pb'] else 0}%"]
   return '\n'.join(L)
 
 
