@@ -4458,34 +4458,24 @@ def _gap_and_bq_day(target, mtd, remain_days, as_int=True):
 
 
 
-@st.cache_data(ttl=600)
-def _load_weekly_sales_m(month_key):
-  """Load file bán hàng lịch sử cho Weekly Preview (data-2 / WeeklyPreview_Sales)."""
-  preferred = [
-      'data-2-2.xlsx', 'data-2-2.xls',
-      'data-2.xlsx', 'data-2.xls',
-      'WeeklyPreview_Sales.xlsx', 'WeeklyPreview_Sales.xls',
-      'Weekly_Sales.xlsx', 'WEEKLY_SALES.xlsx',
-  ]
-  path = None
-  for name in preferred:
-    p = os.path.join(get_data_dir(), name)
+def _d2_find(dd):
+  """File data-2 (bán hàng lịch sử) trong 1 thư mục data tháng."""
+  for name in ('data-2-2.xlsx', 'data-2-2.xls', 'data-2.xlsx', 'data-2.xls', 'WeeklyPreview_Sales.xlsx',
+               'WeeklyPreview_Sales.xls', 'Weekly_Sales.xlsx', 'WEEKLY_SALES.xlsx'):
+    p = os.path.join(dd, name)
     if os.path.isfile(p):
-      path = p
-      break
-  if path is None and os.path.isdir(get_data_dir()):
-    try:
-      for fn in sorted(os.listdir(get_data_dir())):
-        low = fn.lower().replace(' ', '')
-        if not low.endswith(('.xlsx', '.xls', '.xlsm')):
-          continue
-        if 'weekly' in low or 'data-2' in low or low.startswith('data2'):
-          path = os.path.join(get_data_dir(), fn)
-          break
-    except Exception:
-      pass
-  if not path:
-    return pd.DataFrame()
+      return p
+  try:
+    for fn in sorted(os.listdir(dd)):
+      low = fn.lower().replace(' ', '')
+      if low.endswith(('.xlsx', '.xls', '.xlsm')) and ('weekly' in low or 'data-2' in low or low.startswith('data2')):
+        return os.path.join(dd, fn)
+  except Exception:
+    pass
+  return None
+
+
+def _d2_read(path):
   for hdr in (2, 0, 1, 3):
     try:
       df = pd.read_excel(path, header=hdr)
@@ -4502,6 +4492,46 @@ def _load_weekly_sales_m(month_key):
   except Exception:
     return pd.DataFrame()
 
+
+@st.cache_data(ttl=600)
+def _load_weekly_sales_m(month_key):
+  """Load file bán hàng lịch sử cho Weekly Preview (data-2 / WeeklyPreview_Sales).
+  data-2 tháng đang xem có thể thiếu tháng cũ (file quá nặng, GitHub không nhận — vd data/Thang12/data-2 chỉ còn
+  T8–T12) → tháng nào thiếu lấy bù từ data-2 các thư mục tháng trước (mới nhất trước: T11 có T7, T10 có T6),
+  chỉ giữ dòng cùng SS (file tháng cũ có thể gồm team khác)."""
+  dd = get_data_dir()
+  path = _d2_find(dd) if os.path.isdir(dd) else None
+  df = _d2_read(path) if path else pd.DataFrame()
+  c_m = find_col(df, ['Month', 'Tháng']) if not df.empty else None
+  if df.empty or not c_m:
+    return df
+  have = set(df[c_m].map(_parse_ym_value).dropna())
+  c_ss = find_col(df, ['SS NAME', 'SS_NAME'])
+  ss = set(df[c_ss].dropna().astype(str).str.strip()) if c_ss else set()
+  parts = [df]
+  for k in reversed(list(MONTH_OPTIONS.keys())):
+    od = os.path.join('data', MONTH_OPTIONS[k].get('folder', k))
+    if not os.path.isdir(od) or os.path.abspath(od) == os.path.abspath(dd):
+      continue
+    op = _d2_find(od)
+    if not op:
+      continue
+    o = _d2_read(op)
+    oc = find_col(o, ['Month', 'Tháng']) if not o.empty else None
+    if not oc:
+      continue
+    ym = o[oc].map(_parse_ym_value)
+    m = ym.map(lambda t: t is not None and t not in have).astype(bool)
+    if ss:
+      osc = find_col(o, ['SS NAME', 'SS_NAME'])
+      if osc:
+        m &= o[osc].astype(str).str.strip().isin(ss)
+    if not m.any():
+      continue
+    add = o[m].rename(columns={oc: c_m})
+    parts.append(add)
+    have |= set(ym[m])
+  return pd.concat(parts, ignore_index=True, sort=False) if len(parts) > 1 else df
 
 def _weekly_cur():
   """(năm, tháng) của tháng báo cáo đang chọn — tháng này lấy số từ RPT (data bán hàng trong tháng)."""
