@@ -151,6 +151,7 @@ class _SearchPanelState extends State<SearchPanel> {
   (int, int, int?)? _pfDay;
   (String, List<Map<String, dynamic>>)? _pfDoc, _pfDisp, _pfCat;
   final Map<String, Future<List<Map<String, dynamic>>?>> _futs = {};
+  Future<List<List<Map<String, dynamic>>?>>? _kpiFut; // 8 BC KPI lương (tải 1 lần, không nháy khi vẽ lại)
   bool _pfLoading = false;
   int _pfSeq = 0;
   String? _viLocale;
@@ -461,6 +462,96 @@ class _SearchPanelState extends State<SearchPanel> {
     return const [];
   }
 
+  List<Map<String, dynamic>> _kpiLuongItems(List<List<Map<String, dynamic>>?> docs, String name,
+      {String no = ''}) {
+    const codes = ['TURNOVER', 'PC_BT', 'LPPC', 'ASO_ALL', 'ASO_FOCUS', 'ASO_FOCUS_2', 'PC_ON', 'LPPC_MEAT'];
+    final body = <List<Map<String, dynamic>>>[];
+    for (var d = 0; d < codes.length; d++) {
+      final items = docs[d] ?? const <Map<String, dynamic>>[];
+      var title = codes[d];
+      for (final it in items) {
+        if (it['t'] == 'h' && it['lv'] == 3) {
+          title = [for (final r in (it['r'] as List? ?? const [])) '${(r as Map)['x'] ?? ''}'].join();
+          title = title.split(RegExp(r'\s+-\s+THÁNG', caseSensitive: false)).first.trim();
+          break;
+        }
+      }
+      if (codes[d] == 'TURNOVER') title = 'TURNOVER - Doanh số';
+      var salary = '–';
+      for (final it in items) {
+        if (it['t'] != 'p') continue;
+        final tx = [for (final r in (it['r'] as List? ?? const [])) '${(r as Map)['x'] ?? ''}'].join();
+        if (tx.startsWith('💰 Mức lương KPI:')) {
+          salary = tx.substring(tx.indexOf(':') + 1).trim();
+          break;
+        }
+      }
+      var values = <String>['–', '–', '–', '–', '–'];
+      Map<String, dynamic>? table;
+      for (final it in items) {
+        if (it['t'] != 'tbl') continue;
+        final hs = (it['h'] as List? ?? const []).cast<List>();
+        if (hs.isEmpty) continue;
+        String x(Object? c) => '${(c as Map?)?['x'] ?? ''}'.trim();
+        final flat = <String>[];
+        var subAt = 0;
+        for (final c in hs[0]) {
+          final cell = (c as Map).cast<String, dynamic>();
+          final label = x(cell);
+          final rs = (cell['rs'] as num?)?.toInt() ?? 1;
+          final cs = (cell['cs'] as num?)?.toInt() ?? 1;
+          if (hs.length > 1 && rs != 2 && cs > 1) {
+            for (var j = 0; j < cs; j++) {
+              flat.add(subAt < hs[1].length ? x(hs[1][subAt]) : label);
+              subAt++;
+            }
+          } else {
+            flat.add(label);
+            for (var j = 1; j < cs; j++) flat.add(label);
+          }
+        }
+        final low = [for (final s in flat) s.toLowerCase()];
+        if (low.contains('tên nvbh') && low.any((s) => s.contains('chỉ tiêu'))) {
+          table = it;
+          final target = low.indexWhere((s) => s.contains('chỉ tiêu'));
+          final th = low.indexWhere((s) => s.contains('thực hiện') || s.contains('th ngày'), target + 1);
+          final mtd = low.indexWhere((s) => s.contains('mtd') && !s.contains('%'), target + 1);
+          final pct = low.indexWhere((s) => s.contains('% mtd'), target + 1);
+          final gap = low.indexWhere((s) => s == 'gap', target + 1);
+          values = [for (final i in [target, th, mtd, pct, gap]) i >= 0 ? '$i' : '–'];
+          break;
+        }
+      }
+      List? row;
+      if (table != null) {
+        for (final r in (table['b'] as List? ?? const [])) {
+          if ((r as List).any((c) => '${(c as Map)['x'] ?? ''}'.trim() == name)) {
+            row = r;
+            break;
+          }
+        }
+      }
+      String val(int slot) {
+        final i = int.tryParse(values[slot]);
+        return i != null && row != null && i < row.length ? '${(row[i] as Map)['x'] ?? ''}'.trim() : '–';
+      }
+      final pctText = val(3);
+      final pct = num.tryParse(pctText.replaceAll('%', '').trim());
+      body.add([
+        _c('${d + 1}'), _c(title, al: 'l', b: true), _c(salary, al: 'l'), _c(val(0)), _c(val(1)), _c(val(2)),
+        _c(pctText, b: true, bg: pct == null ? null : _stdBg(pct / (_tg > 0 ? _tg : 100) * 100)), _c(val(4)),
+      ]);
+    }
+    return [
+      _title('${no}💰 TỔNG HỢP KPI LƯƠNG · $name · tháng'),
+      _tbl([[
+        _h('STT'), _h('KPI'), _h('Mức lương KPI'), _h('Chỉ tiêu'), _h('TH ngày'), _h('MTD'), _h('% MTD'), _h('GAP'),
+      ]], body),
+      _para('Số liệu luỹ kế tới ${widget.data['asof'] ?? ''} · % MTD tô màu so tiến độ ${_tg.round()}% · '
+          'Nguồn: BC 1–8 (KPI lương tháng).', cap: true),
+    ];
+  }
+
   /// Trưng bày của 1 NV (BC Trưng bày cùng ngày): dòng tổng hợp, từng chương trình NV có CH đăng ký, chi tiết KH.
   List<Map<String, dynamic>> _pfDispItems(List<Map<String, dynamic>> items, String name, String day,
       {String no = ''}) {
@@ -652,10 +743,21 @@ class _SearchPanelState extends State<SearchPanel> {
       children.add(_back());
       final nm = '${_selNv!['n']}';
       final nvIts = _nvItems(_selNv!);
-      // thẻ NV + T MTD → 1. Tiến độ Performance → 2. Theo ngành hàng → các mục cũ (đánh số lại từ 3)
+      // KPI lương tháng → 1. Tiến độ Performance → 2. Theo ngành hàng → các mục cũ (đánh số lại từ 4)
       children.add(ReportItems(items: nvIts.take(1).toList(), wide: widget.wide));
       final ld = ReportSearch.load;
       if (ld != null) {
+        const kpiCodes = ['TURNOVER', 'PC_BT', 'LPPC', 'ASO_ALL', 'ASO_FOCUS', 'ASO_FOCUS_2', 'PC_ON', 'LPPC_MEAT'];
+        children.add(FutureBuilder<List<List<Map<String, dynamic>>?>>(
+          future: _kpiFut ??=
+              Future.wait(kpiCodes.map((code) => (_futs[code] ??= ld(code)).catchError((_) => null))),
+          builder: (c, snap) {
+            if (snap.connectionState != ConnectionState.done) {
+              return Text('⏳ Đang tải KPI lương…', style: TextStyle(color: mutedText(context)));
+            }
+            return ReportItems(items: _kpiLuongItems(snap.data ?? const [], nm, no: '1. '), wide: widget.wide);
+          },
+        ));
         // Luỹ kế tháng của NV (BC Hiệu suất bán hàng, mục 👤 NV): KPI / Thực đạt / Target / % đạt / Tiến độ + Combo, HV
         children.add(FutureBuilder<List<Map<String, dynamic>>?>(
           future: _futs['PERFORMANCE'] ??= ld('PERFORMANCE'),
@@ -676,7 +778,7 @@ class _SearchPanelState extends State<SearchPanel> {
               }
             }
             return ReportItems(items: [
-              _title('1. 📈 TIẾN ĐỘ PERFORMANCE · $nm'),
+              _title('2. 📈 TIẾN ĐỘ PERFORMANCE · $nm'),
               if (ch.isEmpty) _para('Chưa có số liệu luỹ kế trong BC Hiệu suất bán hàng.', cap: true),
               ...ch,
             ], wide: widget.wide);
@@ -690,12 +792,12 @@ class _SearchPanelState extends State<SearchPanel> {
             }
             final its = snap.data == null
                 ? const <Map<String, dynamic>>[]
-                : _perfCatItems(snap.data!, nm, 'luỹ kế tới ${widget.data['asof'] ?? ''}', tg: _tg, no: '2. ');
+                : _perfCatItems(snap.data!, nm, 'luỹ kế tới ${widget.data['asof'] ?? ''}', tg: _tg, no: '3. ');
             return ReportItems(
                 items: its.isNotEmpty
                     ? its
                     : [
-                        _title('2. 📊 TỔNG HỢP TIẾN ĐỘ PERFORMANCE THEO NGÀNH HÀNG · $nm'),
+                        _title('3. 📊 TỔNG HỢP TIẾN ĐỘ PERFORMANCE THEO NGÀNH HÀNG · $nm'),
                         _para('Chưa có số liệu trong BC Performance.', cap: true),
                       ],
                 wide: widget.wide);
@@ -710,23 +812,23 @@ class _SearchPanelState extends State<SearchPanel> {
             return ReportItems(
                 items: snap.data == null
                     ? [
-                        _title('3. 🖼️ TRƯNG BÀY · $nm'),
+                        _title('4. 🖼️ TRƯNG BÀY · $nm'),
                         _para('Chưa có số liệu trong BC Trưng bày.', cap: true),
                       ]
-                    : _pfDispItems(snap.data!, nm, '${widget.data['asof'] ?? ''}', no: '3. '),
+                    : _pfDispItems(snap.data!, nm, '${widget.data['asof'] ?? ''}', no: '4. '),
                 wide: widget.wide);
           },
         ));
       }
       children.add(ReportItems(items: [
         for (final it in nvIts.skip(1))
-          if (it['t'] == 'h') _renum(it, ReportSearch.load != null ? 3 : 0) else it
+          if (it['t'] == 'h') _renum(it, ReportSearch.load != null ? 4 : 0) else it
       ], wide: widget.wide));
     } else if (_q.isEmpty) {
       children.add(Text(
         'Gõ từ khoá bất kỳ (vd "hội viên", "trưng bày", "nhóm G") → dò tên + nội dung mọi báo cáo trong app.\n'
         'Tìm theo Mã KH / Tên KH → NV phụ trách, THDS các tháng, ngành hàng – nhãn hàng, đề xuất hàng chưa mua.\n'
-        'Tìm theo Tên NV → THDS so Chỉ tiêu DS từng tháng, theo ngành hàng, nhãn hàng.\n'
+        'Tìm theo Tên NV → bảng KPI lương tháng, THDS so Chỉ tiêu DS từng tháng, theo ngành hàng, nhãn hàng.\n'
         'Tên NV + ngày (vd "Thành 7/12") → chỉ số Performance (Hiệu suất bán hàng) + Trưng bày của NV ngày đó.\n'
         '${_kh.length} KH · ${_nv.length} NV · THDS ${_ml.join(', ')} · số liệu tới ${widget.data['asof'] ?? ''}',
         style: TextStyle(fontSize: 12.5, color: mutedText(context)),
