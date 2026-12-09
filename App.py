@@ -17838,6 +17838,9 @@ def render_chi_so_nv_html(res):
   ft = (f'background-color:{navy} !important;color:#ffffff !important;font-weight:800 !important;'
         'border:1px solid #2b6cb0 !important;padding:6px 7px;white-space:nowrap;text-align:right !important;')
   mo = f'T{rd.month}' if rd else ''
+  # cố định cột STT + Tên NVBH khi cuộn ngang (app: sticky ô đầu → 'fz' = 2)
+  s1 = 'position:sticky;left:0;z-index:2;width:44px;min-width:44px;max-width:44px;'
+  s2 = 'position:sticky;left:44px;z-index:2;box-shadow:2px 0 3px rgba(0,0,0,.12);'
 
   def by(rows):
     return {r.get('key', r['name']): r for r in rows}
@@ -17886,8 +17889,8 @@ def render_chi_so_nv_html(res):
   h = ['<div style="overflow-x:auto;-webkit-overflow-scrolling:touch;margin:6px 0 8px;">',
        '<table class="custom-kpi-table" style="border-collapse:separate;border-spacing:0;width:max-content;'
        'min-width:100%;">',
-       '<thead><tr>', f'<th rowspan="2" style="{th}">STT</th>',
-       f'<th rowspan="2" style="{th}min-width:180px;">Tên NVBH</th>']
+       '<thead><tr>', f'<th rowspan="2" style="{th}{s1}z-index:3;">STT</th>',
+       f'<th rowspan="2" style="{th}{s2}z-index:3;min-width:180px;">Tên NVBH</th>']
   for _k, lab in KP:
     h.append(f'<th colspan="4" style="{th}">{lab}</th>')
   if h30_lab:
@@ -17909,9 +17912,11 @@ def render_chi_so_nv_html(res):
   lst.sort(key=lambda x: _so(x) if _so(x) is not None else 1e9)
   for i, (nv, rr) in enumerate(lst, 1):
     bg = '#ffffff' if i % 2 else '#f7fafc'
-    h.append(f'<tr style="background:{bg};"><td style="{td}text-align:center !important;">{i}</td>'
-             f'<td style="{td}text-align:left !important;font-weight:700;">{nv}</td>' + ''.join(cells(rr)) + '</tr>')
-  h.append(f'<tr><td style="{ft}"></td><td style="{ft}text-align:left !important;">TỔNG SS</td>'
+    h.append(f'<tr style="background:{bg};"><td style="{td}{s1}background-color:{bg} !important;'
+             f'text-align:center !important;">{i}</td>'
+             f'<td style="{td}{s2}background-color:{bg} !important;text-align:left !important;font-weight:700;">{nv}</td>'
+             + ''.join(cells(rr)) + '</tr>')
+  h.append(f'<tr><td style="{ft}{s1}"></td><td style="{ft}{s2}text-align:left !important;">TỔNG SS</td>'
            + ''.join(cells(by(tot), foot=True)) + '</tr>')
   h.append('</tbody></table></div>')
   return ''.join(h)
