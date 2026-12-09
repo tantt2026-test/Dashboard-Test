@@ -4748,6 +4748,8 @@ def build_weekly_preview(mcp_df, sales_hist, df_rpt=None, filter_nv=None, months
           s['_ym'] = s[c_month].astype(str).str.strip()
           for y, m in months:
             label = f'{m:02d}/{y}'
+            if (y, m) == _weekly_cur():
+              continue  # tháng đang chọn lấy RPT (data/data-2 chỉ có vài ngày đầu tháng)
             ss = s[s['_ym'] == label]
             if not ss.empty:
               aso_by_month[label] = ss.groupby('_pos')['_out'].nunique().to_dict()
@@ -14490,8 +14492,8 @@ def _hv_cap_table(path, mtime):
 
 
 def _cap_data2_files(year, month):
-  """Các file data-2 có thể chứa tháng (year, month): thư mục tháng mới nhất trước (file tháng sau có đủ
-  tháng trước — vd data/Thang12/data-2 có trọn T11)."""
+  """Các file bán hàng (data.xlsx / data-2) có thể chứa tháng (year, month): thư mục tháng mới nhất trước, mỗi
+  thư mục lấy mọi file (từ T12 file đổi tên data-2 → data.xlsx; data.xlsx T10/T11 là file Trà — vẫn đúng mã)."""
   out = []
   for k in reversed(list(MONTH_OPTIONS.keys())):
     cfg = MONTH_OPTIONS[k]
@@ -14501,11 +14503,8 @@ def _cap_data2_files(year, month):
     except Exception:
       continue
     d = os.path.join('data', cfg.get('folder', k))
-    for name in ('data-2-2.xlsx', 'data-2.xlsx', 'data-2.xls'):
-      fp = os.path.join(d, name)
-      if os.path.isfile(fp):
-        out.append((fp, os.path.getmtime(fp)))
-        break
+    for fp in _d2_find(d) if os.path.isdir(d) else []:
+      out.append((fp, os.path.getmtime(fp)))
   return tuple(out)
 
 
@@ -29816,14 +29815,14 @@ if _nav == '📊 BÁO CÁO KPI':
           data_files = sorted(os.listdir(get_data_dir()))
       except Exception:
         pass
-      has_d2 = os.path.isfile(os.path.join(get_data_dir(), 'data-2.xlsx'))
+      has_d2 = bool(_d2_find(get_data_dir()))
       has_mcp = os.path.isfile(os.path.join(get_data_dir(), 'Data_MCP.xlsx'))
       n_sales = 0 if sales_hist is None else len(sales_hist)
       n_mcp = 0 if mcp is None else len(mcp)
       file_list = ', '.join(data_files) if data_files else '(trống)'
       st.info(
           'File trong data/: ' + file_list
-          + ' | data-2.xlsx: ' + str(has_d2)
+          + ' | data.xlsx/data-2: ' + str(has_d2)
           + ' | Data_MCP.xlsx: ' + str(has_mcp)
           + ' | sales rows: ' + str(n_sales)
           + ' | mcp rows: ' + str(n_mcp)
