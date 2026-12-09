@@ -24858,6 +24858,21 @@ def render_hs_monthly_kpi_table(
     except Exception:
       pass
 
+  try:
+    _sal = dict(get_month_cfg().get('salary', {}) or {})
+  except Exception:
+    _sal = {}
+
+  def _sal_of(nm):
+    import html as html_lib
+    nm = str(nm or '').strip()
+    k = {'Doanh số': 'TURNOVER', 'PC BT': 'PC_BT', 'ASO ALL': 'ASO_ALL', 'PC ON': 'PC_ON',
+         'LPPC Meat': 'LPPC_MEAT'}.get(nm)
+    if k is None:
+      k = next((v for p, v in (('LPPC OFF', 'LPPC'), ('Trận Xanh', 'ASO_FOCUS'), ('Trận Vàng', 'ASO_FOCUS_2'))
+                if nm.startswith(p)), None)
+    return html_lib.escape(str(_sal.get(k, ''))).replace(' | ', '<br>') if k else ''
+
   # Palette tương phản cho từng hàng KPI
   _BAR = ['#e53e3e', '#3182ce', '#38a169', '#805ad5', '#dd6b20', '#d53f8c', '#319795', '#d69e2e', '#2b6cb0', '#c05621']
 
@@ -24869,6 +24884,7 @@ def render_hs_monthly_kpi_table(
     f'<thead><tr>'
     f'<th>KPI</th><th>THỰC ĐẠT</th><th>TARGET THÁNG</th><th>% ĐẠT</th>'
     f'<th style="min-width:160px;">TIẾN ĐỘ {tg:.1f}%</th>'
+    + ('<th style="min-width:200px;">MỨC LƯƠNG KPI (CV LƯƠNG)</th>' if _sal else '') +
     f'</tr></thead><tbody>'
   ]
 
@@ -24903,11 +24919,20 @@ def render_hs_monthly_kpi_table(
       f'<div style="position:relative;height:12px;background:#e2e8f0;border-radius:6px;">'
       f'<div style="height:100%;width:{bar_w}%;background:{bar_color};border-radius:6px;"></div>'
       f'<div style="position:absolute;top:-2px;left:{tg_pos}%;width:2px;height:16px;background:#1a365d;"></div>'
-      f'</div></td></tr>'
+      f'</div></td>'
+      + (f'<td style="text-align:left;font-size:12px;color:#7a1f1f;font-weight:700;padding:4px 8px;">'
+         f'{_sal_of(name)}</td>' if _sal else '')
+      + '</tr>'
     )
 
   # total row style dark
   html.append('</tbody></table></div>')
+  if _sal:
+    _mm = f' {report_date.month}' if report_date is not None else ''
+    html.append(
+      '<div style="font-size:12px;color:#7a1f1f;font-style:italic;margin-top:4px;">'
+      f'Ghi chú: Mức lương KPI theo CV Lương tháng{_mm} — đạt mức % chỉ tiêu nào thì hưởng mức lương tương ứng.</div>'
+    )
 
   # Combo + MBS colored cards
   co = combo_off or {}
