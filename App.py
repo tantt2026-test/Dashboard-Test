@@ -41,6 +41,28 @@ except Exception:
 import streamlit as st
 import streamlit.components.v1 as components
 
+
+def _read_xl_safe(fp, **kw):
+  """pd.read_excel chịu được ô số 'Infinity' / 'NaN' (TARGETACTUAL BY OUTLET: %Actual vs Target khi Target = 0).
+  Bản vá openpyxl ở trên không chạy (môi trường khác / openpyxl đổi hàm) → bỏ các ô đó khỏi file rồi đọc lại,
+  không để mất cả file (mất file → Chỉ tiêu Combo lấy nhầm TARGET SO đồng → ra hàng tỷ)."""
+  try:
+    return pd.read_excel(fp, **kw)
+  except ValueError as e:
+    if not re.search(r'infinity|\bnan\b|\binf\b', str(e), re.I):
+      raise
+  import io
+  import zipfile
+  buf = io.BytesIO()
+  with zipfile.ZipFile(fp) as zi, zipfile.ZipFile(buf, 'w', zipfile.ZIP_DEFLATED) as zo:
+    for it in zi.infolist():
+      data = zi.read(it.filename)
+      if it.filename.startswith('xl/worksheets/'):
+        data = re.sub(rb'<v>\s*[+-]?(?:infinity|inf|nan)\s*</v>', b'', data, flags=re.I)
+      zo.writestr(it, data)
+  buf.seek(0)
+  return pd.read_excel(buf, **kw)
+
 st.set_page_config(
     page_title='TRACKING KPI ĐDKD - SS Trương Thanh Tân ',
     page_icon='📊',
@@ -8298,7 +8320,7 @@ def _load_outlet_target_map_x1000():
         _fp = os.path.join(_b, _fn)
         if os.path.isfile(_fp):
           try:
-            _tgt_ou = pd.read_excel(_fp, header=None)
+            _tgt_ou = _read_xl_safe(_fp, header=None)
             break
           except Exception:
             pass
@@ -8309,7 +8331,7 @@ def _load_outlet_target_map_x1000():
           _low = _fn.lower().replace(' ', '').replace('_', '').replace('-', '')
           if 'targetactual' in _low and 'outlet' in _low and _fn.lower().endswith(('.xlsx', '.xls', '.xlsm')):
             try:
-              _tgt_ou = pd.read_excel(os.path.join(_b, _fn), header=None)
+              _tgt_ou = _read_xl_safe(os.path.join(_b, _fn), header=None)
               break
             except Exception:
               pass
@@ -10656,7 +10678,7 @@ def build_combo_matrix(
         _fp = os.path.join(_base, _fn)
         if os.path.isfile(_fp):
           try:
-            _tgt_ou = pd.read_excel(_fp, header=None)
+            _tgt_ou = _read_xl_safe(_fp, header=None)
             break
           except Exception:
             pass
@@ -10670,7 +10692,7 @@ def build_combo_matrix(
               and _fn.lower().endswith(('.xlsx', '.xls', '.xlsm'))
           ):
             try:
-              _tgt_ou = pd.read_excel(os.path.join(_base, _fn), header=None)
+              _tgt_ou = _read_xl_safe(os.path.join(_base, _fn), header=None)
               break
             except Exception:
               pass
@@ -32162,7 +32184,7 @@ if _nav == '🗺️ MCP VISIT':
           _fp = os.path.join(_b, _fn)
           if os.path.isfile(_fp):
             try:
-              _tgt_ou = pd.read_excel(_fp, header=None)
+              _tgt_ou = _read_xl_safe(_fp, header=None)
               break
             except Exception:
               pass
@@ -32173,7 +32195,7 @@ if _nav == '🗺️ MCP VISIT':
             _low = _fn.lower().replace(' ', '').replace('_', '').replace('-', '')
             if 'targetactual' in _low and 'outlet' in _low and _fn.lower().endswith(('.xlsx', '.xls', '.xlsm')):
               try:
-                _tgt_ou = pd.read_excel(os.path.join(_b, _fn), header=None)
+                _tgt_ou = _read_xl_safe(os.path.join(_b, _fn), header=None)
                 break
               except Exception:
                 pass
