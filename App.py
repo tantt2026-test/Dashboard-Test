@@ -922,6 +922,14 @@ load_bo_hinh_data.clear = lambda: _load_bo_hinh_data_m.clear()
 def get_month_cfg():
   return MONTH_OPTIONS.get(get_month_key(), MONTH_OPTIONS['Thang10'])
 
+def _rd_day(report_date):
+  """Ngày BC dạng date (chặn trên luỹ kế tháng: chỉ cộng tới hết ngày BC)."""
+  try:
+    return report_date if type(report_date) is date else pd.Timestamp(report_date).date()
+  except Exception:
+    return report_date
+
+
 def get_data_dir():
   """data/Thang09 hoặc data/Thang10; fallback data/ nếu chưa tách."""
   folder = get_month_cfg().get('folder', 'Thang10')
@@ -3527,7 +3535,7 @@ def build_report(
     df_mtd = pd.DataFrame()
   else:
     df_mtd = df[
-        df['date'] >= date(report_date.year, report_date.month, 1)
+        (df['date'] >= date(report_date.year, report_date.month, 1)) & (df['date'] <= _rd_day(report_date))
     ].copy()
   if nv_selected(filter_nv):
     df_mtd = filter_df_by_nv(df_mtd, 'Tên NVBH', filter_nv)
@@ -8187,7 +8195,8 @@ def build_turnover_report(df, report_date, turnover_targets, filter_nv=None):
     _, _, _remain_days, _ = get_timegone_stats(_rd0)
   except Exception:
     _remain_days = 0
-  df_mtd = df[df['date'] >= date(report_date.year, report_date.month, 1)].copy()
+  df_mtd = df[(df['date'] >= date(report_date.year, report_date.month, 1))
+              & (df['date'] <= _rd_day(report_date))].copy()
   df_today = df[df['date'] == report_date].copy()
   # T11/T12: Turnover trừ Trà Phúc Long (Tea 365 vẫn tính)
   df_mtd = kpi_drop_phuclong(df_mtd)
@@ -9480,7 +9489,8 @@ def build_visit_report(
     return s
 
   df_mtd = (
-      df_rpt[df_rpt['date'] >= date(report_date.year, report_date.month, 1)]
+      df_rpt[(df_rpt['date'] >= date(report_date.year, report_date.month, 1))
+             & (df_rpt['date'] <= _rd_day(report_date))]
       .copy()
       if df_rpt is not None and not df_rpt.empty
       else pd.DataFrame()
@@ -12240,7 +12250,7 @@ def build_summary_report(
       nv_list = sorted(list(nv_list) + extra)
 
   df_mtd = df[
-      df['date'] >= date(report_date.year, report_date.month, 1)
+      (df['date'] >= date(report_date.year, report_date.month, 1)) & (df['date'] <= _rd_day(report_date))
   ].copy()
 
   def is_combo_off(row):
@@ -17543,10 +17553,10 @@ def _csn_hv30_rot(df, rd, filter_nv=None, by_nv=False):
         moi = len(grp & set(ma))
         bought = set(ma)
     if by_nv:  # {None: team, tên NV: (đã mời, tổng rớt, nhãn)} — NV theo Data_Brand tháng trước
-      out = {None: (moi, len(grp), f'T{pm}')}
+      out = {None: (moi, len(grp), f'T{pm}', grp)}
       for nv, kk in rot.groupby('nv').groups.items():
         kk = set(kk)
-        out[nv] = (len(kk & bought) if moi else 0, len(kk), f'T{pm}')
+        out[nv] = (len(kk & bought) if moi else 0, len(kk), f'T{pm}', kk)
       return out
     return moi, len(grp), f'T{pm}'
   except Exception:
@@ -17611,6 +17621,7 @@ def build_chi_so_ngay(df, mcp, report_date, targets, filter_nv=None, df_mtn=None
   except Exception:
     det = pd.DataFrame()
   hv_all = _CsnHV(df, det)
+  hv12 = set(hv_all.hv)  # KH đang là HV tháng này (DS Hội viên tháng BC)
   hv30_all = _csn_hv30_rot(df, rd, filter_nv, by_nv=True)
   thn = lambda v: v if has_day else None
   hv_s = get_month_cfg().get('hv_short', 'HỘI VIÊN TẾT')
@@ -17656,6 +17667,7 @@ def build_chi_so_ngay(df, mcp, report_date, targets, filter_nv=None, df_mtn=None
     if h30:
       rows.append(dict(grp=g5, key='HV30', name=f'HV MBS 30Tr up rớt {h30[2]}',
                        unit=f'KH · THCD = đã mời tham gia T{rd.month} · CTT = tổng rớt', kind='n',
+                       HV12=len(set(h30[3]) & hv12) if len(h30) > 3 else None,
                        THN=None, T7=None, CTN=None, MTN=None, THCD=h30[0], CTT=h30[1]))
     if lt:
       g6 = '6. LỊCH TẾT (CV 558)'
@@ -17734,8 +17746,8 @@ def _csn_pct_day(r, dec=1):
   return _csn_pct(_csn_round(r['THN'], r['kind']), _csn_round(r['MTN'], r['kind']), dec)
 
 
-def render_chi_so_ngay_html(res, by_nv=False):
-  """Bảng Báo cáo Chỉ số ngày (team) · by_nv=True: cùng cột, mỗi chỉ số 1 nhóm, mỗi NV 1 dòng."""
+def render_chi_so_ngay_html(res):
+  """Bảng Báo cáo Chỉ số ngày (team) — các chỉ số theo bản chữ Mục tiêu chiến đấu ngày."""
   rows = (res or {}).get('rows') or []
   if not rows:
     return '<p style="color:#718096;">Không có dữ liệu Chỉ số ngày.</p>'
@@ -17760,29 +17772,15 @@ def render_chi_so_ngay_html(res, by_nv=False):
             f'text-align:center !important;font-weight:800 !important;">{p}</td>')
 
   # (nhóm, nhãn ô đầu, dòng số)
-  items = []
-  if not by_nv:
-    for r in rows:
-      items.append((r['grp'], f'<b>{r["name"]}</b><br><span style="color:#718096;font-size:11px;">{r["unit"]}</span>', r))
-  else:
-    nv_rows = (res or {}).get('nv') or []
-    if not nv_rows:
-      return '<p style="color:#718096;">Không có dữ liệu Chỉ số ngày theo nhân viên.</p>'
-    for t in rows:
-      grp = f'{t["grp"]} — {t["name"]} ({t["unit"]})' if t['grp'].split('. ', 1)[-1].upper() != t['name'].upper() \
-          else f'{t["grp"]} ({t["unit"]})'
-      for nv, rr in nv_rows:
-        r = next((x for x in rr if x['key'] == t['key']), None)
-        if r is not None:
-          items.append((grp, f'<b>{nv}</b>', r))
-      items.append((grp, '<b>TỔNG TEAM</b>', dict(t, _tot=True)))
+  items = [(r['grp'], f'<b>{r["name"]}</b><br><span style="color:#718096;font-size:11px;">{r["unit"]}</span>', r)
+           for r in rows]
 
   h = [
       '<div style="overflow-x:auto;-webkit-overflow-scrolling:touch;margin:6px 0 8px;">',
       '<table class="custom-kpi-table" style="border-collapse:separate;border-spacing:0;'
       'width:max-content;min-width:100%;">',
       '<thead><tr>',
-      f'<th rowspan="2" style="{th}min-width:220px;">{"Nhân viên" if by_nv else "Chỉ số"}</th>',
+      f'<th rowspan="2" style="{th}min-width:220px;">Chỉ số</th>',
       f'<th colspan="4" style="{th}">NGÀY</th>',
       f'<th colspan="3" style="{th}">THÁNG</th>',
       '</tr><tr>',
@@ -17809,6 +17807,112 @@ def render_chi_so_ngay_html(res, by_nv=False):
              f'{_csn_fmt(r.get("CTT"), k)}</td>')
     h.append(_pc_td(_csn_pct_month(r), _tg, bg))
     h.append('</tr>')
+  h.append('</tbody></table></div>')
+  return ''.join(h)
+
+
+def render_chi_so_nv_html(res):
+  """Mục tiêu chiến đấu ngày — CHI TIẾT THEO NV (mẫu ảnh user 10/12/2026): mỗi NV 1 dòng, nhóm cột
+  Sell out / ASO / PC / LPPC / HV chưa PSDS / DS MBS (MTN · CTN · THCD/CTT · %TH tháng) + HV ≥30tr rớt + Lịch Tết.
+  NV xếp theo % Sell out tháng thấp → cao; dòng cuối TỔNG SS."""
+  nv_rows = (res or {}).get('nv') or []
+  tot = (res or {}).get('rows') or []
+  if not nv_rows or not tot:
+    return '<p style="color:#718096;">Không có dữ liệu chi tiết theo NV.</p>'
+  try:
+    _tg = float(_CURRENT_TIMEGONE)
+  except Exception:
+    _tg = 100.0
+  rd = res.get('rd')
+  KP = [('SO Turnover', 'SELL OUT (tr)'), ('ASO (OFF + ON)', 'ASO (KH)'), ('PC OFF + ON', 'PC'), ('LPPC', 'LPPC'),
+        ('Hội viên chưa mua hàng', 'HV CHƯA PSDS (KH)'), ('Doanh số MBS', 'DS MBS (tr)')]
+  h30_lab = next((r['name'].replace('HV MBS 30Tr up rớt', 'HV ≥30TR RỚT') for r in tot if r.get('key') == 'HV30'), None)
+  has_lt = any(r.get('key') == 'LT_KH' for r in tot)
+  navy, gold = '#1a365d', '#d69e2e'
+  th = (f'background-color:{navy} !important;color:#ffffff !important;font-weight:800 !important;'
+        'text-align:center !important;border:1px solid #2b6cb0 !important;padding:5px 7px;white-space:nowrap;'
+        'font-size:12px;')
+  thg = th.replace(navy, gold, 1)
+  td = 'border:1px solid #cbd5e0 !important;padding:5px 7px;white-space:nowrap;text-align:right !important;'
+  tdm = td + 'background-color:#fefcbf !important;font-weight:800 !important;color:#975a16 !important;'
+  ft = (f'background-color:{navy} !important;color:#ffffff !important;font-weight:800 !important;'
+        'border:1px solid #2b6cb0 !important;padding:6px 7px;white-space:nowrap;text-align:right !important;')
+  mo = f'T{rd.month}' if rd else ''
+
+  def by(rows):
+    return {r.get('key', r['name']): r for r in rows}
+
+  def pct(r):
+    if r is None or r.get('THCD') is None or not r.get('CTT'):
+      return None
+    c = _csn_round(r['CTT'], r['kind'])
+    return _csn_round(r['THCD'], r['kind']) / c * 100 if c else None
+
+  def pct_td(p, foot=False):
+    if p is None:
+      return f'<td style="{ft if foot else td}text-align:center !important;">–</td>'
+    v = f'{p:.0f}'
+    if foot:
+      return f'<td style="{ft}text-align:center !important;">{v}%</td>'
+    return (f'<td data-colored="1" class="{color_pct_class(v, _tg)}" style="{td}{color_pct_bg(v, _tg)}'
+            f'text-align:center !important;font-weight:800 !important;">{v}%</td>')
+
+  def cells(rr, foot=False):
+    out = []
+    for key, _l in KP:
+      r = rr.get(key)
+      if r is None:
+        out += [f'<td style="{ft if foot else td}">–</td>'] * 4
+        continue
+      k = r['kind']
+      out.append(f'<td style="{ft if foot else tdm}">{_csn_fmt(r.get("MTN"), k)}</td>')
+      out.append(f'<td style="{ft if foot else td}">{_csn_fmt(r.get("CTN"), k)}</td>')
+      out.append(f'<td style="{ft if foot else td}">{_csn_fmt(r.get("THCD"), k)}/{_csn_fmt(r.get("CTT"), k)}</td>')
+      out.append(pct_td(pct(r), foot))
+    st_ = ft if foot else td + 'text-align:center !important;'
+    if h30_lab:
+      r = rr.get('HV30')
+      hv = f'{r.get("HV12") if r.get("HV12") is not None else "–"}/{_csn_fmt(r["CTT"], "n")}' if r else '–'
+      out.append(f'<td style="{st_}">{hv}</td>')
+      out.append(f'<td style="{st_}">{_csn_fmt(r["THCD"], "n") if r else "–"}</td>')
+    if has_lt:
+      a, b = rr.get('LT_KH'), rr.get('LT_DS')
+      out.append(f'<td style="{st_}">{_csn_fmt(a["CTN"], "n") if a else "–"}</td>')
+      out.append(f'<td style="{st_}">{_csn_fmt(b["CTN"], "tr1") if b else "–"}</td>')
+      out.append(f'<td style="{st_}">{(_csn_fmt(a["THCD"], "n") + "/" + _csn_fmt(a["CTT"], "n")) if a else "–"}</td>')
+    return out
+
+  ds = f'{rd.day:02d}/{rd.month:02d}' if rd else ''
+  h = ['<div style="overflow-x:auto;-webkit-overflow-scrolling:touch;margin:6px 0 8px;">',
+       '<table class="custom-kpi-table" style="border-collapse:separate;border-spacing:0;width:max-content;'
+       'min-width:100%;">',
+       '<thead><tr>', f'<th rowspan="2" style="{th}">STT</th>',
+       f'<th rowspan="2" style="{th}min-width:180px;">Tên NVBH</th>']
+  for _k, lab in KP:
+    h.append(f'<th colspan="4" style="{th}">{lab}</th>')
+  if h30_lab:
+    h.append(f'<th colspan="2" style="{th}">{h30_lab}</th>')
+  if has_lt:
+    h.append(f'<th colspan="3" style="{th}">LỊCH TẾT</th>')
+  h.append('</tr><tr>')
+  for _k, _l in KP:
+    h += [f'<th style="{thg}">MTN</th>', f'<th style="{th}">CTN</th>', f'<th style="{th}">THCD/CTT</th>',
+          f'<th style="{th}">%TH</th>']
+  if h30_lab:
+    h += [f'<th style="{th}">HV {mo}/<br>Tổng rớt</th>', f'<th style="{th}">Đã PSDS<br>{mo}</th>']
+  if has_lt:
+    h += [f'<th style="{thg}">KH giao<br>{ds}</th>', f'<th style="{thg}">MT DS<br>(tr)</th>',
+          f'<th style="{th}">Có ĐH/<br>Phân bổ</th>']
+  h.append('</tr></thead><tbody>')
+  lst = [(nv, by(rr)) for nv, rr in nv_rows]
+  _so = lambda x: pct(x[1].get('SO Turnover'))
+  lst.sort(key=lambda x: _so(x) if _so(x) is not None else 1e9)
+  for i, (nv, rr) in enumerate(lst, 1):
+    bg = '#ffffff' if i % 2 else '#f7fafc'
+    h.append(f'<tr style="background:{bg};"><td style="{td}text-align:center !important;">{i}</td>'
+             f'<td style="{td}text-align:left !important;font-weight:700;">{nv}</td>' + ''.join(cells(rr)) + '</tr>')
+  h.append(f'<tr><td style="{ft}"></td><td style="{ft}text-align:left !important;">TỔNG SS</td>'
+           + ''.join(cells(by(tot), foot=True)) + '</tr>')
   h.append('</tbody></table></div>')
   return ''.join(h)
 
@@ -25311,7 +25415,8 @@ def build_hs_combo_mbs_summary(df, report_date, df_combo_off, df_combo_on, cat_d
   """Combo OFF/ON + MBS Cat/Brand summary."""
   combo_off, combo_on = {'th': 0, 'ct': 0, 'pct': 0}, {'th': 0, 'ct': 0, 'pct': 0}
   try:
-    df_mtd = df[df['date'] >= date(report_date.year, report_date.month, 1)].copy() if df is not None and not df.empty else pd.DataFrame()
+    df_mtd = (df[(df['date'] >= date(report_date.year, report_date.month, 1)) & (df['date'] <= _rd_day(report_date))].copy()
+              if df is not None and not df.empty else pd.DataFrame())
     if nv_selected(filter_nv) and not df_mtd.empty:
       df_mtd = filter_df_by_nv(df_mtd, 'Tên NVBH', filter_nv)
     combo = tag_combo_orders_t10(df_mtd, mcp_df=mcp_df)
@@ -30420,11 +30525,22 @@ if _nav == '📊 BÁO CÁO KPI':
         if _csn.get('nv'):
           st.markdown(
               f'<h3 style="color:#034ea2;font-weight:800;margin:18px 0 2px;font-size:clamp(18px, 3vw, 28px);'
-              f'text-align:center;line-height:1.15;">CHỈ SỐ NGÀY THEO NHÂN VIÊN {_rd_csn.strftime("%d/%m/%Y")}</h3>',
+              f'text-align:center;line-height:1.15;">MỤC TIÊU CHIẾN ĐẤU NGÀY {_rd_csn.strftime("%d/%m")} ({_thu_csn})'
+              f' — CHI TIẾT THEO NV</h3>',
               unsafe_allow_html=True,
           )
-          st.caption('Cùng chỉ số & cách tính như bảng trên, tách theo từng NV · dòng vàng = Tổng team.')
-          st.markdown(render_chi_so_ngay_html(_csn, by_nv=True), unsafe_allow_html=True)
+          try:
+            _tg_csn = f'{float(_CURRENT_TIMEGONE):.1f}'.replace('.', ',') + '%'
+          except Exception:
+            _tg_csn = ''
+          st.caption(f'THCD luỹ kế đến {_rd_csn.strftime("%d/%m")} · Tiến độ {_tg_csn} · NV xếp theo % Sell out tháng thấp → cao'
+                     f' | Lọc: {nv_label(filter_nv)}')
+          st.markdown(render_chi_so_nv_html(_csn), unsafe_allow_html=True)
+          st.caption('MTN = mục tiêu ngày (cột vàng): Sell out, ASO, HV chưa PSDS = 80% CTN · PC = 110% TH cùng thứ tuần trước'
+                     ' · LPPC = 5,0 · DS MBS = 75% MTN Sell out. CTN = chỉ tiêu ngày. Tháng: THCD/CTT (HV chưa PSDS: đã mua/'
+                     'Import), %TH tô màu theo tiến độ tháng. HV ≥30tr rớt tháng trước: còn là HV tháng này / tổng rớt · Đã PSDS'
+                     ' = có ĐH tháng này. Lịch Tết: KH giao = KH Import trên tuyến ngày BC · MT DS = 10tr × KH giao · Có ĐH/Phân'
+                     ' bổ = KH đã được tặng lịch / KH trong DS.')
         try:
           _ss_csn = _ss_name_m(get_month_key())
         except Exception:
