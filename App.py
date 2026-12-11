@@ -767,6 +767,10 @@ MONTH_OPTIONS = {
                      'KH mới phải đăng ký hội viên trong kỳ · Đóng đơn trước 22h 04/01/2027 · Công bố điểm 05–10/01/2027'),
         },
         'combo_rule': 'cv531',  # luật tính ĐH Combo T12 (ĐK chính + ĐK phụ CV 531) — xem _combo_t12_order_ok
+        # CV 559-091226 (12/12 – 31/12): Combo All Bev 400K – Wake up 247 Amazon, KH L3 Game Net / Karaoke, Bida..
+        'combo559': {'cv': 'CV 559-091226', 'start': date(2026, 12, 12), 'end': date(2026, 12, 31),
+                     'l3': ('game net', 'karaoke'), 'l3_lab': 'L3 Game Net · L3 Karaoke, Bida..',
+                     'min_bev': 400000, 'min_wk': 94000, 'max_suat': 2},
         'combo_recap': {
             'cv': 'CV 531-301126', 'ky': '01/12 – 31/12/2026',
             # Kênh chỉ ghi khi CV có ghi (bản CV 531 cập nhật: cột Ghi chú – Quy định KH áp dụng)
@@ -795,6 +799,11 @@ MONTH_OPTIONS = {
                  'ĐH ≥ 400.000đ Gia vị các loại, trong đó ≥ 32.000đ Nước tương Tam Thái Tử Nhị Ca',
                  'Tặng 1 chai Tương ớt Chinsu MN 250gr',
                  'KH áp dụng: Mục tiêu mở mới Kênh On_L2 Quán ăn Nhà hàng_NT TTT IICa_T12/26 (mã KH_VIP13_T12_2026)'),
+                ('Combo All Bev 400K – Wake up Amazon (CV 559-091226)', 'ON', '12/12 – 31/12',
+                 'ĐH ≥ 400.000đ Bev (nước giải khát), trong đó ≥ 94.000đ NTL Wake up 247 Amazon 245ml '
+                 '(08TL00086, hàng thường)',
+                 'Tặng 1 ly giữ nhiệt có ống hút NTL Wake up 247 · tối đa 2 suất/ĐH',
+                 'KH áp dụng: L3 Game Net · L3 Karaoke, Bida.. (theo mã L3 cài trên hệ thống)'),
             ],
             'note': 'NPP đóng đơn trước 22h ngày 04/01/2027 · Masan chốt theo đơn đã đóng · Tiền tặng đã gồm VAT',
         },
@@ -9936,10 +9945,64 @@ def _is_wakeup_330_gift(row):
   return not (('245' in sp or 'amazon' in sp) and '330' not in sp)
 
 
+def _is_cup559_gift(row):
+  """Quà CV 559 (T12): Ly giữ nhiệt có ống hút NTL Wake up 247 (không lẫn Bộ quà sinh nhật RTLs có ly giữ nhiệt)."""
+  sp = str(row.get('Tên SP lower', '') or row.get('Tên sản phẩm', '')).lower()
+  return (('ly giữ nhiệt' in sp or 'ly giu nhiet' in sp) and ('wake' in sp or '247' in sp)
+          and 'sinh nhật' not in sp and 'sinh nhat' not in sp)
+
+
 def is_combo_line_t11(row):
   """Line QUÀ tặng CTKM Combo T11 (CV 482): Tương ớt Chinsu MN 250gr / Wake up 247 330ml miễn phí
-  (dấu hiệu quà như T10). T11 không còn chương trình CK 20.000đ Homey."""
+  (dấu hiệu quà như T10). T11 không còn chương trình CK 20.000đ Homey. T12 thêm ly giữ nhiệt Wake up (CV 559)."""
+  if _is_cup559_gift(row):
+    return True
   return bool(is_combo_line_t10(row) and (_is_chinsu_250_gift(row) or _is_wakeup_330_gift(row)))
+
+
+@st.cache_data(ttl=1800, show_spinner=False)
+def _outlet_l3_map_m(month_key):
+  """Mã KH → L3 (x_msc_business_type_l3) từ file bán hàng (data.xlsx / data-2) thư mục tháng mới nhất có cột này."""
+  out = {}
+  dirs = [get_data_dir()] + [os.path.join('data', MONTH_OPTIONS[k].get('folder', k)) for k in reversed(list(MONTH_OPTIONS))]
+  seen = set()
+  for dd in dirs:
+    if not os.path.isdir(dd) or os.path.abspath(dd) in seen:
+      continue
+    seen.add(os.path.abspath(dd))
+    for fp in _d2_find(dd):
+      x = None
+      for kw in ({'engine': 'calamine'}, {}):
+        try:
+          x = pd.read_excel(fp, header=2, usecols=lambda c: str(c) in ('OUTLET_CODE', 'x_msc_business_type_l3'), **kw)
+          break
+        except Exception:
+          x = None
+      if x is None or 'OUTLET_CODE' not in x.columns or 'x_msc_business_type_l3' not in x.columns:
+        continue
+      for k, v in zip(x['OUTLET_CODE'].map(_norm_ma), x['x_msc_business_type_l3'].astype(str).str.strip()):
+        if k and v and v.lower() != 'nan' and k not in out:
+          out[k] = v
+    if out:
+      break
+  return out
+
+
+def _cv559_l3_ok(ma):
+  """Series mã KH → (True: L3 thuộc CV 559 · False: L3 khác · None: chưa biết L3)."""
+  cfg = get_month_cfg().get('combo559') or {}
+  keys = cfg.get('l3') or ()
+  try:
+    mp = _outlet_l3_map_m(get_month_key())
+  except Exception:
+    mp = {}
+
+  def f(k):
+    v = mp.get(_norm_ma(k))
+    if v is None:
+      return None
+    return any(x in v.lower() for x in keys)
+  return ma.map(f)
 
 
 def _combo_t11_order_ok(d):
@@ -10010,12 +10073,23 @@ def _combo_t12_order_ok(d):
   ttt2 = sp.str.contains(r'tam\s*th[aá]i\s*t[uử]', regex=True, na=False) & sp.str.contains(r'nh[iị]\s*ca', regex=True, na=False)
   gift = d['_line_combo'].astype(bool) if '_line_combo' in d.columns else pd.Series(False, index=d.index)
   chinsu_gift = gift & d.apply(_is_chinsu_250_gift, axis=1)
-  wk_gift = gift & ~chinsu_gift
+  cup_gift = gift & d.apply(_is_cup559_gift, axis=1)
+  wk_gift = gift & ~chinsu_gift & ~cup_gift
 
   o = d['Mã đơn hàng'].astype(str)
   s = lambda m: (v * m).groupby(o).transform('sum')
   has = lambda m: m.groupby(o).transform('any')
   p1 = has(chinsu_gift) & (s(msc) >= 800000) & (s(msc & core4) >= 100000)
+  # CV 559 (12/12–31/12): ĐH ≥400K Bev, trong đó ≥94K Wake up Amazon 245ml, KH L3 Game Net / Karaoke, Bida → ly
+  p559 = pd.Series(False, index=d.index)
+  _c559 = get_month_cfg().get('combo559')
+  if _c559 and 'Mã CH' in d.columns and cup_gift.any():
+    _l3 = _cv559_l3_ok(d['Mã CH']).map(lambda x: True if x is None else bool(x))  # chưa biết L3 → tin dòng quà hệ thống
+    _in = pd.Series(True, index=d.index)
+    if 'date' in d.columns:
+      _dt = pd.to_datetime(d['date'], errors='coerce').dt.date
+      _in = _dt.map(lambda x: x is not None and x == x and _c559['start'] <= x <= _c559['end'])
+    p559 = (has(cup_gift) & (s(bev) >= _c559['min_bev']) & (s(wk_amz) >= _c559['min_wk']) & _l3 & _in).fillna(False)
   # CV 531 (bản cập nhật): Bev 250K chỉ áp dụng KH L1: Kênh On Premise
   if 'L1' in d.columns:
     _l1 = d['L1'].astype(str).str.lower()
@@ -10031,7 +10105,7 @@ def _combo_t12_order_ok(d):
   if 'date' in d.columns:
     in_15 = pd.to_datetime(d['date'], errors='coerce').dt.day.fillna(99).le(15)
   p7m = (s(bev) >= 7000000) & (s(tea) >= 850000) & in_15
-  return (p1 | p23 | p4 | p5).fillna(False), p7m.fillna(False)
+  return (p1 | p23 | p4 | p5 | p559).fillna(False), p7m.fillna(False)
 
 
 def build_mcp_channel_map(mcp_df):
@@ -26215,6 +26289,105 @@ def render_hv_recap(df_brand, filter_nv=None):
                   unsafe_allow_html=True)
 
 
+def build_combo559_report(df, mcp, report_date, filter_nv=None):
+  """BÁO CÁO RIÊNG Combo CV 559-091226 (12/12 – 31/12/2026): ĐH ≥ 400.000đ Bev, trong đó ≥ 94.000đ NTL Wake up 247
+  Amazon 245ml (08TL00086) · KH L3 Game Net / Karaoke, Bida.. → tặng 1 ly giữ nhiệt Wake up 247, tối đa 2 suất/ĐH.
+  KH áp dụng = KH MCP có L3 thuộc CV (L3 lấy từ file data; KH chưa có L3 → theo L2 'Giải trí' trừ Khu vui chơi).
+  Trả (bảng NV, bảng chi tiết ĐH đủ ĐK, info) hoặc None khi tháng không có CV."""
+  cfg = get_month_cfg().get('combo559')
+  if not cfg:
+    return None
+  rd = _rd_day(report_date)
+  info = {'cfg': cfg, 'rd': rd, 'started': rd >= cfg['start']}
+  # ---- KH áp dụng (MCP) ----
+  uni = pd.DataFrame(columns=['ma', 'nv', 'l3'])
+  if mcp is not None and not mcp.empty:
+    c_o = find_col(mcp, ['Outlet_code', 'Outlet Code', 'Mã CH'])
+    c_nv = find_col(mcp, ['SM name', 'SM Name', 'Tên NVBH'])
+    c_l2 = find_col(mcp, ['L2'])
+    m = filter_df_by_nv(mcp, c_nv, filter_nv) if c_nv else mcp
+    if c_o:
+      u = pd.DataFrame({'ma': m[c_o].map(_norm_ma), 'nv': m[c_nv].astype(str).str.strip() if c_nv else '',
+                        'l2': m[c_l2].astype(str) if c_l2 else ''}).drop_duplicates('ma')
+      u = u[~u['nv'].str.contains('vacant', case=False, na=False)]
+      ok = _cv559_l3_ok(u['ma'])
+      mp = _outlet_l3_map_m(get_month_key())
+      u['l3'] = u['ma'].map(lambda k: mp.get(k, ''))
+      unk = ok.isna() & u['l2'].str.contains('giải trí|giai tri', case=False, na=False)
+      u = u[(ok == True) | unk]  # noqa: E712
+      u.loc[u['l3'] == '', 'l3'] = 'Giải trí (chưa có L3)'
+      uni = u[['ma', 'nv', 'l3']]
+  keys = set(uni['ma'])
+  # ---- ĐH trong kỳ CT tới ngày BC ----
+  det = pd.DataFrame()
+  if df is not None and not df.empty and keys:
+    d = df[(df['date'] >= cfg['start']) & (df['date'] <= min(rd, cfg['end']))]
+    if 'Tình trạng đơn hàng' in d.columns:
+      d = d[d['Tình trạng đơn hàng'].astype(str).str.strip() != 'Đã hủy']
+    d = d.assign(_ma=d['Mã CH'].map(_norm_ma))
+    d = d[d['_ma'].isin(keys)]
+    if not d.empty:
+      sp = d['Tên sản phẩm'].astype(str).str.lower()
+      code = d['Mã sản phẩm'].astype(str).str.strip().str.upper()
+      sub = d['Sub Division'].astype(str) if 'Sub Division' in d.columns else pd.Series('', index=d.index)
+      vcols = [c for c in ('Thành tiền trước CK', 'Tổng tiền', 'Thành tiền') if c in d.columns]
+      v = pd.concat([pd.to_numeric(d[c], errors='coerce').fillna(0) for c in vcols], axis=1).max(axis=1) if vcols \
+          else pd.Series(0.0, index=d.index)
+      bev = sub.str.contains('Refreshment', case=False, na=False)
+      wk = (code == '08TL00086') | (sp.str.contains('wake') & sp.str.contains('amazon') & sp.str.contains('245'))
+      cup = d.apply(_is_cup559_gift, axis=1)
+      qty = pd.to_numeric(d['Tổng lẻ'], errors='coerce').fillna(1) if 'Tổng lẻ' in d.columns else pd.Series(1.0, index=d.index)
+      o = pd.DataFrame({'od': d['Mã đơn hàng'].astype(str), 'ma': d['_ma'], 'kh': d['Tên CH'].astype(str),
+                        'nv': d['Tên NVBH'].astype(str).str.strip(), 'dt': d['date'],
+                        'bev': v.where(bev & ~cup, 0), 'wk': v.where(wk & ~cup, 0), 'ly': qty.where(cup, 0)})
+      g = o.groupby('od').agg(ma=('ma', 'first'), kh=('kh', 'first'), nv=('nv', 'first'), dt=('dt', 'first'),
+                              bev=('bev', 'sum'), wk=('wk', 'sum'), ly=('ly', 'sum')).reset_index()
+      g['suat'] = [int(min(b // cfg['min_bev'], w // cfg['min_wk'], cfg['max_suat'])) for b, w in zip(g['bev'], g['wk'])]
+      det = g[(g['suat'] > 0) | (g['ly'] > 0)].copy()
+  # ---- Tổng hợp theo NV ----
+  nvs = sorted(set(uni['nv']) | (set(det['nv']) if not det.empty else set()))
+  rows = []
+  for nv in nvs:
+    ku = uni[uni['nv'] == nv]
+    dn = det[det['nv'] == nv] if not det.empty else det
+    ok = dn[(dn['suat'] > 0) & (dn['ly'] > 0)] if not dn.empty else dn
+    miss = dn[(dn['suat'] > 0) & (dn['ly'] <= 0)] if not dn.empty else dn
+    rows.append({'Tên NVBH': nv, 'KH áp dụng (L3)': len(ku),
+                 'KH đạt MTD': int(ok['ma'].nunique()) if not ok.empty else 0,
+                 'ĐH Combo ngày': int((ok['dt'] == rd).sum()) if not ok.empty else 0,
+                 'ĐH Combo MTD': len(ok), 'Ly đã tặng MTD': int(ok['ly'].sum()) if not ok.empty else 0,
+                 'DS Bev ĐH Combo MTD': float(ok['bev'].sum()) if not ok.empty else 0.0,
+                 'ĐH đủ ĐK chưa tặng ly': len(miss)})
+  t = pd.DataFrame(rows, columns=['Tên NVBH', 'KH áp dụng (L3)', 'KH đạt MTD', 'ĐH Combo ngày', 'ĐH Combo MTD',
+                                  'Ly đã tặng MTD', 'DS Bev ĐH Combo MTD', 'ĐH đủ ĐK chưa tặng ly'])
+  t = t[(t['KH áp dụng (L3)'] > 0) | (t['ĐH Combo MTD'] > 0) | (t['ĐH đủ ĐK chưa tặng ly'] > 0)]
+  tot = {c: t[c].sum() for c in t.columns if c != 'Tên NVBH'}
+  t = pd.concat([t, pd.DataFrame([{'Tên NVBH': 'TỔNG CỘNG', **tot}])], ignore_index=True)
+  t['% KH đạt'] = [f'{a / b * 100:.1f}%' if b else '0.0%' for a, b in zip(t['KH đạt MTD'], t['KH áp dụng (L3)'])]
+  t.insert(0, 'STT', [str(i) for i in range(1, len(t))] + ['-'])
+  t = t[['STT', 'Tên NVBH', 'KH áp dụng (L3)', 'KH đạt MTD', '% KH đạt', 'ĐH Combo ngày', 'ĐH Combo MTD',
+         'Ly đã tặng MTD', 'DS Bev ĐH Combo MTD', 'ĐH đủ ĐK chưa tặng ly']]
+  t['DS Bev ĐH Combo MTD'] = t['DS Bev ĐH Combo MTD'].map(lambda x: f'{x:,.0f}'.replace(',', '.'))
+  for c in ('KH áp dụng (L3)', 'KH đạt MTD', 'ĐH Combo ngày', 'ĐH Combo MTD', 'Ly đã tặng MTD', 'ĐH đủ ĐK chưa tặng ly'):
+    t[c] = t[c].map(lambda x: f'{int(x):,}'.replace(',', '.'))
+  # ---- Chi tiết ĐH đủ ĐK ----
+  dd = pd.DataFrame()
+  if not det.empty:
+    l3m = dict(zip(uni['ma'], uni['l3']))
+    x = det[det['suat'] > 0].sort_values(['nv', 'dt', 'od'])
+    dd = pd.DataFrame({
+        'Tên NVBH': x['nv'], 'Mã KH': x['ma'], 'Tên KH': x['kh'], 'L3': x['ma'].map(l3m), 'Mã ĐH': x['od'],
+        'Ngày ĐH': x['dt'].map(lambda z: z.strftime('%d/%m/%Y') if hasattr(z, 'strftime') else str(z)),
+        'DS Bev': x['bev'].map(lambda z: f'{z:,.0f}'.replace(',', '.')),
+        'DS Wake up Amazon': x['wk'].map(lambda z: f'{z:,.0f}'.replace(',', '.')),
+        'Suất đạt': x['suat'].astype(int).astype(str), 'Ly đã tặng': x['ly'].astype(int).astype(str),
+        'Trạng thái': ['✅ Đã tặng ly' if ly > 0 else '⚠️ Đủ ĐK – chưa tặng ly' for ly in x['ly']],
+    })
+    dd.insert(0, 'STT', [str(i) for i in range(1, len(dd) + 1)])
+  info['n_kh'] = len(keys)
+  return t, dd, info
+
+
 def render_combo_recap(res_off='', res_on=''):
   """Tóm tắt chương trình ĐH Combo (format như TLTB) — nội dung theo 'combo_recap' trong cấu hình tháng."""
   rc = get_month_cfg().get('combo_recap')
@@ -31288,6 +31461,37 @@ if _nav == '📊 BÁO CÁO KPI':
           unsafe_allow_html=True,
       )
       st.caption('Không có KH trong DS Combo ON đạt ĐK chính mà thiếu KM Combo (theo bộ lọc).')
+
+    # ---- BÁO CÁO RIÊNG Combo CV 559 (All Bev 400K – Wake up Amazon, L3 Game Net / Karaoke, Bida) ----
+    try:
+      _c559 = build_combo559_report(df, mcp, report_date, filter_nv)
+    except Exception as _e559:
+      _c559 = None
+      st.warning(f'Lỗi báo cáo Combo CV 559: {_e559}')
+    if _c559:
+      _t559, _d559, _i559 = _c559
+      _cf = _i559['cfg']
+      st.markdown(
+          f'<h3 style="color:#034ea2;font-weight:800;margin:22px 0 2px;font-size:clamp(18px, 3.2vw, 30px);'
+          f'text-align:center;line-height:1.15;">🥤 COMBO ALL BEV 400K – WAKE UP AMAZON ({_cf["cv"]})</h3>',
+          unsafe_allow_html=True,
+      )
+      st.caption(
+          f'Kỳ {_cf["start"].strftime("%d/%m")} – {_cf["end"].strftime("%d/%m/%Y")} · ĐH ≥ 400.000đ Bev, trong đó ≥ 94.000đ'
+          f' NTL Wake up 247 Amazon 245ml (08TL00086) → tặng 1 ly giữ nhiệt Wake up 247, tối đa 2 suất/ĐH · KH áp dụng:'
+          f' {_cf["l3_lab"]} ({_i559["n_kh"]} KH trên MCP) · Số liệu tới {report_date.strftime("%d/%m/%Y")} | Lọc: {filter_nv}'
+      )
+      if not _i559['started']:
+        st.info(f'Chương trình bắt đầu từ {_cf["start"].strftime("%d/%m/%Y")} — chưa có số liệu.')
+      st.markdown(render_html_table(_t559), unsafe_allow_html=True)
+      if _d559 is not None and not _d559.empty:
+        st.markdown('<p style="font-weight:800;color:#1a365d;margin:10px 0 4px 0;">📋 CHI TIẾT ĐH ĐỦ ĐIỀU KIỆN COMBO CV 559</p>',
+                    unsafe_allow_html=True)
+        st.markdown(render_html_table(_d559), unsafe_allow_html=True)
+        st.caption(f'{len(_d559):,} ĐH đủ ĐK · Suất đạt = min(DS Bev ÷ 400K, DS Wake up Amazon ÷ 94K, 2) · '
+                   '⚠️ = đủ ĐK nhưng đơn chưa có dòng ly giữ nhiệt'.replace(',', '.'))
+      else:
+        st.caption('Chưa có ĐH đủ điều kiện Combo CV 559 trong kỳ (theo bộ lọc).')
 
 
     st.markdown(
