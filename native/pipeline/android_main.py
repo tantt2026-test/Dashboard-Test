@@ -9,6 +9,16 @@ import sys
 import threading
 import traceback
 
+# Oppo/ColorOS ẩn log app → lỗi Python ghi ra file adb đọc được
+try:
+    _ld = os.environ.get('KPI_LOG_DIR')
+    if _ld:
+        os.makedirs(_ld, exist_ok=True)
+        sys.stderr = open(os.path.join(_ld, 'py.log'), 'a', buffering=1, encoding='utf-8')
+        print('--- python start', file=sys.stderr)
+except Exception:  # noqa: BLE001
+    pass
+
 # serious_python chạy file này không có __file__ → app truyền thư mục qua KPI_APP_DIR
 sys.path.insert(0, os.environ.get('KPI_APP_DIR') or os.path.dirname(os.path.abspath(globals().get('__file__', '.'))))
 os.environ.setdefault('MPLBACKEND', 'Agg')

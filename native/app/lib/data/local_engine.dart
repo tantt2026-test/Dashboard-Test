@@ -291,6 +291,7 @@ class LocalEngine {
     String dirPath,
     bool Function(String) want,
   ) async {
+    if (Platform.isAndroid) status = 'lấy danh sách file $repo';
     final res = await _client
         .get(
           Uri.parse(
@@ -307,7 +308,10 @@ class LocalEngine {
         if (t['type'] == 'blob' && want('${t['path']}')) t,
     ];
     final blobs = Directory('$_home/blobs')..createSync(recursive: true);
+    var k = 0;
     for (final f in files) {
+      k++;
+      if (Platform.isAndroid) status = 'tải data $k/${files.length} ${f['path']}';
       final path = '${f['path']}', sha = '${f['sha']}';
       final blob = File('${blobs.path}/$sha');
       if (!blob.existsSync()) {
@@ -401,6 +405,10 @@ class LocalEngine {
       _starting ??= (Platform.isAndroid ? _ensureAndroid() : _ensureDesktop());
 
   static bool _pyRunning = false;
+
+  /// Trạng thái gần nhất của máy tính tại chỗ (hiện dưới menu APK — Oppo ẩn log app).
+  String status = 'chưa chạy';
+  static const _extLogDir = '/storage/emulated/0/Android/data/com.tantan.kpi_native/files';
   static const _port = 47831;
   static final _secret =
       '${DateTime.now().microsecondsSinceEpoch}${Object().hashCode}';
@@ -409,12 +417,22 @@ class LocalEngine {
   /// mở cổng 127.0.0.1:[_port] → nối socket, gửi mã bí mật, rồi trao đổi từng dòng JSON như Mac.
   Future<void> _ensureAndroid() async {
     if (!_pyRunning) {
-      final appDir = await pyPrepare();
+      status = 'giải nén Python';
+      final String appDir;
+      try {
+        appDir = await pyPrepare((m) => status = m).timeout(const Duration(minutes: 5));
+      } catch (e) {
+        _starting = null; // lần sau thử lại
+        status = 'giải nén Python lỗi: $e';
+        rethrow;
+      }
+      status = 'bật Python';
       Directory(_home).createSync(recursive: true);
       final err = await pyRun('$appDir/android_main.py', {
         'KPI_PORT': '$_port',
         'KPI_SECRET': _secret,
         'KPI_APP_DIR': appDir,
+        'KPI_LOG_DIR': _extLogDir,
         'HOME': _home,
         'TMPDIR': Directory.systemTemp.path,
         'PYTHONIOENCODING': 'utf-8',
@@ -426,6 +444,7 @@ class LocalEngine {
       }
       _pyRunning = true;
     }
+    status = 'nối Python';
     Socket? sock;
     final until = DateTime.now().add(const Duration(seconds: 90));
     while (sock == null) {
@@ -543,8 +562,20 @@ class LocalEngine {
             [for (final c in (r as List).take(6)) (c as Map)['x']].join(' | ');
         if (b.isNotEmpty) brief = ' ⇒ ${row(b.first)} … ${row(b.last)}';
       }
-      // ignore: avoid_print
-      if (Platform.isAndroid) print('KPIENG [$what] ${jsonEncode(req)}$brief');
+      if (Platform.isAndroid) {
+        status =
+            '${DateTime.now().toIso8601String().substring(11, 19)} ${what.length > 160 ? what.substring(0, 160) : what}';
+        final line = '${DateTime.now().toIso8601String().substring(0, 19)} [$what] ${jsonEncode(req)}$brief';
+        // ignore: avoid_print
+        print('KPIENG $line');
+        // Oppo/ColorOS ẩn log app → ghi thêm file adb đọc được (thư mục ngoài riêng của app)
+        try {
+          final d = Directory(_extLogDir)..createSync(recursive: true);
+          final f = File('${d.path}/kpi.log');
+          if (f.existsSync() && f.lengthSync() > 1 << 20) f.writeAsStringSync('');
+          f.writeAsStringSync('$line\n', mode: FileMode.append);
+        } catch (_) {}
+      }
       final f = File('$_home/filter.log')..parent.createSync(recursive: true);
       if (f.existsSync() && f.lengthSync() > 1 << 20) f.writeAsStringSync('');
       f.writeAsStringSync(

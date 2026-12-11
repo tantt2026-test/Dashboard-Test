@@ -482,7 +482,8 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
               child: Text(
                 'Phiên bản $appVersion'
                 '${_manifest?.generatedAt != null ? ' · dữ liệu ${_fmtTime(_manifest!.generatedAt!)}' : ''}'
-                '${LocalEngine.instance.liveSc != null && LocalEngine.instance.liveSc == _manifest?.sourceCommit ? ' (máy tự tính)' : ''}',
+                '${LocalEngine.instance.liveSc != null && LocalEngine.instance.liveSc == _manifest?.sourceCommit ? ' (máy tự tính)' : ''}'
+                '${Platform.isAndroid && LocalEngine.instance.available ? '\nMáy tính: ${LocalEngine.instance.status}' : ''}',
                 style: TextStyle(fontSize: 11, color: mutedText(context)),
               ),
             ),
