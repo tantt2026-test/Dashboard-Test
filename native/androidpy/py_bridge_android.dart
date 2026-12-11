@@ -40,7 +40,7 @@ Future<String> pyPrepare([void Function(String)? step]) async {
   return appDir;
 }
 
-Future<String?> pyRun(String file, Map<String, String> env) async {
+Future<String?> pyRun(String file, Map<String, String> env, {void Function(String)? step}) async {
   final base = _base;
   final paths = <String>[
     File(file).parent.path,
@@ -48,11 +48,13 @@ Future<String?> pyRun(String file, Map<String, String> env) async {
     '$base/sitepackages.zip',
     '$base/stdlib.zip',
   ];
+  step?.call('bật Python: nạp jni');
   var jni = false;
   try {
     await _ch.invokeMethod('loadLibrary', {'libname': 'pyjni'}).timeout(const Duration(seconds: 10));
     jni = true;
   } catch (_) {}
+  step?.call('bật Python: chạy');
   final rc = runPython(
     bridge: DartBridge.instance,
     appPath: file,
@@ -68,5 +70,6 @@ Future<String?> pyRun(String file, Map<String, String> env) async {
       ...env,
     },
   );
+  step?.call('bật Python: xong ($rc)');
   return rc != 0 ? 'Python exited with code $rc' : null;
 }

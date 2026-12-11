@@ -5,5 +5,5 @@
 Future<String> pyPrepare([void Function(String)? step]) async =>
     throw UnsupportedError('Bản này không có Python nhúng');
 
-Future<String?> pyRun(String file, Map<String, String> env) async =>
+Future<String?> pyRun(String file, Map<String, String> env, {void Function(String)? step}) async =>
     'Bản này không có Python nhúng';

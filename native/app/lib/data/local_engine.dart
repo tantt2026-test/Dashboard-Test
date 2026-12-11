@@ -115,7 +115,7 @@ class LocalEngine {
     log('warmUp $sc', const {}, null);
     snapshot(sc)
         .then((_) => _ensureProc())
-        .then((_) => log('python sẵn sàng', const {}, null))
+        .then((_) => log('python sẵn sàng · Excel: $xlEngine', const {}, null))
         .then((_) => _selfTest(sc))
         .catchError((Object e) => log('warmUp lỗi $e', const {}, null));
   }
@@ -123,7 +123,13 @@ class LocalEngine {
   /// Kiểm tra khi build: `open --env KPI_SELFTEST=<req JSON> "KPI Dashboard.app"`
   /// → ghi kết quả vào `Application Support/KPI Dashboard/selftest.txt`
   Future<void> _selfTest(String sc) async {
-    final q = Platform.environment['KPI_SELFTEST'];
+    var q = Platform.environment['KPI_SELFTEST'];
+    // Android (bản debuggable): adb run-as ghi yêu cầu vào engine/selftest.req
+    final rq = File('$_home/selftest.req');
+    if (Platform.isAndroid && rq.existsSync()) {
+      q = rq.readAsStringSync();
+      rq.deleteSync();
+    }
     if (q == null || q.isEmpty) return;
     final f = File('$_home/selftest.txt');
     final t = DateTime.now();
@@ -408,6 +414,7 @@ class LocalEngine {
 
   /// Trạng thái gần nhất của máy tính tại chỗ (hiện dưới menu APK — Oppo ẩn log app).
   String status = 'chưa chạy';
+  String xlEngine = '';
   static const _extLogDir = '/storage/emulated/0/Android/data/com.tantan.kpi_native/files';
   static const _port = 47831;
   static final _secret =
@@ -416,6 +423,16 @@ class LocalEngine {
   /// Android: Python nhúng (serious_python) chạy android_main.py ở luồng nền 1 lần / lần mở app,
   /// mở cổng 127.0.0.1:[_port] → nối socket, gửi mã bí mật, rồi trao đổi từng dòng JSON như Mac.
   Future<void> _ensureAndroid() async {
+    try {
+      await _ensureAndroid0();
+    } catch (e) {
+      _starting = null;
+      status = 'Python lỗi: $e';
+      rethrow;
+    }
+  }
+
+  Future<void> _ensureAndroid0() async {
     if (!_pyRunning) {
       status = 'giải nén Python';
       final String appDir;
@@ -428,7 +445,7 @@ class LocalEngine {
       }
       status = 'bật Python';
       Directory(_home).createSync(recursive: true);
-      final err = await pyRun('$appDir/android_main.py', {
+      final err = await pyRun('$appDir/android_main.py', step: (m) => status = m, {
         'KPI_PORT': '$_port',
         'KPI_SECRET': _secret,
         'KPI_APP_DIR': appDir,
@@ -471,6 +488,7 @@ class LocalEngine {
         final m = jsonDecode(line) as Map<String, dynamic>;
         if (m.containsKey('ready')) {
           if (m['ready'] == true) {
+            xlEngine = '${m['xl'] ?? '?'}';
             if (!ready.isCompleted) ready.complete();
           } else if (!ready.isCompleted) {
             ready.completeError(StateError('Python lỗi: ${m['error']}'));

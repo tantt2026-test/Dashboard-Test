@@ -22,6 +22,8 @@ if [ ! -f "$B/site-packages/.ok" ] || [ "${FORCE_PIP:-0}" = 1 ]; then
 else
   (cd "$ROOT/native/androidpy/cli" && dart run serious_python:main package "$B/src" -p Android --arch arm64-v8a --skip-site-packages)
 fi
+# python-calamine (Rust) dựng sẵn cho Android arm64 (native/androidpy/build_calamine.sh) → đọc Excel nhanh như Mac
+cp -R "$ROOT"/native/androidpy/prebuilt/* "$B/site-packages/arm64-v8a/"
 cd "$ROOT/native/app"
 # Tạm gắn plugin Python + cầu nối thật (chỉ cho lần build này), xong trả lại như cũ
 cp pubspec.yaml "$B/pubspec.yaml.bak"; cp pubspec.lock "$B/pubspec.lock.bak"; cp lib/data/py_bridge.dart "$B/py_bridge.dart.bak"

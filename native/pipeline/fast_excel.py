@@ -19,7 +19,7 @@ import time
 import numpy as np
 import pandas as pd
 
-VERSION = '1'
+VERSION = '1'  # đổi khi đổi cách đọc → bỏ cache cũ
 # GitHub Actions (build-reports) không có python-calamine → tắt hẳn cho CI tính y như cũ
 _ENABLED = os.environ.get('KPI_FAST_EXCEL', '1') != '0' and os.environ.get('GITHUB_ACTIONS') != 'true'
 
@@ -76,7 +76,7 @@ def _fix_inf(obj):
             m = s.map(lambda v: isinstance(v, float) and math.isinf(v))
             if m.any():
                 obj[c] = s.where(~m, None)
-        elif np.issubdtype(s.dtype, np.floating):
+        elif pd.api.types.is_float_dtype(s.dtype):  # cột chữ pandas 3 (StringDtype) → np.issubdtype lỗi
             m = np.isinf(s.to_numpy())
             if m.any():
                 obj[c] = s.mask(m)
@@ -107,6 +107,17 @@ def _read(io, args, kwargs):
 def read_excel(io, *args, **kwargs):
     if not _ENABLED or kwargs.get('engine') is not None or not _is_xlsx_path(io):
         return _orig_read_excel(io, *args, **kwargs)
+    uc = kwargs.get('usecols')
+    if callable(uc) and _cacheable(args, {k: v for k, v in kwargs.items() if k != 'usecols'}) \
+            and isinstance(kwargs.get('sheet_name', 0), (int, str)):
+        # usecols=lambda (App.py lấy vài cột của file data lớn) không lưu cache được và đọc lại cả file
+        # → đọc cả bảng 1 lần (có cache, dùng chung với lần đọc cả file) rồi lọc cột theo lambda
+        try:
+            full = read_excel(io, *args, **{k: v for k, v in kwargs.items() if k != 'usecols'})
+            if isinstance(full, pd.DataFrame) and full.columns.is_unique:
+                return full[[c for c in full.columns if uc(c)]].copy()
+        except Exception:  # noqa: BLE001
+            pass
     cp = None
     if _cacheable(args, kwargs):
         try:

@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+
 import 'search_panel.dart';
 
 import 'package:crypto/crypto.dart';
@@ -17,12 +18,19 @@ import 'turnover_page.dart';
 /// Khung app: danh sách 18 báo cáo tab KPI (menu trượt trên điện thoại,
 /// thanh bên cố định trên Mac / màn hình rộng).
 /// Hiện ở cuối menu để biết đang dùng bản nào (tăng mỗi lần build bản mới).
-const appVersion = '1.8.0';
+const appVersion = '1.8.5';
 
 /// Icon theo từng chương trình thưởng SUP (thay ổ khoá 🔒) — áp ngay cả khi manifest GitHub còn tên cũ.
 const _supIcons = {
-  'SUP_TONG': '🏆', 'SUP_MI': '🍜', 'SUP_XOT': '🥫', 'SUP_HOMEY': '🧴', 'SUP_MEAT': '🌭',
-  'SUP_BIA': '🍺', 'SUP_PL': '🍵', 'SUP_TB': '🖼️', 'SUP_GS_MEAT': '🥩',
+  'SUP_TONG': '🏆',
+  'SUP_MI': '🍜',
+  'SUP_XOT': '🥫',
+  'SUP_HOMEY': '🧴',
+  'SUP_MEAT': '🌭',
+  'SUP_BIA': '🍺',
+  'SUP_PL': '🍵',
+  'SUP_TB': '🖼️',
+  'SUP_GS_MEAT': '🥩',
 };
 
 /// Tên báo cáo thưởng: '<icon> ĐDKD · ...' (thưởng NV) / '<icon> GSBH · ...' (thưởng GSBH).
@@ -37,7 +45,8 @@ String supName(String code, String name) {
     }
   }
   if (code == 'SUP_TONG') rest = rest.replaceFirst(' ĐDKD', '');
-  if (code == 'SUP_GS_MEAT') rest = rest.replaceFirst('Thưởng GSBH ngành', 'Thưởng ngành');
+  if (code == 'SUP_GS_MEAT')
+    rest = rest.replaceFirst('Thưởng GSBH ngành', 'Thưởng ngành');
   final who = code == 'SUP_GS_MEAT' ? 'GSBH' : 'ĐDKD';
   return '${_supIcons[code] ?? '🎁'} $who · $rest';
 }
@@ -114,7 +123,10 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
         _idx = idx;
       });
       // APK tự tính: data mới → tính trước các báo cáo trong nền (điện thoại đọc Excel lần đầu chậm)
-      if (changed && Platform.isAndroid && LocalEngine.instance.available && idx != null) {
+      if (changed &&
+          Platform.isAndroid &&
+          LocalEngine.instance.available &&
+          idx != null) {
         widget.repo.prewarmLive(idx);
       }
     } catch (_) {
@@ -483,12 +495,16 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
             const Divider(height: 1),
             Padding(
               padding: const EdgeInsets.fromLTRB(16, 8, 16, 10),
-              child: Text(
-                'Phiên bản $appVersion'
-                '${_manifest?.generatedAt != null ? ' · dữ liệu ${_fmtTime(_manifest!.generatedAt!)}' : ''}'
-                '${LocalEngine.instance.liveSc != null && LocalEngine.instance.liveSc == _manifest?.sourceCommit ? ' (máy tự tính)' : ''}'
-                '${Platform.isAndroid && LocalEngine.instance.available ? '\nMáy tính: ${LocalEngine.instance.status}' : ''}',
-                style: TextStyle(fontSize: 11, color: mutedText(context)),
+              // menu chỉ dựng lại khi màn hình chính dựng lại → tự làm mới mỗi giây để thấy trạng thái máy tính
+              child: StreamBuilder<int>(
+                stream: Stream.periodic(const Duration(seconds: 1), (i) => i),
+                builder: (context, _) => Text(
+                  'Phiên bản $appVersion'
+                  '${_manifest?.generatedAt != null ? ' · dữ liệu ${_fmtTime(_manifest!.generatedAt!)}' : ''}'
+                  '${LocalEngine.instance.liveSc != null && LocalEngine.instance.liveSc == _manifest?.sourceCommit ? ' (máy tự tính)' : ''}'
+                  '${Platform.isAndroid && LocalEngine.instance.available ? '\nMáy tính: ${LocalEngine.instance.status}' : ''}',
+                  style: TextStyle(fontSize: 11, color: mutedText(context)),
+                ),
               ),
             ),
           ],
@@ -545,18 +561,28 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
         : null;
     // ô 🔍 dò mọi báo cáo của tháng đang xem (bản GitHub đã xuất sẵn: báo cáo KPI ngày mặc định, tab ngày tab)
     final idxNow = _idx;
-    ReportSearch.reports = [for (final r in idxNow?.reports ?? const <KpiReportInfo>[]) (r.code, r.name)];
+    ReportSearch.reports = [
+      for (final r in idxNow?.reports ?? const <KpiReportInfo>[])
+        (r.code, r.name),
+    ];
     ReportSearch.open = _select;
     ReportSearch.load = idxNow == null
         ? null
         : (code) async {
             final tab = code.startsWith('TAB_') || code.startsWith('SUP_');
-            final date = tab && idxNow.tabDates.isNotEmpty ? idxNow.tabDates.first : idxNow.defaultDate;
-            final key = '${idxNow.monthKey}|${ReportRepository.team}|${_manifest?.generatedAt}|$code|$date';
+            final date = tab && idxNow.tabDates.isNotEmpty
+                ? idxNow.tabDates.first
+                : idxNow.defaultDate;
+            final key =
+                '${idxNow.monthKey}|${ReportRepository.team}|${_manifest?.generatedAt}|$code|$date';
             final hit = ReportSearch.cache[key];
             if (hit != null) return hit;
             try {
-              final items = await widget.repo.kpiDocPublished(idxNow, code, date);
+              final items = await widget.repo.kpiDocPublished(
+                idxNow,
+                code,
+                date,
+              );
               if (ReportSearch.cache.length > 120) ReportSearch.cache.clear();
               ReportSearch.cache[key] = items;
               return items;
@@ -570,13 +596,19 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
             final yy = y ?? (m > idxNow.month ? idxNow.year - 1 : idxNow.year);
             final mk = 'Thang${m.toString().padLeft(2, '0')}';
             try {
-              final idx = mk == idxNow.monthKey ? idxNow : (await widget.repo.kpiIndex(mk)).value;
+              final idx = mk == idxNow.monthKey
+                  ? idxNow
+                  : (await widget.repo.kpiIndex(mk)).value;
               if (idx.year != yy || idx.dates.isEmpty) return null;
-              final want = '$yy-${m.toString().padLeft(2, '0')}-${d.toString().padLeft(2, '0')}';
+              final want =
+                  '$yy-${m.toString().padLeft(2, '0')}-${d.toString().padLeft(2, '0')}';
               final ds = [...idx.dates]..sort();
               final le = ds.where((x) => x.compareTo(want) <= 0).toList();
-              final used = ds.contains(want) ? want : (le.isNotEmpty ? le.last : ds.first);
-              final key = '${idx.monthKey}|${ReportRepository.team}|${_manifest?.generatedAt}|$code|$used';
+              final used = ds.contains(want)
+                  ? want
+                  : (le.isNotEmpty ? le.last : ds.first);
+              final key =
+                  '${idx.monthKey}|${ReportRepository.team}|${_manifest?.generatedAt}|$code|$used';
               final hit = ReportSearch.cache[key];
               if (hit != null) return (used, hit);
               final items = await widget.repo.kpiDocPublished(idx, code, used);

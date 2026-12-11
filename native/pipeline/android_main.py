@@ -30,13 +30,18 @@ try:
     import local_engine  # noqa: E402  (nạp pandas, App.py helpers)
 except Exception:  # noqa: BLE001
     _err = traceback.format_exc()[-800:]
+try:
+    import python_calamine  # noqa: F401,E402
+    _XL = 'calamine'
+except Exception:  # noqa: BLE001
+    _XL = 'openpyxl'
 
 
 class _H(socketserver.StreamRequestHandler):
     def handle(self):
         if self.rfile.readline().decode('utf-8').strip() != _SECRET:
             return
-        self.wfile.write((json.dumps({'ready': _err is None, 'error': _err}) + '\n').encode())
+        self.wfile.write((json.dumps({'ready': _err is None, 'error': _err, 'xl': _XL}) + '\n').encode())
         self.wfile.flush()
         for raw in self.rfile:
             line = raw.decode('utf-8')
