@@ -23,6 +23,39 @@ team_merge() {
 # (trước đây cộng dồn mọi ngày → branch reports 12 GB, publish/clone quá 30 phút)
 prune() { python $P/prune_variants.py _reports --keep 2 || true; }
 
+# 11/12/2026: phần 'rest' (đối chiếu, lượt 2, lượt 3) chạy ~2 tiếng mà workflow xếp hàng (concurrency) → lượt có
+# data mới phải chờ, app APK đứng ở bản cũ. Có commit mới trên main chạm data/ App.py / pipeline (= đã có lượt mới
+# đang chờ) → dừng rest ngay, nhường lượt mới (lượt mới tự làm lại phần rest).
+newer_waiting() {
+  [ -n "${GITHUB_SHA:-}" ] || return 1
+  git fetch -q --depth=1 origin main 2>/dev/null || return 1
+  local head; head=$(git rev-parse FETCH_HEAD 2>/dev/null) || return 1
+  [ "$head" != "$GITHUB_SHA" ] || return 1
+  git fetch -q --depth=1 origin "$GITHUB_SHA" 2>/dev/null || true
+  git diff --name-only "$GITHUB_SHA" "$head" 2>/dev/null \
+    | grep -qE '^(data/|App\.py$|native/pipeline/|native/app/lib/logic/|native/ci/|\.github/workflows/build-reports\.yml$)'
+}
+yield_if_newer() {
+  if newer_waiting; then
+    echo "::notice::Có commit mới trên main ($(git rev-parse --short FETCH_HEAD)) → dừng phần còn lại, nhường lượt mới"
+    exit 0
+  fi
+}
+# Chạy 1 lệnh dài; mỗi 60 giây xem có lượt mới chưa → có thì dừng lệnh + thoát (exit 0)
+run_yield() {
+  "$@" &
+  local pid=$!
+  while kill -0 "$pid" 2>/dev/null; do
+    sleep 60
+    if kill -0 "$pid" 2>/dev/null && newer_waiting; then
+      echo "::notice::Có commit mới trên main → dừng '$*' giữa chừng, nhường lượt mới"
+      pkill -P "$pid" 2>/dev/null || true; kill "$pid" 2>/dev/null || true
+      exit 0
+    fi
+  done
+  wait "$pid"
+}
+
 if [ "$STAGE" = all ] || [ "$STAGE" = first ]; then
 echo "::group::Lấy bản reports trước"
 git clone -q --depth 1 -b reports "https://github.com/${REPO}.git" _prev || mkdir -p _prev
@@ -71,6 +104,7 @@ if [ -d _probes ] && [ "$STAGE" != rest ]; then
 fi
 [ "$STAGE" = probes ] && exit 0
 
+yield_if_newer
 echo "::group::Đối chiếu số Turnover + bộ lọc (App vs App.py, team Tân)"
 PARITY=0
 (cd native/app && flutter pub get >/dev/null)
@@ -80,10 +114,12 @@ echo "::endgroup::"
 
 for team in $TEAMS; do
   [ -d "_reports/$(prefix_of "$team")/kpi" ] || continue
+  yield_if_newer
   echo "::group::Lượt 2 ($team): các ngày cũ + tháng trước"
-  ( export TEAM="$team"; source native/ci/team_env.sh
+  lot2() { ( export TEAM="$team"; source native/ci/team_env.sh
     python $P/export_reports.py --app "$ROOT/App.py" --out "_reports/$PREFIX" --kpi --kpi-mode history \
-      --prev "_reports/$PREFIX" --workers 4 )
+      --prev "_reports/$PREFIX" --workers 4 ); }
+  run_yield lot2
   echo "::endgroup::"
   [ "$team" = all ] && team_merge
   prune
@@ -93,6 +129,7 @@ done
 echo "::group::Lượt 3: tính sẵn tổ hợp bộ lọc kiểu tính lại — team Tân (tối đa 45 phút)"
 # 3 đợt × 15 phút, mỗi đợt lưu ngay (bị huỷ giữa chừng vẫn giữ phần đã tính)
 for round in 1 2 3; do
+  yield_if_newer
   python $P/precompute_filters.py --app App.py --reports _reports --out _filters --budget 900 || true
   bash native/ci/filters_publish.sh _filters "Tính sẵn từ ${GITHUB_SHA::7} (đợt $round)" || true
 done
