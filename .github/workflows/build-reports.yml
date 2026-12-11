@@ -5,7 +5,8 @@
 #   shard     : lượt 1 chia máy theo Sale Sup (tan 4 máy, vy 3, all 3; 3 báo cáo nặng chỉ xuất số) ┐ cùng lúc
 #   probe     : mỗi máy dò ô lọc 1 báo cáo nặng của 1 Sale Sup (3 × 3 máy)                       ┘
 #   publish   : ghép → đưa data lên app NGAY (tan: gốc branch reports, vy: t/vy, all: t/all)
-#   rest      : ghép dò ô lọc → publish lại, đối chiếu, lượt 2 (từng Sale Sup), lượt 3 (tan)
+#   (rest     : ghép dò ô lọc → publish lại, đối chiếu, lượt 2, lượt 3 — tách sang build-reports-rest.yml từ
+#               11/12/2026 để không giữ hàng chờ ~2 tiếng: lượt có data mới chạy ngay sau publish)
 name: Build native reports
 
 on:
@@ -139,41 +140,3 @@ jobs:
           name: pass1
           path: _reports
           retention-days: 1
-
-  rest:
-    needs: [publish, probe]
-    if: ${{ !cancelled() && needs.publish.result == 'success' }}
-    runs-on: ubuntu-latest
-    timeout-minutes: 330
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
-        with:
-          python-version: '3.12'
-          cache: pip
-      - run: pip install -r requirements.txt beautifulsoup4
-      - uses: actions/download-artifact@v4
-        with:
-          name: pass1
-          path: _reports
-      - uses: actions/download-artifact@v4
-        continue-on-error: true
-        with:
-          pattern: probe-*
-          path: _probes
-      - name: Ghép dò ô lọc báo cáo nặng + publish lại
-        run: bash native/ci/run.sh
-        env:
-          STAGE: probes
-          TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          REPO: ${{ github.repository }}
-      - uses: subosito/flutter-action@v2
-        with:
-          channel: stable
-          cache: true
-      - name: Đối chiếu + lượt 2, 3
-        run: bash native/ci/run.sh
-        env:
-          STAGE: rest
-          TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          REPO: ${{ github.repository }}

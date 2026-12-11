@@ -1,0 +1,72 @@
+# Phần sau của "Build native reports" (tách riêng 11/12/2026): chạy khi lượt chính xong (đã publish data cho app).
+#   ghép dò ô lọc báo cáo nặng → publish lại · đối chiếu app vs App.py · lượt 2 (ngày cũ, từng Sale Sup) · lượt 3 (tan)
+# Hàng chờ riêng + cancel-in-progress: lượt chính mới publish xong → huỷ lượt rest cũ đang chạy.
+# Lượt chính không còn phải đợi phần này (~2 tiếng) → data mới lên app ngay sau khi tính xong.
+name: Build native reports (rest)
+
+on:
+  workflow_run:
+    workflows: ['Build native reports']
+    types: [completed]
+
+permissions:
+  contents: write
+  actions: read
+
+concurrency:
+  group: build-reports-rest
+  cancel-in-progress: true
+
+jobs:
+  rest:
+    if: ${{ github.event.workflow_run.conclusion == 'success' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 330
+    env:
+      SRC_SHA: ${{ github.event.workflow_run.head_sha }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.workflow_run.head_sha }}
+      - uses: actions/download-artifact@v4
+        id: pass1
+        continue-on-error: true
+        with:
+          name: pass1
+          path: _reports
+          run-id: ${{ github.event.workflow_run.id }}
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+      - uses: actions/setup-python@v5
+        if: steps.pass1.outcome == 'success'
+        with:
+          python-version: '3.12'
+          cache: pip
+      - run: pip install -r requirements.txt beautifulsoup4
+        if: steps.pass1.outcome == 'success'
+      - uses: actions/download-artifact@v4
+        if: steps.pass1.outcome == 'success'
+        continue-on-error: true
+        with:
+          pattern: probe-*
+          path: _probes
+          run-id: ${{ github.event.workflow_run.id }}
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+      - name: Ghép dò ô lọc báo cáo nặng + publish lại
+        if: steps.pass1.outcome == 'success'
+        run: bash native/ci/run.sh
+        env:
+          STAGE: probes
+          TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          REPO: ${{ github.repository }}
+      - uses: subosito/flutter-action@v2
+        if: steps.pass1.outcome == 'success'
+        with:
+          channel: stable
+          cache: true
+      - name: Đối chiếu + lượt 2, 3
+        if: steps.pass1.outcome == 'success'
+        run: bash native/ci/run.sh
+        env:
+          STAGE: rest
+          TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          REPO: ${{ github.repository }}

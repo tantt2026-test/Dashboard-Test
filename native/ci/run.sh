@@ -12,6 +12,9 @@ TEAMS=${TEAMS:-"tan vy all"}
 # STAGE=rest: đối chiếu + lượt 2, 3 (workflow cài Flutter trước bước này).
 # Không đặt STAGE: chạy hết (workflow cũ, chỉ team tan).
 STAGE=${STAGE:-all}
+# Mã commit đang tính: workflow rest (build-reports-rest.yml, sự kiện workflow_run) có GITHUB_SHA = HEAD main lúc
+# kích hoạt → dùng SRC_SHA = commit của lượt chính
+SRC=${SRC_SHA:-${GITHUB_SHA:-}}
 
 prefix_of() { [ "$1" = tan ] && echo '' || echo "t/$1"; }
 # Sale Sup 'Cả 2': mỗi bảng tách theo team (dòng + Tổng từng team như xem riêng) + 1 dòng Total chung
@@ -27,7 +30,7 @@ prune() { python $P/prune_variants.py _reports --keep 2 || true; }
 # data mới phải chờ, app APK đứng ở bản cũ. Có commit mới trên main chạm data/ App.py / pipeline (= đã có lượt mới
 # đang chờ) → dừng rest ngay, nhường lượt mới (lượt mới tự làm lại phần rest).
 newer_waiting() {
-  [ -n "${GITHUB_SHA:-}" ] || return 1
+  [ -n "${SRC:-}" ] || return 1
   # data team Vy (repo Vyntt) mới hơn bản đang tính → lượt theo lịch (15 phút/lần) sẽ chạy → nhường
   if [ -f _reports/t/vy/manifest.json ]; then
     local vh vb
@@ -37,9 +40,9 @@ newer_waiting() {
   fi
   git fetch -q --depth=1 origin main 2>/dev/null || return 1
   local head; head=$(git rev-parse FETCH_HEAD 2>/dev/null) || return 1
-  [ "$head" != "$GITHUB_SHA" ] || return 1
-  git fetch -q --depth=1 origin "$GITHUB_SHA" 2>/dev/null || true
-  git diff --name-only "$GITHUB_SHA" "$head" 2>/dev/null \
+  [ "$head" != "$SRC" ] || return 1
+  git fetch -q --depth=1 origin "$SRC" 2>/dev/null || true
+  git diff --name-only "$SRC" "$head" 2>/dev/null \
     | grep -qE '^(data/|App\.py$|native/pipeline/|native/app/lib/logic/|native/ci/|\.github/workflows/build-reports\.yml$)'
 }
 yield_if_newer() {
@@ -91,7 +94,7 @@ team_merge
 prune
 # Đưa data mới lên cho app NGAY, đối chiếu chạy sau: lệch thì job báo đỏ (để sửa) nhưng không
 # giữ data cũ lại cả buổi
-bash native/ci/publish.sh _reports "Lượt 1 từ ${GITHUB_SHA::7}"
+bash native/ci/publish.sh _reports "Lượt 1 từ ${SRC::7}"
 fi
 [ "$STAGE" = first ] && exit 0
 
@@ -107,7 +110,7 @@ if [ -d _probes ] && [ "$STAGE" != rest ]; then
   team_merge
   prune
   echo "::endgroup::"
-  bash native/ci/publish.sh _reports "Lượt 1 + bộ lọc từ ${GITHUB_SHA::7}"
+  bash native/ci/publish.sh _reports "Lượt 1 + bộ lọc từ ${SRC::7}"
 fi
 [ "$STAGE" = probes ] && exit 0
 
@@ -130,7 +133,7 @@ for team in $TEAMS; do
   echo "::endgroup::"
   [ "$team" = all ] && team_merge
   prune
-  bash native/ci/publish.sh _reports "Đầy đủ ($team) từ ${GITHUB_SHA::7}"
+  bash native/ci/publish.sh _reports "Đầy đủ ($team) từ ${SRC::7}"
 done
 
 echo "::group::Lượt 3: tính sẵn tổ hợp bộ lọc kiểu tính lại — team Tân (tối đa 45 phút)"
@@ -138,7 +141,7 @@ echo "::group::Lượt 3: tính sẵn tổ hợp bộ lọc kiểu tính lại �
 for round in 1 2 3; do
   yield_if_newer
   python $P/precompute_filters.py --app App.py --reports _reports --out _filters --budget 900 || true
-  bash native/ci/filters_publish.sh _filters "Tính sẵn từ ${GITHUB_SHA::7} (đợt $round)" || true
+  bash native/ci/filters_publish.sh _filters "Tính sẵn từ ${SRC::7} (đợt $round)" || true
 done
 echo "::endgroup::"
 
