@@ -145,23 +145,55 @@ class ReportRepository {
     } catch (_) {}
   }
 
+  /// Thông tin bản lưu trên máy: {ref: mã commit branch reports lúc tải, etag: mã nội dung GitHub trả về}.
+  Future<Map<String, dynamic>> _meta(File cache) async {
+    try {
+      final f = File('${cache.path}.meta');
+      if (await f.exists()) return (jsonDecode(await f.readAsString()) as Map).cast<String, dynamic>();
+    } catch (_) {}
+    return {};
+  }
+
+  Future<void> _saveMeta(File cache, String? ref, String? etag) async {
+    try {
+      await File('${cache.path}.meta').writeAsString(jsonEncode({'ref': ref, 'etag': etag}));
+    } catch (_) {}
+  }
+
+  /// Tải 1 file (11/12/2026 — APK tải chậm vì lần nào cũng tải lại nguyên file):
+  ///  • bản trên máy cùng mã commit (file theo commit không bao giờ đổi) → đọc ngay, KHÔNG gọi mạng;
+  ///  • khác commit → hỏi kèm If-None-Match (ETag = mã nội dung): file không đổi → GitHub trả 304, dùng bản máy;
+  ///  • mất mạng → bản đã lưu lần trước.
   Future<Loaded<String>> _get(String rel0) async {
     final rel = '$_prefix$rel0';
     final cache = await _cacheFile(rel);
+    final ref = _ref;
+    final has = await cache.exists();
+    final meta = has ? await _meta(cache) : const <String, dynamic>{};
+    if (has && ref != null && meta['ref'] == ref) {
+      return Loaded(await cache.readAsString(), false);
+    }
     try {
-      final ref = _ref;
       // ?v= tránh CDN giữ bản cũ khi chưa lấy được mã commit
       final url = ref != null
           ? '${dataBaseUrl.substring(0, dataBaseUrl.length - 'reports/'.length)}$ref/$rel'
           : '$dataBaseUrl$rel?v=${DateTime.now().millisecondsSinceEpoch ~/ 60000}';
+      final etag = meta['etag'] as String?;
       final res = await _client
-          .get(Uri.parse(url))
-          .timeout(const Duration(seconds: 20));
+          .get(Uri.parse(url), headers: {
+            if (has && etag != null && etag.isNotEmpty) 'If-None-Match': etag,
+          })
+          .timeout(const Duration(seconds: 30));
+      if (res.statusCode == 304 && has) {
+        await _saveMeta(cache, ref, etag);
+        return Loaded(await cache.readAsString(), false);
+      }
       if (res.statusCode != 200) {
         throw HttpException('HTTP ${res.statusCode}');
       }
       final body = utf8.decode(res.bodyBytes);
       await cache.writeAsString(body);
+      await _saveMeta(cache, ref, res.headers['etag']);
       return Loaded(body, false);
     } catch (e) {
       if (await cache.exists()) {
