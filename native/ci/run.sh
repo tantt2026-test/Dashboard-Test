@@ -28,6 +28,13 @@ prune() { python $P/prune_variants.py _reports --keep 2 || true; }
 # đang chờ) → dừng rest ngay, nhường lượt mới (lượt mới tự làm lại phần rest).
 newer_waiting() {
   [ -n "${GITHUB_SHA:-}" ] || return 1
+  # data team Vy (repo Vyntt) mới hơn bản đang tính → lượt theo lịch (15 phút/lần) sẽ chạy → nhường
+  if [ -f _reports/t/vy/manifest.json ]; then
+    local vh vb
+    vh=$(git ls-remote https://github.com/Tantt2026/Vyntt_Dashboard.git HEAD 2>/dev/null | cut -f1)
+    vb=$(python3 -c "import json;print(json.load(open('_reports/t/vy/manifest.json')).get('data_sc') or '')" 2>/dev/null)
+    [ -n "$vh" ] && [ -n "$vb" ] && [ "$vh" != "$vb" ] && return 0
+  fi
   git fetch -q --depth=1 origin main 2>/dev/null || return 1
   local head; head=$(git rev-parse FETCH_HEAD 2>/dev/null) || return 1
   [ "$head" != "$GITHUB_SHA" ] || return 1
