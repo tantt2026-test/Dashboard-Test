@@ -113,6 +113,10 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
         _kpiMonth = k;
         _idx = idx;
       });
+      // APK tự tính: data mới → tính trước các báo cáo trong nền (điện thoại đọc Excel lần đầu chậm)
+      if (changed && Platform.isAndroid && LocalEngine.instance.available && idx != null) {
+        widget.repo.prewarmLive(idx);
+      }
     } catch (_) {
       // mất mạng → thử lại phút sau
     } finally {

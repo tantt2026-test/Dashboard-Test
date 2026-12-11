@@ -363,6 +363,7 @@ class ReportDoc {
 }
 
 final Map<String, ReportDoc> _liveDocs = {};
+final Map<String, Future<ReportDoc>> _liveInflight = {};
 
 extension KpiRepository on ReportRepository {
   Future<Loaded<KpiIndex>> kpiIndex(String monthKey) async {
@@ -414,6 +415,54 @@ extension KpiRepository on ReportRepository {
       final k = '$team|$sc|$dsc|$code|$date|${nv ?? ''}';
       final hit = _liveDocs[k];
       if (hit != null) return Loaded(hit, false);
+      // đang tính (vd. app tính trước trong nền) → chờ chung, không tính 2 lần
+      final running = _liveInflight[k];
+      if (running != null) return Loaded(await running, false);
+      final fut = _computeLive(idx, code, date, nv, sc, dsc, k);
+      _liveInflight[k] = fut;
+      try {
+        return Loaded(await fut, false);
+      } finally {
+        _liveInflight.remove(k);
+      }
+    }
+    final name = nv == null ? '$date.json' : '${date}__${idx.nvSlugs[nv]}.json';
+    final r = await _getPublic('kpi/${idx.monthKey}/$code/$name');
+    return Loaded(
+      ReportDoc.fromJson(jsonDecode(r.value) as Map<String, dynamic>),
+      r.fromCache,
+    );
+  }
+
+  /// APK tự tính: có data mới (GitHub chưa xuất) → tính trước lần lượt mọi báo cáo ngày mặc định
+  /// trong nền (đọc Excel lần đầu chậm trên điện thoại) → bấm vào là có ngay.
+  Future<void> prewarmLive(KpiIndex idx, {String? first}) async {
+    if (!(ReportRepository._isLiveTanData(idx.monthKey) || ReportRepository._isLiveVy)) return;
+    final codes = [
+      ?first,
+      for (final r in idx.reports)
+        if (r.code != first) r.code,
+    ];
+    for (final c in codes) {
+      if (!(ReportRepository._isLiveTanData(idx.monthKey) || ReportRepository._isLiveVy)) return;
+      try {
+        await kpiDoc(idx, c, idx.defaultDate, null);
+      } catch (_) {}
+    }
+  }
+
+  Future<ReportDoc> _computeLive(
+    KpiIndex idx,
+    String code,
+    String date,
+    String? nv,
+    String? sc,
+    String? dsc,
+    String k,
+  ) async {
+    {
+      final live = ReportRepository._live;
+      final team = ReportRepository.team;
       final rep = idx.reports.firstWhere((r) => r.code == code);
       final items = await live.compute({
         'month_key': idx.monthKey,
@@ -444,14 +493,8 @@ extension KpiRepository on ReportRepository {
       }, items);
       if (_liveDocs.length > 200) _liveDocs.clear();
       _liveDocs[k] = doc;
-      return Loaded(doc, false);
+      return doc;
     }
-    final name = nv == null ? '$date.json' : '${date}__${idx.nvSlugs[nv]}.json';
-    final r = await _getPublic('kpi/${idx.monthKey}/$code/$name');
-    return Loaded(
-      ReportDoc.fromJson(jsonDecode(r.value) as Map<String, dynamic>),
-      r.fromCache,
-    );
   }
 
   /// Bản đã xuất sẵn trên GitHub (không tự tính lại) — dùng cho ô 🔍 dò nội dung mọi báo cáo.

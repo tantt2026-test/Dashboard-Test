@@ -103,6 +103,18 @@ class FilterCache {
     final job = FilterJob(key);
     _jobs[key] = job;
     () async {
+      // APK tự tính (điện thoại chậm hơn Mac nhiều): GitHub đã tính sẵn tổ hợp này → lấy luôn (~1 giây)
+      if (Platform.isAndroid && LocalEngine.instance.available) {
+        try {
+          final pre = await _read(req['sc'] as String, key).timeout(const Duration(seconds: 8));
+          if (pre != null) {
+            job.items = pre;
+            LocalEngine.instance.log('github có sẵn', req, pre);
+            onUpdate();
+            return;
+          }
+        } catch (_) {}
+      }
       // App Mac: tự chạy App.py trên máy (vài giây); lỗi thì quay về GitHub như điện thoại
       if (LocalEngine.instance.available) {
         job.local = true;
