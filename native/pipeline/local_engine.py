@@ -60,6 +60,43 @@ def _turnover(root, mk):
     return export_reports.export_turnover(ns, mk)
 
 
+def handle(msg):
+    """1 yêu cầu → 1 câu trả lời (dict). Dùng chung cho Mac/Win (stdin) và Android (android_main.py, socket)."""
+    t = time.time()
+    try:
+        op = msg.get('op')
+        if op == 'combine':
+            # Sale Sup 'Cả 2': ghép data 2 team (team_data.py — giống GitHub)
+            import team_data
+            # cache: chỉ ghép lại file đổi nội dung; workers: ghép song song nhiều file (lần đầu)
+            team_data.combine_dirs(msg['a'], msg['b'], msg['out'], workers=msg.get('workers') or 1,
+                                   cache_dir=msg.get('cache'))
+            return {'id': msg.get('id'), 'ok': True, 'secs': round(time.time() - t, 1)}
+        parts = msg.get('parts') or {}
+        keep = 3 if parts else 2  # 2: đổi Sup Tân ↔ Vy không phải nạp lại App.py + data
+        app = _app(msg['root'], keep)
+        export_kpi._app = app
+        if op == 'plan':
+            res = {'id': msg.get('id'), 'plan': _plan(app, msg['root'], msg['month_key'])}
+        elif op == 'turnover':
+            res = {'id': msg.get('id'), 'turnover': _turnover(msg['root'], msg['month_key'])}
+        else:
+            req = msg['req']
+            if parts:  # Sale Sup 'Cả 2': tách bảng theo team + Total chung
+                apps = {'all': app, **{k: _app(r, 3) for k, r in parts.items()}}
+                items, status = run_request.compute_team(apps, export_kpi, report_doc, filters_probe,
+                                                         req, req['name'], req.get('nav'))
+            else:
+                items, status = run_request.compute(app, export_kpi, report_doc, filters_probe, req,
+                                                    req['name'], req.get('nav'))
+            res = {'id': msg.get('id'), 'status': status, 'items': items}
+        res['secs'] = round(time.time() - t, 1)
+        return res
+    except Exception as e:  # noqa: BLE001
+        traceback.print_exc()
+        return {'id': msg.get('id'), 'error': f'{type(e).__name__}: {e}'[:500]}
+
+
 def main():
     out = sys.stdout
     sys.stdout = sys.stderr  # print() của App.py không lẫn vào kênh trả lời
@@ -68,41 +105,7 @@ def main():
     for line in sys.stdin:
         if not line.strip():
             continue
-        msg = json.loads(line)
-        t = time.time()
-        try:
-            op = msg.get('op')
-            if op == 'combine':
-                # Sale Sup 'Cả 2': ghép data 2 team (team_data.py — giống GitHub)
-                import team_data
-                # cache: chỉ ghép lại file đổi nội dung; workers: ghép song song nhiều file (lần đầu)
-                team_data.combine_dirs(msg['a'], msg['b'], msg['out'], workers=msg.get('workers') or 1,
-                                       cache_dir=msg.get('cache'))
-                out.write(json.dumps({'id': msg.get('id'), 'ok': True, 'secs': round(time.time() - t, 1)}) + '\n')
-                out.flush()
-                continue
-            parts = msg.get('parts') or {}
-            keep = 3 if parts else 2  # 2: đổi Sup Tân ↔ Vy không phải nạp lại App.py + data
-            app = _app(msg['root'], keep)
-            export_kpi._app = app
-            if op == 'plan':
-                res = {'id': msg.get('id'), 'plan': _plan(app, msg['root'], msg['month_key'])}
-            elif op == 'turnover':
-                res = {'id': msg.get('id'), 'turnover': _turnover(msg['root'], msg['month_key'])}
-            else:
-                req = msg['req']
-                if parts:  # Sale Sup 'Cả 2': tách bảng theo team + Total chung
-                    apps = {'all': app, **{k: _app(r, 3) for k, r in parts.items()}}
-                    items, status = run_request.compute_team(apps, export_kpi, report_doc, filters_probe,
-                                                             req, req['name'], req.get('nav'))
-                else:
-                    items, status = run_request.compute(app, export_kpi, report_doc, filters_probe, req,
-                                                        req['name'], req.get('nav'))
-                res = {'id': msg.get('id'), 'status': status, 'items': items}
-            res['secs'] = round(time.time() - t, 1)
-        except Exception as e:  # noqa: BLE001
-            traceback.print_exc()
-            res = {'id': msg.get('id'), 'error': f'{type(e).__name__}: {e}'[:500]}
+        res = handle(json.loads(line))
         out.write(json.dumps(res, ensure_ascii=False) + '\n')
         out.flush()
 

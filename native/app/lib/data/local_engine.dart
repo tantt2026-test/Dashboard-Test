@@ -4,6 +4,9 @@ import 'dart:io';
 
 import 'package:http/http.dart' as http;
 
+import 'app_dirs.dart';
+import 'py_bridge.dart';
+
 import 'filter_cache.dart' show ghRepo, ghToken;
 
 /// App Mac: tự chạy App.py trên máy (Python 3.12 + pandas như Streamlit Cloud đóng gói trong
@@ -35,8 +38,11 @@ class LocalEngine {
     return File(w).existsSync() ? w : '${py}python\\python.exe';
   }
 
-  /// Có máy tính tại chỗ (bản Mac build bằng build_mac.sh, bản Windows có thư mục py/).
-  bool get available => _pyDir != null;
+  /// APK build bằng native/androidpy/build_android.sh (có Python nhúng, --dart-define=KPI_PY=1).
+  static const _androidPy = bool.fromEnvironment('KPI_PY');
+
+  /// Có máy tính tại chỗ (bản Mac build bằng build_mac.sh, bản Windows có thư mục py/, APK có Python).
+  bool get available => Platform.isAndroid ? _androidPy : _pyDir != null;
 
   /// Windows không cho tạo symlink file (cần quyền admin) → chép file; thư mục dùng junction.
   static bool get _win => Platform.isWindows;
@@ -89,13 +95,16 @@ class LocalEngine {
 
   final http.Client _client = http.Client();
   final Map<String, Future<String>> _snaps = {};
-  Process? _proc;
+  /// Gửi 1 dòng JSON tới Python (Mac/Win: stdin tiến trình; Android: socket tới android_main.py).
+  void Function(String)? _send;
   Future<void>? _starting;
   final Map<int, Completer<Map<String, dynamic>>> _wait = {};
   int _nextId = 0;
   String _buf = '';
 
-  String get _home => _win
+  String get _home => Platform.isAndroid
+      ? '${appDataDir()}/engine'
+      : _win
       ? '${Platform.environment['LOCALAPPDATA'] ?? Platform.environment['APPDATA'] ?? Directory.systemTemp.path}'
           '\\KPI Dashboard\\engine'
       : '${Platform.environment['HOME']}/Library/Application Support/KPI Dashboard';
@@ -103,10 +112,12 @@ class LocalEngine {
   /// Chuẩn bị sẵn (gọi khi app có manifest): tải data + bật Python để lần lọc đầu đỡ chờ.
   void warmUp(String sc) {
     if (!available) return;
+    log('warmUp $sc', const {}, null);
     snapshot(sc)
         .then((_) => _ensureProc())
+        .then((_) => log('python sẵn sàng', const {}, null))
         .then((_) => _selfTest(sc))
-        .catchError((_) {});
+        .catchError((Object e) => log('warmUp lỗi $e', const {}, null));
   }
 
   /// Kiểm tra khi build: `open --env KPI_SELFTEST=<req JSON> "KPI Dashboard.app"`
@@ -313,9 +324,17 @@ class LocalEngine {
         }
         if (r == null || r.statusCode != 200)
           throw HttpException('Tải $path lỗi ${r?.statusCode}');
-        final tmp = File('${blob.path}.part');
+        // tên tạm riêng mỗi lần tải: 2 luồng (warmUp + checkLive) tải cùng file không đè nhau
+        final tmp = File('${blob.path}.part${DateTime.now().microsecondsSinceEpoch}');
         await tmp.writeAsBytes(r.bodyBytes, flush: true);
-        await tmp.rename(blob.path);
+        try {
+          await tmp.rename(blob.path);
+        } catch (_) {
+          if (!blob.existsSync()) rethrow;
+          try {
+            tmp.deleteSync();
+          } catch (_) {}
+        }
       }
       final dst = File('$dirPath/$path');
       dst.parent.createSync(recursive: true);
@@ -378,7 +397,91 @@ class LocalEngine {
     } catch (_) {}
   }
 
-  Future<void> _ensureProc() => _starting ??= () async {
+  Future<void> _ensureProc() =>
+      _starting ??= (Platform.isAndroid ? _ensureAndroid() : _ensureDesktop());
+
+  static bool _pyRunning = false;
+  static const _port = 47831;
+  static final _secret =
+      '${DateTime.now().microsecondsSinceEpoch}${Object().hashCode}';
+
+  /// Android: Python nhúng (serious_python) chạy android_main.py ở luồng nền 1 lần / lần mở app,
+  /// mở cổng 127.0.0.1:[_port] → nối socket, gửi mã bí mật, rồi trao đổi từng dòng JSON như Mac.
+  Future<void> _ensureAndroid() async {
+    if (!_pyRunning) {
+      final appDir = await pyPrepare();
+      Directory(_home).createSync(recursive: true);
+      final err = await pyRun('$appDir/android_main.py', {
+        'KPI_PORT': '$_port',
+        'KPI_SECRET': _secret,
+        'KPI_APP_DIR': appDir,
+        'HOME': _home,
+        'TMPDIR': Directory.systemTemp.path,
+        'PYTHONIOENCODING': 'utf-8',
+        'PYTHONUTF8': '1',
+      });
+      if (err != null) {
+        _starting = null;
+        throw StateError('Không khởi động được Python: $err');
+      }
+      _pyRunning = true;
+    }
+    Socket? sock;
+    final until = DateTime.now().add(const Duration(seconds: 90));
+    while (sock == null) {
+      try {
+        sock = await Socket.connect(InternetAddress.loopbackIPv4, _port,
+            timeout: const Duration(seconds: 2));
+      } catch (_) {
+        if (DateTime.now().isAfter(until)) {
+          _starting = null;
+          throw StateError('Python tại chỗ không phản hồi');
+        }
+        await Future<void>.delayed(const Duration(milliseconds: 500));
+      }
+    }
+    final s = sock;
+    final ready = Completer<void>();
+    s.cast<List<int>>().transform(utf8.decoder).listen((chunk) {
+      _buf += chunk;
+      int nl;
+      while ((nl = _buf.indexOf('\n')) >= 0) {
+        final line = _buf.substring(0, nl);
+        _buf = _buf.substring(nl + 1);
+        if (line.trim().isEmpty) continue;
+        final m = jsonDecode(line) as Map<String, dynamic>;
+        if (m.containsKey('ready')) {
+          if (m['ready'] == true) {
+            if (!ready.isCompleted) ready.complete();
+          } else if (!ready.isCompleted) {
+            ready.completeError(StateError('Python lỗi: ${m['error']}'));
+          }
+          continue;
+        }
+        _wait.remove(m['id'])?.complete(m);
+      }
+    }, onDone: () {
+      _send = null;
+      _starting = null;
+      _buf = '';
+      for (final c in _wait.values) {
+        c.completeError(StateError('Mất kết nối Python tại chỗ'));
+      }
+      _wait.clear();
+      if (!ready.isCompleted) ready.completeError(StateError('Mất kết nối Python tại chỗ'));
+    }, onError: (_) {});
+    s.add(utf8.encode('$_secret\n'));
+    try {
+      await ready.future.timeout(const Duration(seconds: 120));
+    } catch (e) {
+      _starting = null;
+      s.destroy();
+      rethrow;
+    }
+    _send = (line) => s.add(utf8.encode('$line\n'));
+  }
+
+  Future<void> _ensureDesktop() async {
     final py = _pyDir!;
     final p = await Process.start(
       _pyExe(py),
@@ -409,7 +512,7 @@ class LocalEngine {
     p.stderr.drain<void>();
     p.exitCode.then((code) {
       log('python dừng (mã $code)', const {}, null);
-      _proc = null;
+      _send = null;
       _starting = null;
       _buf = '';
       for (final c in _wait.values) {
@@ -420,8 +523,8 @@ class LocalEngine {
         ready.completeError(StateError('Không khởi động được Python tại chỗ'));
     });
     await ready.future.timeout(const Duration(seconds: 60));
-    _proc = p;
-  }();
+    _send = p.stdin.writeln;
+  }
 
   /// Nhật ký bộ lọc (Application Support/KPI Dashboard/filter.log, giữ ~1 MB gần nhất):
   /// yêu cầu, nơi tính, và dòng đầu + dòng tổng bảng đầu tiên → dò khi số khác Streamlit.
@@ -430,7 +533,7 @@ class LocalEngine {
     Map<String, dynamic> req,
     List<Map<String, dynamic>>? items,
   ) {
-    if (!Platform.isMacOS && !_win) return;
+    if (!Platform.isMacOS && !_win && !(Platform.isAndroid && _androidPy)) return;
     try {
       String brief = '';
       if (items != null) {
@@ -440,6 +543,8 @@ class LocalEngine {
             [for (final c in (r as List).take(6)) (c as Map)['x']].join(' | ');
         if (b.isNotEmpty) brief = ' ⇒ ${row(b.first)} … ${row(b.last)}';
       }
+      // ignore: avoid_print
+      if (Platform.isAndroid) print('KPIENG [$what] ${jsonEncode(req)}$brief');
       final f = File('$_home/filter.log')..parent.createSync(recursive: true);
       if (f.existsSync() && f.lengthSync() > 1 << 20) f.writeAsStringSync('');
       f.writeAsStringSync(
@@ -459,7 +564,7 @@ class LocalEngine {
     await _ensureProc();
     final id = ++_nextId;
     final c = _wait[id] = Completer<Map<String, dynamic>>();
-    _proc!.stdin.writeln(jsonEncode({...msg, 'id': id, 'root': root}));
+    _send!(jsonEncode({...msg, 'id': id, 'root': root}));
     final res = await c.future.timeout(wait);
     if (res['error'] != null) throw StateError('${res['error']}');
     return res;
@@ -476,6 +581,7 @@ class LocalEngine {
           }
         : null;
     final res = await _call(null, {'req': req, 'parts': ?parts}, root: root);
+    log('tính xong ${req['code']} ${res['secs']}s', const {}, null);
     return [
       for (final i in res['items'] as List) (i as Map).cast<String, dynamic>(),
     ];
