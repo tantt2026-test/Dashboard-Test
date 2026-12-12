@@ -18,7 +18,7 @@ import 'turnover_page.dart';
 /// Khung app: danh sách 18 báo cáo tab KPI (menu trượt trên điện thoại,
 /// thanh bên cố định trên Mac / màn hình rộng).
 /// Hiện ở cuối menu để biết đang dùng bản nào (tăng mỗi lần build bản mới).
-const appVersion = '1.8.5';
+const appVersion = '1.8.6';
 
 /// Icon theo từng chương trình thưởng SUP (thay ổ khoá 🔒) — áp ngay cả khi manifest GitHub còn tên cũ.
 const _supIcons = {
@@ -496,9 +496,9 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
             Padding(
               padding: const EdgeInsets.fromLTRB(16, 8, 16, 10),
               // menu chỉ dựng lại khi màn hình chính dựng lại → tự làm mới mỗi giây để thấy trạng thái máy tính
-              child: StreamBuilder<int>(
-                stream: Stream.periodic(const Duration(seconds: 1), (i) => i),
-                builder: (context, _) => Text(
+              child: _Tick(
+                on: Platform.isAndroid && LocalEngine.instance.available,
+                builder: (context) => Text(
                   'Phiên bản $appVersion'
                   '${_manifest?.generatedAt != null ? ' · dữ liệu ${_fmtTime(_manifest!.generatedAt!)}' : ''}'
                   '${LocalEngine.instance.liveSc != null && LocalEngine.instance.liveSc == _manifest?.sourceCommit ? ' (máy tự tính)' : ''}'
@@ -761,4 +761,36 @@ class _MenuTileState extends State<_MenuTile> {
       ),
     );
   }
+}
+
+
+/// Dựng lại [builder] mỗi giây khi [on] (Android: trạng thái máy tính tự tính); Mac/Win dựng 1 lần.
+class _Tick extends StatefulWidget {
+  const _Tick({required this.on, required this.builder});
+  final bool on;
+  final WidgetBuilder builder;
+  @override
+  State<_Tick> createState() => _TickState();
+}
+
+class _TickState extends State<_Tick> {
+  Timer? _t;
+  @override
+  void initState() {
+    super.initState();
+    if (widget.on) {
+      _t = Timer.periodic(const Duration(seconds: 1), (_) {
+        if (mounted) setState(() {});
+      });
+    }
+  }
+
+  @override
+  void dispose() {
+    _t?.cancel();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => widget.builder(context);
 }
