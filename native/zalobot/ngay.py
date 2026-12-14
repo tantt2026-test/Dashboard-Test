@@ -5,12 +5,12 @@ import re
 
 THU = {0: {'2', '25'}, 1: {'3', '36'}, 2: {'4', '47'}, 3: {'5', '25'}, 4: {'6', '36'}, 5: {'7', '47'}}  # thứ VT như App.py
 _W = r'(?<![\w/])(?:{})(?![\w/])'
-_LUY_KE = re.compile(_W.format(r'tháng|thang|t\d{1,2}|mtd|lũy kế|luỹ kế|luy ke|cộng dồn|cong don|từ đầu|tu dau|tuần|tuan|đến nay|den nay|tới nay|toi nay'
+_LUY_KE = re.compile(_W.format(r'tháng|thang|t\d{1,2}|mtd|lũy kế|luỹ kế|luy ke|cộng dồn|cong don|từ đầu|tu dau|(?<!cáo )(?<!cao )tuần|(?<!cáo )(?<!cao )tuan|đến nay|den nay|tới nay|toi nay'
                                r'|tới giờ|toi gio|đến giờ|den gio|bây giờ|bay gio|hiện tại|hien tai|hiện giờ|hien gio|mới nhất|moi nhat|lâu nay|xưa nay|năm nay'), re.I)
-_NGAY = [(0, r'(?:(?<!tiêu )(?<!tieu )(?:ngày|ngay) )?(?:hôm|hom|bữa|bua) nay|ngày nay|ngay nay|(?:trong|trong cái) ngày|trong ngay|(?:sáng|sang|trưa|trua|chiều|chieu|tối|toi) nay|nay'),
-         (1, r'(?:ngày |ngay )?(?:hôm|hom|bữa|bua) qua'), (2, r'(?:hôm|hom|bữa|bua) (?:kia|trước|truoc)')]
-_DATE = re.compile(r'(?:ngày\s+|ngay\s+)?(?<![\d/])(\d{1,2})/(\d{1,2})(?:/(\d{4}|\d{2}))?(?![\d/])', re.I)
-_D = re.compile(r'(?:ngày|ngay)\s+(\d{1,2})(?![\d/])', re.I)
+_NGAY = [(0, r'(?:(?<!tiêu )(?<!tieu )(?:ngày|ngay) )?(?:hôm|hom|bữa|bua) nay|(?<!tiêu )ngày nay|(?<!tieu )ngay nay|(?:trong|trong cái) ngày|trong ngay|(?:sáng|sang|trưa|trua|chiều|chieu|tối|toi) nay|nay'),
+         (1, r'(?:(?<!tiêu )(?<!tieu )(?:ngày|ngay) )?(?:hôm|hom|bữa|bua) qua'), (2, r'(?:hôm|hom|bữa|bua) (?:kia|trước|truoc)')]
+_DATE = re.compile(r'(?:(?:hôm|hom|bữa|bua)\s+)?(?:(?<!tiêu )(?<!tieu )(?:ngày|ngay)\s+)?(?<![\d/])(\d{1,2})/(\d{1,2})(?:/(\d{4}|\d{2}))?(?![\d/])', re.I)
+_D = re.compile(r'(?:hôm |hom )?(?:ngày|ngay|hôm|hom)\s+(\d{1,2})(?![\d/])', re.I)
 
 
 def luy_ke(text):

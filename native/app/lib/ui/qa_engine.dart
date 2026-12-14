@@ -170,9 +170,11 @@ class QaEngine {
       t = t.replaceFirst(tm.group(0)!, ' | top | ');
     } else {
       // "10 kh mua nhiều nhất", "5 nv …" → top N
-      final tn = RegExp(r' (\d{1,3}) (?=(?:kh|khach|khach hang|nv|nhan vien|ban|sp|san pham|cua hang|tiem|nhan|nganh) )')
+      final tn = RegExp(r'(?<! thang| t| ngay) (\d{1,3}) (?=(?:kh|khach|khach hang|nv|nhan vien|ban|sp|san pham|cua hang|tiem|nhan|nganh) )')
           .firstMatch(t);
-      if (tn != null) {
+      // "Wake up 247 bạn nào…": 247 là tên SP, không phải top 247
+      if (tn != null &&
+          !_phrases.any((p) => p.value.startsWith('p:') && ' ${p.key}'.endsWith(' ${tn.group(1)}') && t.contains(' ${p.key} '))) {
         topN = int.parse(tn.group(1)!);
         t = t.replaceFirst(tn.group(0)!, ' | top | ');
       }

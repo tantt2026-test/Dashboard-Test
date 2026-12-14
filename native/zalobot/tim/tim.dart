@@ -62,7 +62,9 @@ class Tim with SearchCalc {
   Map<String, dynamic> ask(String raw, String rawD) {
     final q = raw.replaceAll(RegExp(r'^[\s?!.,;:]+|[\s?!.,;:]+$'), '');
     final bareD = RegExp(r'\d{1,2}/\d{1,2}(?:/\d{2,4})?').firstMatch(rawD);
-    if (bareD != null) {
+    // có tên sản phẩm ("mì của Thành 12/12") → câu hỏi số, không phải trang NV ("mì" không phải "Minh")
+    final coSp = bareD != null && qa.answer(q) != null && ((qa.lastParse?['prods'] as List?) ?? const []).isNotEmpty;
+    if (bareD != null && !coSp) {
       var r = pfQuery(rawD);
       if (r.$2 == null && qa.answer(q) == null) {  // có ý hỏi số ("Thơm bán được bao nhiêu") → trả lời đúng câu hỏi
         final rest = _bare('${rawD.substring(0, bareD.start)} ${rawD.substring(bareD.end)}', {'stop', 'by_nv'});
@@ -83,7 +85,8 @@ class Tim with SearchCalc {
     final pre = RegExp(r'^(?:khách hàng|khach hang|khách|khach|kh|cửa hàng|ch)\s+', caseSensitive: false).firstMatch(q);
     final onlyKh = pre != null;
     final a = qa.answer(q);
-    final plain = onlyKh &&
+    final dungTen = onlyKh && sKh.any((k) => fold('${k['n']}') == fold(q.substring(pre.end)));
+    final plain = dungTen || onlyKh &&
         ((qa.lastParse?['keys'] as Set?) ?? const {}).difference({'by_kh', 'stop'}).isEmpty &&
         _find(sKhKey, sKh, q.substring(pre.end)).isNotEmpty;
     if (a != null && !plain) return {'kind': 'qa', 'items': a.items, 'left': '${qa.lastParse?['left'] ?? ''}'};

@@ -33,7 +33,9 @@ SYNC = {False: [(6, 30), (13, 30), (17, 40), (18, 30), (21, 45)], True: [(13, 30
 DEPTH = '40'  # số commit giữ lại: đủ để tìm lần đổi data gần nhất (chỉ 1 commit thì mọi file bị coi là vừa đổi)
 sys.path[:0] = [HERE, os.path.join(REPO, 'native', 'pipeline')]
 
+import loi  # noqa: E402
 import mau  # noqa: E402
+import nghe  # noqa: E402
 import ngay  # noqa: E402
 import query  # noqa: E402
 import render  # noqa: E402
@@ -211,6 +213,9 @@ class Data:
         return dt.datetime.fromtimestamp(int(t)) if t else dt.datetime.min
 
     def _handle(self, msg):
+        mk = msg.get('month_key') or (msg.get('req') or {}).get('month_key')
+        if self.ns_mk and mk != self.ns_mk[1]:  # App.py nạp tháng khác → bảng đơn trong bộ nhớ không còn là của tháng cũ
+            self.ns_mk = None
         with contextlib.redirect_stdout(sys.stderr):
             r = self.eng.handle({'id': 1, 'root': REPO, **msg})
         if r.get('error'):
@@ -267,6 +272,20 @@ class Ask(Exception):
     """Câu nhắn chưa đủ rõ / chưa có số → nội dung trả lời lại người dùng."""
 
 
+def bo_thang(q, today):
+    """→ (câu bỏ chữ chỉ tháng, số tháng | None). Câu so sánh 2 tháng giữ nguyên."""
+    if re.search(r'(?<!doanh )\bso (voi |sanh )?(t\d|thang)|\bso sanh\b|\btung thang\b', q):
+        return q, None
+    m = re.search(r'(?<![a-z0-9/])(?:thang |t)(\d{1,2})(?![\d/])', q)
+    if m and 1 <= int(m[1]) <= 12:
+        return re.sub(r'\s+', ' ', q[:m.start()] + ' ' + q[m.end():]).strip(), int(m[1])
+    for w, k in ((r'thang (?:truoc|roi|vua roi|vua qua|qua|cu)', (today.month - 2) % 12 + 1), (r'thang (?:nay|hien tai)', today.month)):
+        n, c = re.subn(rf'(?<![a-z0-9]){w}(?![a-z0-9])', ' ', q)
+        if c:
+            return re.sub(r'\s+', ' ', n).strip(), k
+    return q, None
+
+
 def resolve(data, text):
     """Câu nhắn → (plan, báo cáo, ngày ISO, NV | None); None = xin menu. Không hiểu → Ask."""
     q = query.norm(text)
@@ -277,27 +296,36 @@ def resolve(data, text):
     try:
         q, day = query.parse_date(q, today)
     except ValueError:
-        raise Ask('Ngày không hợp lệ bro. Nhắn dạng 13/12 nhé.') from None
+        raise Ask('Dạ ngày này không có trên lịch Anh ơi, Anh nhắn lại dạng 13/12 giúp em nha. (Ngày không hợp lệ)') from None
     if day:
         mk = f'Thang{day.month:02d}'
         if mk not in data.months():
-            raise Ask(f'Chưa có data tháng {day.month}/{day.year} bro.')
+            raise Ask(f'Dạ Anh ơi, em chưa có data tháng {day.month}/{day.year} ạ.')
+    q, thang = bo_thang(q, today)
+    if thang and thang != today.month and not day and query.goi_ten(q, [r for r in data.plan(mk)['reports'] if r['group'] in ('kpi', 'sup')]):  # 'combo tháng trước' → số chốt tháng đó
+        mk = f'Thang{thang:02d}'
+        if mk not in data.months():
+            raise Ask(f'Dạ Anh ơi, em chưa có data tháng {thang} ạ.')
+        cu = data.plan(mk)
+        day = dt.date.fromisoformat(cu['dates'][-1]) if cu['dates'] else None
+    elif thang and thang != today.month:
+        q += f' thang {thang} nay_de_hoi_tu_do'  # doanh số / sản phẩm tháng khác → ô 🔍 trả lời
     plan = data.plan(mk)
     if not q and not day or q in ('menu', 'help', 'start', '/start', 'hi', 'hello', 'alo', 'chao', 'xin chao', 'danh sach'):
         return None
     if day and (plan['year'] != day.year or day.isoformat() not in plan['dates']):
         ds = plan['dates']
         rng = f"{ds[0][8:]}/{ds[0][5:7]} đến {ds[-1][8:]}/{ds[-1][5:7]}" if ds else 'trống'
-        raise Ask(f"Ngày {day:%d/%m/%Y} chưa có số. Data tháng {plan['month']}/{plan['year']} đang có: {rng}.")
+        raise Ask(f"Dạ ngày {day:%d/%m/%Y} chưa có số Anh ạ. Data tháng {plan['month']}/{plan['year']} em đang có: {rng}. Anh nhắn “hôm qua” hoặc ngày khác là em gửi liền nha.")
     reps = [r for r in plan['reports'] if r['group'] in ('kpi', 'sup')]
-    dem = query.DEM if query.goi_ten(q, reps) else set()
+    dem = query.DEM if query.goi_ten(q, reps) or re.match(r'(bao cao |bc )?(so )?\d{1,2}( |$)', q) else set()
     q, rep = query.find_report(q, reps)
     q, nvs = query.find_nv(q, plan['nv'])
     if len(nvs) > 1:
-        raise Ask('Có mấy người trùng tên, bro nhắn rõ hơn nha:\n' + '\n'.join('• ' + n for n in nvs))
+        raise Ask('Dạ team mình có mấy bạn trùng tên, Anh nhắn rõ thêm họ giúp em nha:\n' + '\n'.join('• ' + n for n in nvs))
     rest = [w for w in query.leftover(q) if w not in dem]
     if rest or (not rep and not nvs):  # không đoán bừa: chữ lạ có thể là tên NV gõ sai → trả nhầm số cả team
-        raise Ask(f'Tao chưa hiểu {"chữ “" + " ".join(rest) + "”" if rest else "ý bro"}. Nhắn "menu" để xem cách hỏi nha.')
+        raise Ask(f'em chưa hiểu {"chữ “" + " ".join(rest) + "”" if rest else "ý Anh"}. Anh nhắn "menu" để xem cách hỏi nha.')
     rep = rep or next(r for r in reps if r['code'] == 'SUMMARY')
     return plan, rep, day.isoformat() if day else plan['default_date'], nvs[0] if nvs else None
 
@@ -312,11 +340,15 @@ def chi_ten_nv(text, plan):
     return bool(nvs) and not query.leftover(rest)
 
 
-def tra_loi_tu_do(z, data, chat, text):
+def tra_loi_tu_do(z, data, chat, text, sua=False):
     """Câu hỏi bất kỳ → trả lời như ô 🔍 Tìm kiếm trên app."""
     mk = f'Thang{dt.date.today().month:02d}'
     plan = data.plan(mk if mk in data.months() else data.months()[-1])
     r = data.tim().ask(plan, text)
+    if r['kind'] == 'chu' and r['text'] == tim.KHONG_HIEU and not sua:  # gõ sai 1 phím ("comob", "Omchi") → sửa rồi hỏi lại 1 lần
+        moi = data.tim().sua(plan, text)
+        if moi:
+            return answer(z, data, chat, moi, sua=True)
     if r['kind'] == 'chu':
         return z.text(chat, r['text'])
     sub = f"Số liệu tới {data.tim().asof} • Data lúc {data.when()}" + (' • CHƯA LẤY ĐƯỢC DATA MỚI (mất mạng)' if data.stale else '')
@@ -331,7 +363,7 @@ def gui_anh(z, chat, title, sub, items, cap0, most=render.MAX_PAGES):
         for i, p in enumerate(pages):
             cap = cap0 if i == 0 else f'Trang {i + 1}/{len(pages)}'
             if not z.photo(chat, p, cap) and not z.photo(chat, p, cap):
-                z.text(chat, f'Ảnh {title} gửi bị lỗi bro, thử lại giúp tao.')
+                z.text(chat, f'Dạ em xin lỗi Anh, ảnh {title} gửi bị lỗi. Anh nhắn lại giúp em một lần nữa nha.')
                 return False
         return True
     finally:
@@ -382,11 +414,13 @@ def mau_cua(text, got):
     _, rep, day, nv = got
     k = {'COMBO': 'COMBO', 'ASO_FOCUS': 'ASO', 'ASO_FOCUS_2': 'ASO'}.get(rep['code'])
     q = query.norm(text)
-    if not k or nv or re.match(r'^(bao cao |bc |so )?\d{1,2}(?![\d/])', q):  # gọi bằng số → báo cáo đầy đủ như app
+    if not k or nv or re.match(r'^(bao cao |bc )?(so )?\d{1,2}(?![\d/])', q):  # gọi bằng số → báo cáo đầy đủ như app
         return None
     today = dt.date.today()
     hoi = ngay.tach(text, today)[1]
     mode = {None: 'nay', today: 'nay', today - dt.timedelta(days=1): 'qua'}.get(hoi)
+    if not hoi and day[:7] != f'{today:%Y-%m}':  # 'combo tháng trước' → báo cáo đầy đủ tháng đó
+        mode = None
     cao = bool(re.search(r'\b(cao|nhieu|tot|gioi|manh) nhat\b|\bdung dau\b|\btop\b', q))
     return (([k], mode, cao) if mode else None)
 
@@ -397,13 +431,13 @@ def send_mau(z, data, chat, kinds, mode, warn='', cao=False):
     want = today - dt.timedelta(days=1) if mode == 'qua' else today
     mk = f'Thang{want.month:02d}'
     if mk not in data.months():
-        return z.text(chat, f'Chưa có data tháng {want.month} bro.')
+        return z.text(chat, f'Dạ Anh ơi, em chưa có data tháng {want.month} ạ.')
     plan = data.plan(mk)
     day = want.isoformat()
     if day not in plan['dates'] or day > plan['data_max_date']:  # data chưa tới ngày cần → lấy ngày gần nhất và nói rõ trên ảnh
         old = [d for d in plan['dates'] if d <= min(day, plan['data_max_date'])]
         if not old:
-            return z.text(chat, f'Tháng {want.month} chưa có số bro.')
+            return z.text(chat, f'Dạ tháng {want.month} chưa có số Anh ạ.')
         day = old[-1]
         warn = warn or f'Data chưa có đơn ngày {want:%d/%m} → số đang tính đến {day[8:]}/{day[5:7]}'
     if data.stale:
@@ -422,14 +456,14 @@ def send_mau(z, data, chat, kinds, mode, warn='', cao=False):
                     cap += '\n\n' + c.nx
                 if not z.photo(chat, p, cap) and not z.photo(chat, p, cap):
                     ok = False
-                    z.text(chat, f'Ảnh {mau.KINDS[k]} gửi bị lỗi bro.')
+                    z.text(chat, f'Dạ em xin lỗi Anh, ảnh {mau.KINDS[k]} gửi bị lỗi ạ.')
                     break
         except mau.KhongCoSo as e:
             z.text(chat, f'{mau.KINDS[k]}: {e}')
         except Exception:  # noqa: BLE001  1 báo cáo lỗi không làm hỏng các báo cáo còn lại
             ok = False
             log('mẫu lỗi', k, traceback.format_exc()[-1200:])
-            z.text(chat, f'{mau.KINDS[k]}: tính bị lỗi bro, tao đã ghi lại trong máy.')
+            z.text(chat, f'Dạ em xin lỗi Anh, phần {mau.KINDS[k]} em tính bị lỗi. Em ghi lại trong máy để sửa rồi ạ.')
         finally:
             shutil.rmtree(tmp, ignore_errors=True)
     return ok
@@ -441,13 +475,14 @@ def cam_on(text):
     return bool(n) and not set(q.split()) - set('em bot a anh nha nhe nhen nhieu nhiu ok oke okie roi da bro ban may nghen very much so you u lam qua tot gioi hay'.split())
 
 
-def answer(z, data, chat, text):
+def answer(z, data, chat, text, sua=False):
     if cam_on(text):
         return z.text(chat, 'Dạ Anh!')
     data.refresh()
     if sched_cmd(z, data, chat, text):
         return
     text, hd = tach_hd(text)
+    text = nghe.chuan(text)
     z = HD(z) if hd else z
     m = mau_req(text)
     if m:
@@ -466,11 +501,11 @@ def answer(z, data, chat, text):
         hoi, d = ngay.tach(text, dt.date.today())  # 'nay doanh số Long' → đúng ngày hôm nay
         got = resolve(data, f'{hoi} {d:%d/%m/%Y}' if d and 'so sánh' not in hoi else text)
         if got and got[1]['code'] == 'SUMMARY' and chi_ten_nv(text, got[0]):
-            return tra_loi_tu_do(z, data, chat, text)
+            return tra_loi_tu_do(z, data, chat, text, sua)
     except Ask as e:
-        if re.search('chưa có số|Chưa có data|Ngày không hợp lệ', str(e)) and not chi_ten_nv(text, next(iter(data.plans.values()))):
+        if re.search('chưa có số|chưa có data|Ngày không hợp lệ', str(e)) and not re.search(r'\b\d{6,}\b', text) and not chi_ten_nv(text, next(iter(data.plans.values()))):
             return z.text(chat, str(e))
-        return tra_loi_tu_do(z, data, chat, text)  # không phải tên báo cáo → hỏi tự do như ô 🔍 trên app
+        return tra_loi_tu_do(z, data, chat, text, sua)  # không phải tên báo cáo → hỏi tự do như ô 🔍 trên app
     if not got:
         return z.text(chat, menu(next(iter(data.plans.values()))))
     z.typing(chat)
@@ -478,6 +513,45 @@ def answer(z, data, chat, text):
     if m:
         return send_mau(z, data, chat, m[0], m[1], cao=m[2])
     send_report(z, data, chat, *got)
+
+
+def sched_la_lenh(text):
+    return bool(re.match(r'(hen|lich|xem lich|xoa lich|thu lich|dat lich|cai lich|bat|tat)\b', query.norm(text)))
+
+
+NHO = {}  # chat → {'q': câu hỏi trước, 'hieu': em đã hiểu là gì, 'luc': giờ, 'sai': Anh vừa chê sai}
+
+
+def tra_loi(z, data, chat, text):
+    """Trả lời tin Anh hỏi trực tiếp: như người nói chuyện, nhớ câu trước, xin lỗi khi gửi sai."""
+    now, cu = time.time(), NHO.get(chat) or {}
+    if now - cu.get('luc', 0) > 1800:
+        cu = {}
+    if cam_on(text):
+        return z.text(chat, loi.cam_on())
+    q = query.norm(text)
+    if q not in ('menu', 'help', 'start', '/start', 'danh sach') and (dap := loi.tro_chuyen(q)):
+        return z.text(chat, dap)
+    sai, chao = loi.phan_nan(text), ''
+    if sai is not None:
+        if not sai:
+            NHO[chat] = {**cu, 'luc': now, 'sai': True}
+            return z.text(chat, loi.xin_loi_hoi(cu.get('q'), cu.get('hieu')))
+        chao, text = loi.chon(loi.XIN_LOI) + '\n\n', sai
+    text = nghe.chuan(text) if not sched_la_lenh(text) else text
+    if cu.get('sai'):
+        text = loi.gon(text) or text
+    if cu.get('q'):
+        try:
+            plan = data.plan(f'Thang{dt.date.today().month:02d}')
+            sau_sai = bool(cu.get('sai') or chao)
+            text = loi.noi_tiep(cu['q'], text, plan['nv'], data.tim().ten_sp(plan), sau_sai) or (loi.giu_ngay(cu['q'], text) if sau_sai else text)
+        except Exception as e:  # noqa: BLE001  không nối được thì hiểu như câu mới
+            log('nối câu', type(e).__name__, str(e)[:150])
+    em = loi.Em(z, chao)
+    answer(em, data, chat, text)
+    if em.kq != 'chua':
+        NHO[chat] = {'q': text, 'hieu': em.hieu, 'luc': now}
 
 
 # ---------- lịch tự gửi ----------
@@ -526,7 +600,7 @@ def sched_cmd(z, data, chat, text):
         try:
             times, days, items = schedule.parse(body[0])
             if len(mine) + len(times) > schedule.MAX:
-                raise ValueError(f'Tối đa {schedule.MAX} lịch thôi bro.')
+                raise ValueError(f'Tối đa {schedule.MAX} lịch thôi Anh ạ.')
             names = []
             for it in items:  # kiểm ngay lúc cài, khỏi tới giờ mới báo không hiểu
                 if mau_ten(it):
@@ -543,7 +617,7 @@ def sched_cmd(z, data, chat, text):
         for s in new:
             s['names'] = names
         _save(SCHED, sch)
-        z.text(chat, 'Đã cài ✅ Tới giờ tao tự gửi:\n' + '\n'.join(map(_line, new)))
+        z.text(chat, 'Dạ em cài xong rồi ✅ Tới giờ em tự gửi Anh:\n' + '\n'.join(map(_line, new)))
     else:
         return False
     return True
@@ -689,20 +763,20 @@ def on_message(z, data, msg):
     if uid not in _load(ALLOWED, []):
         if try_pair(uid, text):
             log('đã ghép 1 người dùng')
-            z.text(chat['id'], 'Ghép xong rồi bro ✅ Từ giờ bot chỉ trả số cho bro. Nhắn "menu" để xem danh sách báo cáo.')
+            z.text(chat['id'], 'Dạ ghép xong rồi ạ ✅ Từ giờ em chỉ trả số cho Anh. Anh nhắn "menu" để xem danh sách báo cáo nha.')
         else:
             z.text(chat['id'], 'Bot này dùng riêng, bạn chưa được cấp quyền.')
         return
     t = time.time()
     try:
         if not text:
-            z.text(chat['id'], 'Bot chỉ đọc được tin chữ. Nhắn "menu" để xem cách hỏi nha.')
+            z.text(chat['id'], 'Dạ em nghe đây Anh! Em chỉ đọc được tin chữ thôi, Anh cần xem số nào nhắn em nha.')
         else:
-            answer(z, data, chat['id'], text)
+            tra_loi(z, data, chat['id'], text)
         log(f'trả lời xong {time.time() - t:.1f}s')
     except Exception:  # noqa: BLE001
         log('lỗi trả lời\n' + traceback.format_exc()[-1500:])
-        z.text(chat['id'], 'Tính báo cáo này bị lỗi bro. Tao đã ghi lại lỗi trong máy, bro thử báo cáo khác nha.')
+        z.text(chat['id'], 'Dạ em xin lỗi Anh, báo cáo này em tính bị lỗi. Em ghi lại để sửa rồi, Anh xem tạm báo cáo khác giúp em nha.')
 
 
 def main():

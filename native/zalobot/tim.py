@@ -13,6 +13,7 @@ import urllib.request
 from concurrent.futures import ThreadPoolExecutor
 
 import ngay
+import nghe
 import query
 import xep
 
@@ -120,6 +121,12 @@ class Tim:
         self.prepare(plan, day)
         req = {'op': 'ask', 'q': cau, 'qd': f'{cau} {hoi:%d/%m/%Y}' if hoi else cau}
         r = self._run(req)
+        if r['kind'] == 'nv' and re.search(r'\b(ban|bao nhieu|tien)\b', query.norm(cau)):  # 'Danh Hồng Oanh bán được bao nhiêu' → doanh số, không phải trang NV
+            cau = 'doanh số ' + cau
+            req = {'op': 'ask', 'q': cau, 'qd': cau}
+            r = self._run(req)
+        if not set(query.norm(cau).split()) - set('la ai em may gi dau bot ten nao a anh sao toi nay an uong choi nhau com chua di hom'.split()):
+            return {'kind': 'chu', 'text': KHONG_HIEU}
         if r['kind'] == 'qa' and hoi:
             if hoi.isoformat() > (plan['data_max_date'] or ''):
                 co = plan['data_max_date'] or day
@@ -133,6 +140,8 @@ class Tim:
             self.prepare(plan, day)
             r = self._run(req)
         k = r['kind']
+        if k in ('kh', 'list') and _lac_de(cau, r):
+            return {'kind': 'chu', 'text': KHONG_HIEU}
         if k == 'qa' and query.chua_hieu(r.get('left') or ''):  # thà nói chưa hiểu còn hơn trả lời lạc đề
             return {'kind': 'chu', 'text': KHONG_HIEU}
         if k == 'qa' and r['items'][0] and _AI_CHUA.search(query.norm(cau)):
@@ -141,6 +150,9 @@ class Tim:
                 return c
         if k == 'qa':
             ten = _chu(r['items'][0]).replace('🤖 ', '')
+            if not any(x['t'] == 'tbl' for x in r['items']):
+                trong = next((_chu(x) for x in r['items'][1:] if x['t'] == 'p'), '')
+                return {'kind': 'chu', 'text': 'Dạ chưa có số: ' + re.sub(r' · (cao → thấp|thấp → cao|theo NV)', '', ten) + '.' if trong.startswith('Không có số liệu') else f'📊 {ten}\n{trong}'}
             tb = ten.startswith('Trưng bày') and hoi
             uu = '% ≥ 6 bộ' if '6 bộ' in ten else None
             te = bool(re.search(r'\b(te|kem|yeu|bet|chan)( nhat)?\b', query.norm(cau)))  # 'tệ nhất' = % thấp nhất; 'bán ít nhất' = doanh số thấp nhất
@@ -158,10 +170,36 @@ class Tim:
             its = self._run({'op': 'nv', 'name': r['name'], 'docs': docs})['items']
             return {'kind': 'anh', 'title': '👤 ' + r['name'], 'items': its, 'cap': '👤 ' + r['name'] + _con(r)}
         if k == 'pf':
+            dung = query.find_nv(query.norm(cau), plan['nv'])[1]
+            if len(r['nvs']) > 1 and len(dung) == 1:  # 'Thanh hôm nay' → bạn tên Thành, không phải các bạn lót chữ Thanh
+                r['nvs'] = dung
+            elif not dung:  # 'hôm nay thứ mấy': 'thứ' chỉ giống một khúc tên Thủy
+                return {'kind': 'chu', 'text': KHONG_HIEU}
             return self._pf(plan, r, today)
         if k == 'list':
             return {'kind': 'chu', 'text': _ds(r)}
         return self._noi_dung(plan, r)
+
+    def ten_sp(self, plan):
+        """Các cách gọi sản phẩm (không dấu), dài trước."""
+        self.prepare(plan, plan['default_date'])
+        if getattr(self, '_sp', ('',))[0] != plan['month_key']:
+            with open(self.file, encoding='utf-8') as h:
+                d = json.load(h)['qa']
+            self._sp = (plan['month_key'], sorted({query.norm(x) for x in [*d['alias'], *(g[1] for g in d['grp']), *(g[0] for g in d['grp'])] if len(query.norm(x)) > 1}, key=len, reverse=True))
+        return self._sp[1]
+
+    def sua(self, plan, text):
+        """Câu có chữ lạ lệch 1 phím với tên báo cáo / SP / NV / từ khoá → câu đã sửa | None."""
+        self.prepare(plan, plan['default_date'])
+        with open(self.file, encoding='utf-8') as h:
+            d = json.load(h)
+        tu = lambda xs: {w for x in xs for w in query.norm(x).split()}  # noqa: E731
+        ten = tu([a for v in query.ALIAS.values() for a in v] + [r['name'] for r in plan['reports']] + [w for v in d['qa']['vocab'].values() for w in v]
+                 + list(d['qa']['alias']) + [x for g in d['qa']['grp'] for x in g[:2]] + [n['n'] for n in d['nv']])
+        ten |= {'thuong', 'combo', 'turnover', 'trung', 'chuong', 'trinh'}
+        biet = ten | query.STOP | query.DEM
+        return nghe.sua_go(text, biet | tu(k.get('n') or '' for k in d['kh']), ten, plan['nv']) or nghe.sua_go(text, biet, ten, plan['nv'])
 
     def _ai_chua(self, cau, hoi, f):
         """'Ai / NV nào chưa bán <SP>' → tên NV chưa có số (app hiểu thành KH chưa mua)."""
@@ -185,11 +223,11 @@ class Tim:
         mk = f"Thang{r['m']:02d}"
         if mk != plan['month_key']:
             if mk not in self.data.months():
-                return {'kind': 'chu', 'text': f"Chưa có data tháng {r['m']}/{y} bro."}
+                return {'kind': 'chu', 'text': f"Dạ Anh ơi, em chưa có data tháng {r['m']}/{y} ạ."}
             plan = self.data.plan(mk)
         want, ds = f"{y}-{r['m']:02d}-{r['d']:02d}", sorted(plan['dates'])
         if plan['year'] != y or not ds:
-            return {'kind': 'chu', 'text': f"Chưa có data tháng {r['m']}/{y} bro."}
+            return {'kind': 'chu', 'text': f"Dạ Anh ơi, em chưa có data tháng {r['m']}/{y} ạ."}
         used = want if want in ds else ([d for d in ds if d <= want] or ds[:1])[-1]
         lab = f'{used[8:]}/{used[5:7]}'
         docs = {c: self.doc(plan, c, used, r['nvs'][0] if len(r['nvs']) == 1 else None) for c in ('PERFORMANCE', 'PERF_CAT', 'DISPLAY')}
@@ -212,6 +250,22 @@ class Tim:
                 return {'kind': 'anh', 'title': f'🔎 "{key}" trong các báo cáo', 'items': h['items'],
                         'cap': f'🔎 "{key}" có trong {len(h["names"])} báo cáo:\n' + '\n'.join('• ' + n for n in h['names'])}
         return {'kind': 'chu', 'text': KHONG_HIEU}
+
+
+def _lac_de(cau, r):
+    """Câu nói thường vô tình trùng tên KH khi bỏ dấu ('thứ mấy' → 'Cà Phê Máy') → True."""
+    w = re.findall(r'\w+', cau.lower())
+    if re.match(r'(kh|khách|khach|cửa hàng|ch)\b', cau.lower()) or len(w) < 2 or any(len(x) >= 4 and x.isdigit() for x in w):
+        return False
+    if re.search(r'\b(chua|khong|gi|may|khi nao|o dau)$', query.norm(cau)):
+        return True
+    for t in [r['title']] if r['kind'] == 'kh' else [f'{c} {n}' for c, n, *_ in r['kh']] + r['nv']:
+        k = re.findall(r'\w+', t.lower())
+        f = [query.norm(x) for x in k]
+        can = [x for x in w if query.norm(x) not in query.STOP | query.DEM] or w  # mọi chữ có nghĩa phải nằm trong tên, đúng dấu nếu có gõ dấu
+        if all(query.norm(x) in f for x in can) and (len(can) == len(w) or all(x in k or x == query.norm(x) for x in can)):
+            return False
+    return True
 
 
 def _chia(items, n=40):
