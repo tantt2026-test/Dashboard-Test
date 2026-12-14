@@ -377,9 +377,10 @@ mixin SearchCalc {
     return out;
   }
 
-  // ----- Cap trần 13 SP trọng yếu (CV 549) của 1 KH, tháng T -----
+  // ----- Hạn mức tính thưởng từng SP của 1 KH, tháng T: CV 561 (T12, mọi SP trong danh mục MOQ) / 13 SP trọng yếu (T11) -----
   List<Map<String, dynamic>> _khCap(Map hv, List cap) {
     final names = (data['capn'] as Map?) ?? const {};
+    final moi = data['capv'] == 561;
     String d(num v) => _fmtNum(v * 1000); // nghìn → đồng, có dấu chấm
     num sumDs = 0, sumIn = 0, sumEx = 0, sumGap = 0, sumCap = 0, sumCt = 0;
     final rows = <List<Map<String, dynamic>>>[];
@@ -406,9 +407,9 @@ mixin SearchCalc {
     }
     final a = hv['a'] as num;
     final out = <Map<String, dynamic>>[
-      srPara('Chi tiết DS MTD ${_hvl[1]} (tới ${data['asof'] ?? ''}) – chặn trần 13 SP trọng yếu (đồng):'),
+      srPara('Chi tiết DS MTD ${_hvl[1]} (tới ${data['asof'] ?? ''}) – ${moi ? 'hạn mức tính thưởng từng SP theo CV 561' : 'chặn trần 13 SP trọng yếu'} (đồng):'),
       srTable([
-        [_h('DS ${_hvl[1]} MTD'), _h('DS 13 SP trọng yếu'), _h('Trong Cap'), _h('GAP Cap trần'), _h('Vượt Cap trần'), _h('DS tính thưởng')]
+        [_h('DS ${_hvl[1]} MTD'), _h(moi ? 'DS SP trong danh mục MOQ' : 'DS 13 SP trọng yếu'), _h('Trong Cap'), _h('GAP Cap trần'), _h('Vượt Cap trần'), _h('DS tính thưởng')]
       ], [
         [
           _c(d(a), b: true),
@@ -419,16 +420,18 @@ mixin SearchCalc {
           _c(d(a - sumEx > 0 ? a - sumEx : 0), b: true),
         ]
       ], fz: 0),
-      srPara('Chi tiết từng SP trong nhóm Cap trần:'),
+      srPara(moi ? 'Chi tiết từng SP trong danh mục MOQ (có mua hoặc có chỉ tiêu):' : 'Chi tiết từng SP trong nhóm Cap trần:'),
       srTable([
-        [_h('Mã STD'), _h('Sản phẩm'), _h('Chỉ tiêu tháng'), _h('Cap (115% CT)'), _h('DS MTD'), _h('GAP Cap trần'), _h('Vượt Cap trần')]
+        [_h('Mã STD'), _h('Sản phẩm'), _h('Chỉ tiêu tháng'), _h(moi ? 'Hạn mức tính thưởng' : 'Cap (115% CT)'), _h('DS MTD'), _h('GAP Cap trần'), _h('Vượt Cap trần')]
       ], [
         ...rows,
         [_c('TỔNG', b: true), _c('', b: true), _c(d(sumCt), b: true), _c(d(sumCap), b: true), _c(d(sumDs), b: true),
           _c(d(sumGap), b: true), _c(d(sumEx), b: true)],
       ], fz: 2),
       srPara('GAP Cap trần (xanh): còn được bán thêm tới trần · Vượt Cap trần (đỏ): DS vượt trần không tính thưởng. '
-          'Cap = file RAW TRACKING CAP TRẦN (Roundup 115% CT theo MOQ); SP không có CT → Cap = MOQ.', cap: true),
+          '${moi ? 'Hạn mức: 4 nhãn trọng điểm = Roundup(Max(500.000; 115% CT)/MOQ)×MOQ; nhãn khác = Roundup(115% CT/MOQ)×MOQ, không có CT → 0. '
+              'CT ngoài 13 SP trong file trần là app ước tính (DS bình quân T6–T9 × hệ số chia CT Wincare).'
+              : 'Cap = file RAW TRACKING CAP TRẦN (Roundup 115% CT theo MOQ); SP không có CT → Cap = MOQ.'}', cap: true),
     ];
     return out;
   }
