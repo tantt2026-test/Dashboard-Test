@@ -61,7 +61,13 @@ class Tim:
         head, k = self.data.git('rev-parse', 'HEAD'), (plan['month_key'], day)
         self.file = os.path.join(self.home, f'tim-{"nay" if day > plan["default_date"] else "qua"}.json')
         if self.co.get(k, ('',))[0] != head or not os.path.exists(self.file):
-            its = self.data.tab(plan, TAB, 'TAB_SEARCH', day)
+            its = None
+            if day == plan['default_date'] and self._pub_ok():  # bản đã xuất cùng data: tải vài giây thay vì tính cả phút
+                try:
+                    its = self._get(f"kpi/{plan['month_key']}/TAB_SEARCH/{day}.json", 60)['items']
+                except Exception as e:  # noqa: BLE001
+                    self.log('tim: tự tính', type(e).__name__)
+            its = its or self.data.tab(plan, TAB, 'TAB_SEARCH', day)
             d = next((x['d'] for x in its if x['t'] == 'search'), None)
             if not d:
                 raise RuntimeError('App.py không trả data tìm kiếm')
@@ -81,16 +87,19 @@ class Tim:
     def ask(self, plan, text):
         """→ dict: kind 'anh' {title, sub, items, cap} hoặc 'chu' {text}."""
         today = dt.date.today()
-        # như app: số tới ngày mặc định (hôm qua); câu có "hôm nay / tới giờ…" → số mới nhất
-        day = plan['default_date']
-        if re.search(r'\b(hom nay|bay gio|toi gio|den gio|hien tai|hien gio|moi nhat|toi nay|den nay)\b', query.norm(text)):
-            day = max(day, plan['data_max_date'] or day)
+        day = plan['default_date']  # như app: số tới ngày mặc định (hôm qua)
         self.prepare(plan, day)
         qd = text
         for w, k in (('hôm qua', 1), ('hom qua', 1), ('hôm kia', 2), ('hom kia', 2), ('hôm nay', 0), ('hom nay', 0)):
             qd = re.sub(w, (today - dt.timedelta(days=k)).strftime('%d/%m'), qd, flags=re.I)
         r = self._run({'op': 'ask', 'q': text, 'qd': qd})
         k = r['kind']
+        if k in ('qa', 'kh', 'nv') and (plan['data_max_date'] or day) > day and re.search(
+                r'\b(hom nay|bay gio|toi gio|den gio|hien tai|hien gio|moi nhat|toi nay|den nay)\b', query.norm(text)):
+            day = plan['data_max_date']  # câu có "hôm nay / tới giờ…" → tính lại với số mới nhất
+            self.prepare(plan, day)
+            r = self._run({'op': 'ask', 'q': text, 'qd': qd})
+            k = r['kind']
         if k == 'qa':
             hieu = _chu(r['items'][0]).replace('🤖 ', '')
             return {'kind': 'anh', 'title': '🔍 ' + hieu, 'items': _chia(r['items'][1:]),
@@ -122,7 +131,7 @@ class Tim:
         lab = f'{used[8:]}/{used[5:7]}'
         docs = {c: self.doc(plan, c, used, r['nvs'][0] if len(r['nvs']) == 1 else None) for c in ('PERFORMANCE', 'PERF_CAT', 'DISPLAY')}
         its = self._run({'op': 'pf', 'nvs': r['nvs'], 'lab': lab, 'docs': docs})['items']
-        ten = ', '.join(r['nvs'])
+        ten, self.asof = ', '.join(r['nvs']), f'{lab}/{y}'
         return {'kind': 'anh', 'title': f'👤 {ten} • ngày {lab}', 'items': its,
                 'cap': f'👤 {ten} • ngày {lab}' + ('' if used == want else f"\n(Chưa có số ngày {r['d']:02d}/{r['m']:02d} → lấy ngày gần nhất)")}
 

@@ -534,6 +534,16 @@ def run_sched(z, data, s):
                 time.sleep(20)
 
 
+def san_sang(data):
+    """Có data mới → chuẩn bị sẵn data tìm kiếm, để câu hỏi tự do đầu tiên khỏi chờ."""
+    try:
+        mk = f'Thang{dt.date.today().month:02d}'
+        plan = data.plan(mk if mk in data.months() else data.months()[-1])
+        data.tim().prepare(plan, plan['default_date'])
+    except Exception as e:  # noqa: BLE001
+        log('tim: chưa tính sẵn được', type(e).__name__, str(e)[:150])
+
+
 def run_due(z, data):
     sch = _load(SCHED, [])
     go, missed = schedule.due(sch, dt.datetime.now())
@@ -560,12 +570,8 @@ def run_due(z, data):
         t = time.time()
         run_sched(NhieuNoi(z, list(dict.fromkeys(s['chat'] for s in ds))), data, ds[0])
         log(f"đã gửi lịch {[s['id'] for s in ds]} {gio} tới {len(ds)} nơi, {time.time() - t:.1f}s")
-    try:  # data vừa mới → tính sẵn data tìm kiếm, để câu hỏi tự do đầu tiên khỏi chờ
-        if gom:
-            plan = data.plan(data.months()[-1])
-            data.tim().prepare(plan, plan['default_date'])
-    except Exception as e:  # noqa: BLE001
-        log('tim: chưa tính sẵn được', type(e).__name__)
+    if gom:
+        san_sang(data)
 
 
 # ---------- quyền ----------
@@ -671,6 +677,10 @@ def main():
                 time.sleep(5)
             continue
         if not r.get('ok'):
+            if r.get('error_code') == 408 and sec >= 30 and time.time() - data.checked > 600:  # rảnh, chưa tới giờ gửi → lấy data mới
+                data.refresh()
+                if not data.restart:
+                    san_sang(data)
             if r.get('error_code') != 408:  # 408: hết 30s không có tin
                 log('getUpdates', r.get('error_code'), str(r.get('description'))[:150])
                 time.sleep(10)
