@@ -406,6 +406,8 @@ def run_due(z, data):
     for s in [x for x in go if cho_sync(data, x, now)]:
         s['last'] = ''
         go.remove(s)
+    if data.restart:  # vừa tải code mới → khởi động lại rồi mới gửi (chưa ghi là đã gửi)
+        return
     if not go and not missed:
         time.sleep(20)  # còn chờ data đồng bộ về, vòng sau kiểm lại
         return

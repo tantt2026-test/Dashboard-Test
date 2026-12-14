@@ -23,7 +23,9 @@ table{border-collapse:collapse;width:100%}td,th{border:1px solid #cbd5e0;padding
 th{background:#1b365d;color:#fff;font-weight:700}tr.e td{background:#edf4fb}td.n{text-align:left;font-weight:700}td.r{text-align:right}td.l{text-align:left}
 td.b{font-weight:700}tr.t td{background:#1b365d!important;color:#fff!important;font-weight:700}tr.g td{background:#2a6cb0;color:#fff;font-weight:700;text-align:left;font-size:16px}
 tr.y td{background:#fdf0a6}.cs{display:flex;gap:10px;margin-bottom:12px}.c{flex:1;background:#ebf8ff;border:1px solid #bee3f8;border-radius:6px;text-align:center;padding:7px;font-size:13px;color:#2d3748;white-space:nowrap}
-.c b{display:block;font-size:20px;color:#0b4ea2}.no{width:0;min-width:100%;color:#4a5568;font-size:12.5px;margin-top:9px;line-height:1.45}
+.c b{display:block;font-size:20px;color:#0b4ea2}.nx{width:0;min-width:100%;margin-top:12px;border:1px solid #feb2b2;border-left:6px solid #e53e3e;background:#fff5f5;border-radius:6px;padding:9px 14px;font-size:15.5px;line-height:1.6}
+.nx>b{color:#c53030}.nx i{font-style:normal;color:#c53030;font-weight:700}
+.no{width:0;min-width:100%;color:#4a5568;font-size:12.5px;margin-top:9px;line-height:1.45}
 """
 
 
@@ -101,6 +103,7 @@ class Ctx:
         self.rep = {r['code']: r for r in plan['reports']}
         self.sync = data.when()
         self.ss = ''
+        self.ngay_nx = f'{self.d:%d/%m}'
 
     def items(self, code):
         if code not in self.rep:
@@ -136,12 +139,37 @@ def color_note(tg):
     return f'Màu % so timegone {vp(tg)}: tím ≥100% · xanh ≥{vp(tg)} · vàng ≥{vp(tg * .8)} · đỏ thấp hơn.'
 
 
+def nhan_xet(c, groups):
+    """Khung 'Bottom 3 NV có THN tệ nhất'. groups: [(tên nhóm, [(khoá xếp — nhỏ = tệ, tên NV, số liệu)], ghi chú)]."""
+    h = ''
+    for name, rows, extra in groups:
+        worst = sorted(rows, key=lambda x: x[0])[:3]
+        who = ' · '.join(f'{i + 1}. <i>{render._esc(n)}</i> ({render._esc(t)})' for i, (_, n, t) in enumerate(worst))
+        h += f'<div>{"<b>" + render._esc(name) + ":</b> " if name else ""}{who}{". " + render._esc(extra) if extra else ""}</div>'
+    return h and f'<div class="nx"><b>📉 NHẬN XÉT — BOTTOM 3 NV CÓ THN TỆ NHẤT (ngày {c.ngay_nx})</b>{h}</div>'
+
+
+def tr(n):
+    """Tiền gọn theo triệu: 9021328 → '9,0tr'."""
+    return f'{n / 1e6:.1f}'.replace('.', ',') + 'tr'
+
+
+def so_0(rows, what):
+    z = sum(1 for x in rows if x == 0)
+    return f'{z}/{len(rows)} NV {what}' if z else ''
+
+
 def turnover(c):
     _, rows = grab(c.items('TURNOVER'), 'Chỉ Tiêu Doanh Số', 'Thực Hiện Ngày', 'Doanh Số MTD', '% MTD', 'GAP', 'Bình quân ngày')
     body, tot = split_total(rows)
     set_ss(c, tot)
     tg, a, b = c.timegone()
     h = ('<table><tr>' + ''.join(f'<th>{x}</th>' for x in ('STT', 'Tên NVBH', 'Chỉ tiêu DS', f'TH ngày {c.d:%d/%m}', 'DS MTD', '% MTD', 'GAP', 'BQ ngày cần đạt')) + '</tr>')
+    nx = []
+    for r in body:
+        ct = num(r[2]) / b
+        k = num(r[3]) / ct * 100 if ct else 0
+        nx.append(((k, num(r[3])), r[1], f'{tr(num(r[3]))} / CTN {tr(ct)} = {k:.0f}%'))
     for i, r in enumerate(body + [tot]):
         last = i == len(body)
         p = pct(r[5])
@@ -150,7 +178,7 @@ def turnover(c):
               + td(r[2], 'r') + td(r[3] if num(r[3]) else '-', 'r b') + td(r[4], 'r b') + (td(vp(p), 'b') if last else tp(p, tg)) + td(r[6], 'r') + td(bq, 'r') + '</tr>')
     return [page(c, f'BÁO CÁO TURNOVER — THÁNG {c.d:%m/%Y} (LŨY KẾ {c.den()})',
                  f'Nguồn: KPI 1 trên App · Timegone {vp(tg)} ({a}/{b} ngày) · TH ngày = {c.d:%d/%m} · Đơn vị: đồng · Data lúc {c.sync}',
-                 h + '</table>', 'NV xếp % MTD thấp → cao. ' + color_note(tg))]
+                 h + '</table>' + nhan_xet(c, [('', nx, 'CTN = chỉ tiêu tháng ÷ ' + str(b) + ' ngày làm việc')]), 'NV xếp % MTD thấp → cao. ' + color_note(tg))]
 
 
 def aso(c):
@@ -177,7 +205,10 @@ def aso(c):
         h += '</tr>'
     return [page(c, f'ASO FOCUS TRẬN XANH & TRẬN VÀNG — THÁNG {c.d:%m/%Y} (LŨY KẾ {c.den()})',
                  f'Nguồn: KPI 5 & 6 trên App · Timegone {vp(tg)} ({a}/{b} ngày) · THN = TH ngày {c.d:%d/%m} · Data lúc {c.sync}',
-                 h + '</table>', 'NV xếp % Trận Xanh thấp → cao. ' + color_note(tg))]
+                 h + '</table>' + nhan_xet(c, [
+                     (t, [((num(q[3]), pct(q[5])), q[1], f'THN {num(q[3])}, MTD {vp(pct(q[5]))}') for q in g], so_0([num(q[3]) for q in g], 'có THN = 0, cùng THN thì xếp theo % MTD thấp'))
+                     for t, g in (('Trận Xanh', x), ('Trận Vàng', y))]),
+                 'NV xếp % Trận Xanh thấp → cao. ' + color_note(tg))]
 
 
 def combo(c):
@@ -187,6 +218,13 @@ def combo(c):
     body, tot = split_total(rows)
     set_ss(c, tot)
     tg, a, b = c.timegone()
+    nx = []
+    for ten, k in (('Kênh OFF', 2), ('Kênh ON', 12)):
+        q = [r for r in body if num(r[k + 1])] or body  # có tuyến thì bỏ NV không có MT ngày
+        co = any(num(r[k + 1]) for r in q)
+        nx.append((ten, [((num(r[k + 2]) / num(r[k + 1]) if co else num(r[k + 2]), pct(r[k + 9]), pct(r[k + 4])), r[1],
+                          (f'PS {num(r[k + 2])}/MT {num(r[k + 1])} KH, DS {vp(pct(r[k + 9]))} CT ngày' if co else f'PS {num(r[k + 2])} KH, MTD {vp(pct(r[k + 4]))}')) for r in q],
+                   so_0([num(r[k + 2]) for r in q], 'chưa phát sinh KH combo')))
     g = lambda s: vp(pct(s)).replace(',0%', '%')  # noqa: E731
     sub = ''.join(f'<th>{t}</th>' for t in ('Target KH', 'MT ngày', 'PS ngày', 'MTD KH', '% MTD', 'CT DS tuyến<br>ngày BC', 'TH DS<br>ngày BC', '% DS<br>ngày BC'))
     h = (f'<table><tr><th rowspan=2>STT</th><th rowspan=2>Tên NVBH</th><th colspan=8 style="background:{BLUE}">KÊNH OFF</th>'
@@ -202,7 +240,7 @@ def combo(c):
         h += '</tr>'
     return [page(c, f'BÁO CÁO ĐƠN HÀNG COMBO OFF / ON — T{c.d:%m/%Y} (LŨY KẾ {c.den()})',
                  f'Nguồn: KPI 10 trên App · Tiến độ {vp(tg)} ({a}/{b} ngày) · PS ngày = ngày {c.d:%d/%m} · DS: nghìn đồng · Data lúc {c.sync}',
-                 h + '</table>', f'CT DS = chỉ tiêu DS combo của KH có tuyến ngày {c.d:%d/%m}, TH DS = DS combo phát sinh ngày {c.d:%d/%m} (như App). '
+                 h + '</table>' + nhan_xet(c, nx), f'CT DS = chỉ tiêu DS combo của KH có tuyến ngày {c.d:%d/%m}, TH DS = DS combo phát sinh ngày {c.d:%d/%m} (như App). '
                  'NV xếp % MTD kênh OFF thấp → cao. ' + color_note(tg))]
 
 
@@ -296,6 +334,15 @@ def hoi_vien(c):
     if cnt('dang'):
         cards.insert(3, ('Đang VT', cnt('dang')))
     cards = '<div class="cs">' + ''.join(f'<div class="c">{x}<b>{y}</b></div>' for x, y in cards) + '</div>'
+    co_don = sum(r['nay'] for r in rows) or cnt('dh') or cnt('ko')
+    c.ngay_nx = f'{c.today:%d/%m}'
+    if co_don:
+        nx = nhan_xet(c, [('Toàn team', [((sum(r['nay'] for r in g) / (sum(r['t'] for r in g) or 1), -sum(r['gap'] for r in g)), n,
+                                          f'TH {tr(sum(r["nay"] for r in g))} = {vp(sum(r["nay"] for r in g) / (sum(r["t"] for r in g) or 1) * 100)} target, {sum(r["nay"] > 0 for r in g)}/{len(g)} HV có đơn, {sum(r["vt"][2] == "" for r in g)} chưa VT')
+                                         for n, g in nv.items()], 'Xếp theo TH hôm nay ÷ target HV trên tuyến')])
+    else:  # đầu ngày chưa có đơn → xếp hạng THN vô nghĩa, nêu NV cần chạy nhất
+        top = ' · '.join(f'{i + 1}. <i>{render._esc(n)}</i> (còn thiếu {tr(sum(r["gap"] for r in nv[n]))}, {len(nv[n])} HV)' for i, n in enumerate(order[:3]))
+        nx = f'<div class="nx"><b>📌 NHẬN XÉT — Đầu ngày chưa có TH {c.today:%d/%m}. 3 NV còn thiếu nhiều nhất tới 95%:</b><div>{top}</div></div>'
     hd = f' style="background:{GREEN}"'
     th = ('<tr><th>STT</th><th>Mã CH</th><th>Tên CH</th><th>Thứ VT</th><th>Loại</th><th>Target</th><th>Actual MTD</th>'
           f'<th{hd}>TH hôm nay<br>{c.today:%d/%m}</th><th{hd}>Viếng thăm<br>{c.today:%d/%m}</th><th>% TH</th><th>Còn thiếu đến 95%</th><th>DS 4 nhãn</th><th>Nhiệm vụ</th><th>Brand chưa mua</th></tr>')
@@ -317,9 +364,9 @@ def hoi_vien(c):
         kd = lambda g: sum(r['vt'][2] == g for r in sub)  # noqa: E731
         h += ('<tr class="t">' + td(f'TỔNG {len(ns)} NV ({len(sub)} HV)', 'l', span=5) + td(vn(t), 'r') + td(vn(ac), 'r') + td(vn(sum(r['nay'] for r in sub)), 'r')
               + td(f'{kd("dh")} ĐH · {kd("ko")} KO') + td(vp(ac / t * 100 if t else 0)) + td(vn(sum(r['gap'] for r in sub)), 'r') + td(vn(sum(r['d4'] for r in sub)), 'r')
-              + td(f'{sum(r["ok"] for r in sub)}/{len(sub)}') + td('') + '</tr></table>')
-        tr = f' — Trang {i + 1}/{len(pages)}' if len(pages) > 1 else ''
-        out.append(page(c, f'DANH SÁCH HỘI VIÊN TUYẾN THỨ {wd + 2} — NGÀY {c.today:%d/%m/%Y}{tr}',
+              + td(f'{sum(r["ok"] for r in sub)}/{len(sub)}') + td('') + '</tr></table>' + nx)
+        trang = f' — Trang {i + 1}/{len(pages)}' if len(pages) > 1 else ''
+        out.append(page(c, f'DANH SÁCH HỘI VIÊN TUYẾN THỨ {wd + 2} — NGÀY {c.today:%d/%m/%Y}{trang}',
                         f'Data lúc {c.sync} · Actual đến {"hết " if c.d < c.today else ""}{c.d:%d/%m} · Tiến độ {vp(tg)} ({a}/{b}) · DS sau CK, đã bỏ đơn hủy · Đơn vị: đồng', h,
                         'Dòng nền VÀNG = HV CHƯA MUA HÀNG trong tháng. Viếng thăm: ✓ Có ĐH · VT – KO ĐH (kèm lý do) · Đang VT · Chưa VT. TH hôm nay = đơn tạo trong ngày (bỏ hủy), '
                         f'gồm cả đơn chưa qua viếng thăm; có ĐH mà TH trống = Onetech ghi nhận có đơn nhưng file đơn hàng không thấy đơn trong ngày. Thẻ = toàn team. NV xếp theo tổng còn thiếu đến 95% (lớn → nhỏ). Màu % TH: tím ≥95% · xanh ≥{vp(tg)} · vàng ≥{vp(tg * .8)} · đỏ thấp hơn.'))
