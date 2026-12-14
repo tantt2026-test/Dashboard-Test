@@ -102,6 +102,33 @@ class Zalo:
             self.call('sendChatAction', {'chat_id': chat, 'action': 'typing'}, timeout=8)
 
 
+class NhieuNoi:
+    """Gửi cùng 1 nội dung tới nhiều nơi (chat riêng + nhóm): báo cáo chỉ tính và dựng ảnh 1 lần. Dùng thay Zalo, bỏ qua tham số chat."""
+
+    def __init__(self, z, chats):
+        self.z, self.chats = z, chats
+
+    def _moi_noi(self, fn):
+        for c in self.chats:
+            try:
+                fn(c)
+            except Exception as e:  # noqa: BLE001  1 nơi lỗi không chặn các nơi khác
+                log('gửi lỗi', type(e).__name__)
+        return True
+
+    def text(self, _chat, s):
+        return self._moi_noi(lambda c: self.z.text(c, s))
+
+    def photo(self, _chat, path, caption):
+        def one(c):  # tự thử lại từng nơi, để nơi đã nhận không bị gửi trùng
+            if not self.z.photo(c, path, caption) and not self.z.photo(c, path, caption):
+                self.z.text(c, 'Có 1 ảnh gửi bị lỗi: ' + caption.split('\n')[0])
+        return self._moi_noi(one)
+
+    def typing(self, _chat):
+        self._moi_noi(self.z.typing)
+
+
 # ---------- dữ liệu ----------
 class Data:
     def __init__(self):
@@ -436,11 +463,14 @@ def run_due(z, data):
     allowed = _load(ALLOWED, []) + _load(GROUPS, [])
     for s in missed:
         log('lỡ lịch', s['id'], s['time'])
+    gom = {}  # cùng giờ + cùng báo cáo → gửi chung 1 lượt
     for s in go:
         if s['chat'] in allowed:
-            t = time.time()
-            run_sched(z, data, s)
-            log(f"đã gửi lịch {s['id']} {s['time']} {time.time() - t:.1f}s")
+            gom.setdefault((s['time'], tuple(s['items'])), []).append(s)
+    for (gio, _), ds in gom.items():
+        t = time.time()
+        run_sched(NhieuNoi(z, list(dict.fromkeys(s['chat'] for s in ds))), data, ds[0])
+        log(f"đã gửi lịch {[s['id'] for s in ds]} {gio} tới {len(ds)} nơi, {time.time() - t:.1f}s")
 
 
 # ---------- quyền ----------
