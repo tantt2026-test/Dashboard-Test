@@ -1,0 +1,111 @@
+"""Hiểu câu nhắn: báo cáo nào, nhân viên nào, ngày nào. Không dùng AI → không bịa."""
+import datetime as dt
+import re
+import unicodedata
+
+ALIAS = {  # cụm từ (không dấu) → mã báo cáo; cụm dài xét trước
+    'TURNOVER': ['turnover', 'doanh so', 'ds'], 'PC_BT': ['pc bt', 'so don hang', 'don hang'],
+    'LPPC': ['lppc'], 'LPPC_MEAT': ['lppc meat', 'lppc thit'], 'ASO_ALL': ['aso all', 'bao phu', 'aso'],
+    'ASO_FOCUS': ['aso focus', 'tran xanh'], 'ASO_FOCUS_2': ['aso focus 2', 'tran vang'],
+    'PC_ON': ['pc on'], 'NEW_OUTLET_ON': ['tao moi', 'mo moi'], 'COMBO': ['combo'],
+    'SUMMARY': ['tong hop', 'tong quan', 'kpi'], 'VISIT': ['vieng tham', 'lich vieng tham', 'visit'],
+    'MBS_BRAND': ['hoi vien', 'mbs'], 'PERFORMANCE': ['hieu suat'], 'DISPLAY': ['bao cao trung bay', 'trung bay'],
+    'PERF_CAT': ['performance'], 'WEEKLY_PREVIEW': ['weekly', 'tuan'], 'MUC_TIEU_NGAY': ['muc tieu ngay', 'muc tieu'],
+}
+STOP = set('bao cao bc xem cho tao toi minh em anh chi cua la gi ngay thang hom nay bao nhieu so lieu gui di nha nhe voi bot'.split())
+
+
+def norm(s):
+    s = unicodedata.normalize('NFD', str(s).lower().replace('đ', 'd'))
+    s = ''.join(c for c in s if unicodedata.category(c) != 'Mn')
+    return re.sub(r'\s+', ' ', re.sub(r'[^a-z0-9/]+', ' ', s)).strip()
+
+
+def _cut(q, phrase):
+    new = re.sub(rf'(?<![a-z0-9]){re.escape(phrase)}(?![a-z0-9])', ' ', q, count=1)
+    return (re.sub(r'\s+', ' ', new).strip(), True) if new != q else (q, False)
+
+
+def parse_date(q, today):
+    """→ (câu còn lại, date | None). Ném ValueError nếu ngày không có thật."""
+    m = re.search(r'(?<![\d/])(\d{1,2})/(\d{1,2})(?:/(\d{4}|\d{2}))?(?![\d/])', q)
+    if m:
+        d, mo, y = int(m[1]), int(m[2]), m[3]
+        if y:
+            day = dt.date(int(y) + (2000 if len(y) == 2 else 0), mo, d)
+        else:
+            day = dt.date(today.year, mo, d)
+            if day > today:
+                day = dt.date(today.year - 1, mo, d)
+        return (q[:m.start()] + ' ' + q[m.end():]).strip(), day
+    for w, k in (('hom qua', 1), ('hom kia', 2), ('hom nay', 0)):
+        q, ok = _cut(q, w)
+        if ok:
+            return q, today - dt.timedelta(days=k)
+    return q, None
+
+
+def find_report(q, reports):
+    """→ (câu còn lại, report | None). reports: [{'code','name'}] theo menu App.py tháng đó."""
+    by = {r['code']: r for r in reports}
+    m = re.match(r'^(?:bao cao |bc |so )?(\d{1,2})(?= |$)', q)
+    if m:
+        for r in reports:
+            if r['name'].startswith(m[1] + '.'):
+                return q[m.end():].strip(), r
+    # báo cáo thưởng đổi tên mỗi tháng → dò theo chữ trong tên ("thưởng bia", "thưởng gia vị")
+    if _cut(q, 'thuong')[1]:
+        for w in ('tong hop thuong', 'tong thuong'):
+            rest, ok = _cut(q, w)
+            if ok:
+                return rest, by.get('SUP_TONG')
+        rest = _cut(q, 'thuong')[0]
+        best = None
+        for r in reports:
+            if not r['code'].startswith('SUP_') or r['code'] == 'SUP_TONG':
+                continue
+            words = set(norm(r['name']).split()) - {'thuong', 'ddkd', 'gsbh', 'cv', 'dau', 'thung', 'vung', 'dat', 'chi', 'tieu'}
+            hit = [w for w in rest.split() if w in words and w not in STOP]
+            if hit and (best is None or len(hit) > len(best[1])):
+                best = (r, hit)
+        if best:
+            for w in best[1]:
+                rest = _cut(rest, w)[0]
+            return rest, best[0]
+        return rest, by.get('SUP_TONG')
+    for al, code in sorted(((a, c) for c, v in ALIAS.items() for a in v), key=lambda x: -len(x[0])):
+        if code in by:
+            rest, ok = _cut(q, al)
+            if ok:
+                return rest, by[code]
+    # tên chương trình không có chữ "thưởng" ("thắp lửa xuân") → cần khớp từ 2 chữ trở lên
+    if len(q.split()) >= 2:
+        for r in reports:
+            if r['code'].startswith('SUP_'):
+                hit = [w for w in norm(r['name']).split() if len(w) > 1 and w in q.split() and w not in STOP]
+                if len(hit) >= 2:
+                    for w in hit:
+                        q = _cut(q, w)[0]
+                    return q, r
+    return q, None
+
+
+def find_nv(q, names):
+    """→ (câu còn lại, [tên khớp]) — khớp phần đuôi tên dài nhất ('bích trâm' → Nguyễn Thị Bích Trâm)."""
+    best, hits = 0, []
+    for n in names:
+        w = norm(n).split()
+        for i in range(len(w)):
+            tail = ' '.join(w[i:])
+            if _cut(q, tail)[1]:
+                k = len(w) - i
+                if k > best:
+                    best, hits, cut = k, [n], tail
+                elif k == best:
+                    hits.append(n)
+                break
+    return (_cut(q, cut)[0] if hits else q), hits
+
+
+def leftover(q):
+    return [w for w in q.split() if w not in STOP]

@@ -1,0 +1,161 @@
+"""Vẽ báo cáo (items của report_doc.convert — cùng dữ liệu app Mac/APK dùng) ra ảnh PNG bằng Chrome headless."""
+import html
+import json
+import os
+import re
+import subprocess
+import tempfile
+
+CHROME = '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome'
+PAGE_H = 2400     # px CSS / ảnh, dài hơn → tách ảnh
+MAX_PAGES = 3
+MAX_ROWS = 40     # bảng dài hơn (chi tiết đơn hàng…) chỉ hiện đầu bảng + dòng tổng
+HEAD_ROWS = 15
+SCALE = 2
+
+CSS = """
+*{box-sizing:border-box}html,body{margin:0;background:#fff}
+#w{display:inline-block;min-width:900px;padding:20px;font-family:-apple-system,'Helvetica Neue',Arial,sans-serif;color:#1a202c;font-size:17px}
+.b{padding:6px 0}.hd{background:#1a365d;color:#fff;border-radius:10px;padding:14px 18px;font-size:22px;font-weight:700}
+.hd small{display:block;font-size:15px;font-weight:500;opacity:.85;margin-top:4px}
+table{border-collapse:collapse;width:100%}td,th{border:1px solid #bcd3e6;padding:7px 10px;white-space:nowrap;font-size:17px}
+td.l{white-space:normal;min-width:260px;max-width:460px}
+.cards{display:flex;gap:10px}.card{flex:1;border:1px solid #bcd3e6;border-radius:10px;padding:10px;text-align:center;white-space:nowrap}
+.card b{display:block;font-size:23px;margin-top:4px}.box{border:1px solid #cbd5e0;border-radius:10px;padding:10px 16px;background:#f7fafc}
+.t{max-width:1500px;line-height:1.45}.note{color:#718096;font-size:14px;padding-top:4px}
+"""
+_COLOR = re.compile(r'^(#[0-9a-fA-F]{3,8}|[a-zA-Z]+|rgba?\([\d.,% ]+\))$')
+
+
+def _c(v):
+    return v if isinstance(v, str) and _COLOR.match(v) else None
+
+
+def _al(v):
+    return {'c': 'center', 'r': 'right', 'l': 'left'}.get(v)
+
+
+def _esc(s):
+    return html.escape(str('' if s is None else s)).replace('\n', '<br>')
+
+
+def _runs(rs):
+    out = []
+    for r in rs or []:
+        st = ('font-weight:700;' if r.get('b') else '') + (f"color:{_c(r.get('c'))};" if _c(r.get('c')) else '')
+        out.append(f'<span style="{st}">{_esc(r.get("x"))}</span>')
+    return ''.join(out)
+
+
+def _cell(c, tag):
+    c = c or {}
+    st = ''
+    if _c(c.get('bg')):
+        st += f"background:{_c(c['bg'])};"
+    if _c(c.get('fg')):
+        st += f"color:{_c(c['fg'])};"
+    if c.get('b') or tag == 'th':
+        st += 'font-weight:700;'
+    if _al(c.get('al')):
+        st += f"text-align:{_al(c['al'])};"
+    sp = ''.join(f' {a}="{int(c[k])}"' for k, a in (('rs', 'rowspan'), ('cs', 'colspan')) if c.get(k))
+    x = str('' if c.get('x') is None else c.get('x'))
+    if not x and c.get('r'):
+        x_html = _runs(c['r'])
+    else:
+        x_html = _esc(x)
+    cls = ' class="l"' if len(x) > 45 else ''
+    return f'<{tag}{sp}{cls} style="{st}">{x_html}</{tag}>'
+
+
+def _is_total(row):
+    return any(str((c or {}).get('x') or '').strip().lower().startswith(('tổng', 'total')) for c in row[:3])
+
+
+def _table(it):
+    body, note = it.get('b') or [], ''
+    if len(body) > MAX_ROWS and not any((c or {}).get('rs') for r in body for c in r):
+        tail = [r for r in body[HEAD_ROWS:] if _is_total(r)][-3:]
+        note = f'<div class="note">Hiện {HEAD_ROWS} dòng đầu / {len(body) - len(tail)} dòng. Xem đủ trong app KPI Dashboard.</div>'
+        body = body[:HEAD_ROWS] + tail
+    h = ''.join('<tr>' + ''.join(_cell(c, 'th') for c in r) + '</tr>' for r in it.get('h') or [])
+    b = ''.join('<tr>' + ''.join(_cell(c, 'td') for c in r) + '</tr>' for r in body)
+    return f'<table>{h}{b}</table>{note}'
+
+
+def block(it):
+    t = it.get('t')
+    if t in ('h', 'p'):
+        if re.search(r'cuộn để xem|^🔎 Lọc|^👁️? ?Chọn nội dung', ''.join(str(x.get('x') or '') for x in it.get('r') or [])):
+            return ''  # hướng dẫn thao tác trong app, ảnh không dùng
+        size = {1: 26, 2: 24, 3: 22}.get(it.get('lv'), 19) if t == 'h' else (14 if it.get('cap') else 17)
+        al = _al(it.get('al')) or 'left'
+        body = ('• ' if it.get('li') else '') + _runs(it.get('r'))
+        return f'<div{" data-h" if t == "h" else ""} class="t" style="font-size:{size}px;text-align:{al};{"max-width:none;" if t == "h" or al == "center" else ""}{"font-weight:700" if t == "h" else ""}">{body}</div>'
+    if t == 'cards':
+        return '<div class="cards">' + ''.join(
+            f'<div class="card" style="background:{_c(c.get("bg")) or "#ebf8ff"};color:{_c(c.get("c")) or "#034ea2"}">'
+            f'{_esc(c.get("l"))}<b>{_esc(c.get("v"))}</b></div>' for c in it.get('it') or []) + '</div>'
+    if t == 'tbl':
+        return _table(it) if it.get('b') else ''
+    if t in ('box', 'exp'):
+        ch = [block(c) for c in it.get('ch') or []]
+        head = f'<b>{_esc(it.get("title"))}</b>' if it.get('title') else ''
+        return f'<div class="box">{head}{"".join(ch)}</div>' if any(ch) else ''
+    if t == 'msg':
+        return f'<div class="box">{_esc(it.get("x"))}</div>'
+    return ''  # bộ lọc, biểu đồ, ô tìm kiếm: chỉ có trong app
+
+
+def _doc(blocks):
+    return (f'<!doctype html><meta charset="utf-8"><style>{CSS}</style><div id="w">'
+            + ''.join(f'<div class="b">{b}</div>' for b in blocks) + '</div>'
+            "<script>var w=document.getElementById('w');document.title=JSON.stringify({w:Math.ceil(w.getBoundingClientRect().width),"
+            "h:[].map.call(document.querySelectorAll('.b'),function(e){return Math.ceil(e.getBoundingClientRect().height)})})</script>")
+
+
+def _chrome(tmp, *args):
+    cmd = [CHROME, '--headless=new', '--disable-gpu', '--no-first-run', '--no-default-browser-check', '--hide-scrollbars',
+           '--disable-extensions', '--disable-background-networking', f'--user-data-dir={tmp}/prof', *args]
+    return subprocess.run(cmd, capture_output=True, text=True, timeout=90)
+
+
+def render(title, sub, items, out_dir):
+    """→ [đường dẫn PNG]"""
+    blocks = [f'<div class="hd">{_esc(title)}<small>{_esc(sub)}</small></div>'] + [b for b in map(block, items) if b]
+    with tempfile.TemporaryDirectory() as tmp:
+        f = os.path.join(tmp, 'a.html')
+        open(f, 'w', encoding='utf-8').write(_doc(blocks))
+        dom = _chrome(tmp, '--window-size=4000,2000', '--dump-dom', 'file://' + f).stdout
+        m = re.search(r'<title>(.*?)</title>', dom, re.S)
+        if not m:
+            raise RuntimeError('Chrome không đo được trang báo cáo')
+        dim = json.loads(html.unescape(m.group(1)))
+        pages, cur, h = [], [], 0
+        for b, bh in zip(blocks, dim['h']):
+            if cur and h + bh > PAGE_H:
+                keep = []  # tiêu đề nằm cuối trang → đưa sang trang sau cùng bảng của nó
+                while len(cur) > 1 and 'data-h' in cur[-1][:20]:
+                    keep.insert(0, cur.pop())
+                pages.append((cur, h))
+                cur, h = keep, 50 * len(keep)
+            cur.append(b)
+            h += bh
+        pages.append((cur, h))
+        cut = len(pages) > MAX_PAGES
+        pages = pages[:MAX_PAGES]
+        out = []
+        for i, (bs, _h) in enumerate(pages):
+            if cut and i == len(pages) - 1:
+                bs = bs + ['<div class="note">Báo cáo còn tiếp, xem đủ trong app KPI Dashboard.</div>']
+            open(f, 'w', encoding='utf-8').write(_doc(bs))
+            # đo lại riêng trang này (bề rộng đổi theo bảng trong trang)
+            d2 = json.loads(html.unescape(re.search(
+                r'<title>(.*?)</title>', _chrome(tmp, '--window-size=4000,2000', '--dump-dom', 'file://' + f).stdout, re.S).group(1)))
+            png = os.path.join(out_dir, f'{i + 1}.png')
+            _chrome(tmp, f'--window-size={max(d2["w"], 500)},{sum(d2["h"]) + 40}', f'--force-device-scale-factor={SCALE}',
+                    f'--screenshot={png}', 'file://' + f)
+            if not os.path.exists(png):
+                raise RuntimeError('Chrome không chụp được ảnh báo cáo')
+            out.append(png)
+        return out
