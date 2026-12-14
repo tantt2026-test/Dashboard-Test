@@ -2,12 +2,14 @@
 
 Nhắn tên báo cáo / tên nhân viên / ngày → bot trả ảnh báo cáo, tính bằng App.py + data mới nhất trên GitHub
 (cùng bộ tính local_engine.py với app Mac) → số giống app.
-An toàn: chỉ trả lời chat riêng của người đã ghép bằng mã 1 lần (allowed.json); nhóm chat và người lạ không nhận số liệu.
+An toàn: chỉ nghe lệnh của người đã ghép bằng mã 1 lần (allowed.json). Nhóm chat chỉ nhận báo cáo sau khi chính người đó
+nhắn '@bot bật nhóm' trong nhóm (groups.json); thành viên khác nhắn thì bot im lặng.
 Mã bot: ~/.kpi_zalo_bot_token — không ghi vào log, không đưa vào tham số lệnh."""
 import contextlib
 import datetime as dt
 import json
 import os
+import re
 import shutil
 import ssl
 import subprocess
@@ -23,7 +25,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 REPO = os.path.dirname(os.path.dirname(HERE))
 HOME = os.environ.get('KPI_BOT_HOME') or os.path.expanduser('~/.kpi_work/zalobot')
 TOKEN_FILE = os.path.expanduser('~/.kpi_zalo_bot_token')
-ALLOWED, PAIR, SCHED = (os.path.join(HOME, f) for f in ('allowed.json', 'pair.json', 'schedule.json'))
+ALLOWED, PAIR, SCHED, GROUPS = (os.path.join(HOME, f) for f in ('allowed.json', 'pair.json', 'schedule.json', 'groups.json'))
 CTX = ssl.create_default_context(cafile='/etc/ssl/cert.pem' if sys.platform == 'darwin' else None)
 FETCH_EVERY = 180  # giây
 CHO = 20  # phút chờ data đồng bộ
@@ -61,6 +63,9 @@ class Zalo:
     def __init__(self):
         with open(TOKEN_FILE) as f:
             self._base = f'https://bot-api.zaloplatforms.com/bot{f.read().strip()}/'
+        self.name = ''  # tên hiển thị của bot, để bỏ phần '@tên bot' trong tin nhắn nhóm
+        with contextlib.suppress(Exception):
+            self.name = self.call('getMe', timeout=15)['result']['display_name']
 
     def call(self, fn, body=None, data=None, ctype='application/json', timeout=40):
         req = urllib.request.Request(self._base + fn, method='POST', headers={'Content-Type': ctype},
@@ -415,7 +420,7 @@ def run_due(z, data):
         time.sleep(20)  # còn chờ data đồng bộ về, vòng sau kiểm lại
         return
     _save(SCHED, sch)  # đánh dấu trước khi gửi → bot có chết giữa chừng cũng không gửi lặp
-    allowed = _load(ALLOWED, [])
+    allowed = _load(ALLOWED, []) + _load(GROUPS, [])
     for s in missed:
         log('lỡ lịch', s['id'], s['time'])
     for s in go:
@@ -444,10 +449,45 @@ def try_pair(uid, text):
     return False
 
 
+def group_cmd(z, uid, gid, text):
+    """Bật / tắt nhóm (người dùng đã ghép mới gọi được). → True nếu đã xử lý xong tin này."""
+    q, groups, sch = query.norm(text), _load(GROUPS, []), _load(SCHED, [])
+    if q in ('bat nhom', 'bat group', 'mo nhom'):
+        if gid not in groups:
+            _save(GROUPS, groups + [gid])
+        if not any(s['chat'] == gid for s in sch):  # chép lịch đang cài ở chat riêng sang nhóm
+            for s in [s for s in sch if s['chat'] == uid]:
+                schedule.add(sch, gid, [s['time']], s['days'], s['items'], dt.datetime.now())[0]['names'] = s.get('names') or s['items']
+            _save(SCHED, sch)
+        mine = [s for s in sch if s['chat'] == gid]
+        z.text(gid, '✅ Đã bật nhóm này. Cả nhóm sẽ thấy báo cáo.\n\n⏰ Lịch tự gửi vào nhóm:\n' + ('\n'.join(map(_line, mine)) or 'Chưa có lịch nào.')
+               + '\n\nTắt: tag bot rồi nhắn "tắt nhóm".')
+        log('bật nhóm')
+        return True
+    if q in ('tat nhom', 'tat group'):
+        _save(GROUPS, [g for g in groups if g != gid])
+        _save(SCHED, [s for s in sch if s['chat'] != gid])
+        z.text(gid, 'Đã tắt nhóm này, bot không gửi báo cáo vào đây nữa.')
+        log('tắt nhóm')
+        return True
+    if gid not in groups:
+        z.text(gid, 'Nhóm này chưa bật. Tag bot rồi nhắn "bật nhóm" để nhận báo cáo.')
+        return True
+    return False
+
+
 def on_message(z, data, msg):
     chat, frm = msg.get('chat') or {}, msg.get('from') or {}
     uid, text = frm.get('id'), (msg.get('text') or '').strip()
-    if chat.get('chat_type') != 'PRIVATE' or frm.get('is_bot') or not uid:
+    if frm.get('is_bot') or not uid:
+        return
+    if chat.get('chat_type') == 'GROUP':
+        if uid not in _load(ALLOWED, []) or time.time() - (msg.get('date') or 0) / 1000 > 3600:
+            return  # thành viên khác: im lặng, không lộ số
+        text = re.sub(r'@?\s*' + re.escape(z.name), ' ', text, flags=re.I).strip() if z.name else text
+        if group_cmd(z, uid, chat['id'], text):
+            return
+    elif chat.get('chat_type') != 'PRIVATE':
         return
     if time.time() - (msg.get('date') or 0) / 1000 > 3600:  # Mac ngủ lâu → bỏ tin cũ
         return
