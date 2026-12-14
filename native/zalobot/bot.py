@@ -87,15 +87,20 @@ class Zalo:
     def text(self, chat, s):
         return self._sent(self.call('sendMessage', {'chat_id': chat, 'text': s[:2000]}), 'text')
 
-    def photo(self, chat, path, caption):
+    def _up(self, fn, field, path, fields):
         b = uuid.uuid4().hex
         with open(path, 'rb') as f:
             img = f.read()
-        parts = b''.join(f'--{b}\r\nContent-Disposition: form-data; name="{k}"\r\n\r\n{v}\r\n'.encode()
-                         for k, v in (('chat_id', chat), ('caption', caption[:2000])) if v)
-        parts += (f'--{b}\r\nContent-Disposition: form-data; name="photo"; filename="bao-cao.png"\r\n'
+        parts = b''.join(f'--{b}\r\nContent-Disposition: form-data; name="{k}"\r\n\r\n{v}\r\n'.encode() for k, v in fields if v)
+        parts += (f'--{b}\r\nContent-Disposition: form-data; name="{field}"; filename="bao-cao.png"\r\n'
                   'Content-Type: image/png\r\n\r\n').encode() + img + f'\r\n--{b}--\r\n'.encode()
-        return self._sent(self.call('sendPhoto', data=parts, ctype=f'multipart/form-data; boundary={b}', timeout=90), 'photo')
+        return self._sent(self.call(fn, data=parts, ctype=f'multipart/form-data; boundary={b}', timeout=90), field)
+
+    def photo(self, chat, path, caption):
+        return self._up('sendPhoto', 'photo', path, (('chat_id', chat), ('caption', caption[:2000])))
+
+    def file(self, chat, path, name):
+        return self._up('sendFile', 'file', path, (('chat_id', chat), ('file_name', name)))
 
     def typing(self, chat):
         with contextlib.suppress(Exception):
@@ -125,8 +130,37 @@ class NhieuNoi:
                 self.z.text(c, 'Có 1 ảnh gửi bị lỗi: ' + caption.split('\n')[0])
         return self._moi_noi(one)
 
+    def file(self, _chat, path, name):
+        def one(c):
+            if not self.z.file(c, path, name) and not self.z.file(c, path, name):
+                self.z.text(c, f'File {name} gửi bị lỗi.')
+        return self._moi_noi(one)
+
     def typing(self, _chat):
         self._moi_noi(self.z.typing)
+
+
+class HD:
+    """Bọc Zalo / NhieuNoi: ảnh báo cáo gửi dạng file gốc, Zalo không nén (API bot không có nút HD cho sendPhoto).
+    Zalo không hiện chú thích của file → phần nhận xét gửi thành tin chữ, sau file."""
+
+    def __init__(self, z):
+        self.z, self.text, self.typing = z, z.text, z.typing
+
+    def photo(self, chat, path, caption):
+        dau, _, sau = caption.partition('\n')
+        self.ten = getattr(self, 'ten', dau) if dau.startswith('Trang ') else dau
+        ten = self.ten + (f' {dau}' if dau.startswith('Trang ') else '')
+        ok = self.z.file(chat, render.goc(path), re.sub(r'\s+', ' ', re.sub(r'[\\/:*?"<>|•]+', '-', ten)).replace(' - ', ' ').strip()[:120] + '.png')
+        if ok and sau.strip():
+            self.z.text(chat, caption)
+        return ok
+
+
+def tach_hd(text):
+    """'Tracking giữa ngày HD' → ('Tracking giữa ngày', True)."""
+    new = re.sub(r'(?:\s+(?:gửi|ảnh|bản))*\s+hd\s*$|^\s*hd\s+', '', text, flags=re.I)
+    return (new.strip(), True) if new != text and new.strip() else (text, False)
 
 
 # ---------- dữ liệu ----------
@@ -204,7 +238,7 @@ def menu(plan):
     sup = [r['name'] for r in plan['reports'] if r['group'] == 'sup']
     return ('📊 BÁO CÁO KPI (nhắn số hoặc tên)\n' + '\n'.join(kpi)
             + ('\n\n🎁 THƯỞNG (nhắn "thưởng …")\n' + '\n'.join(sup) if sup else '')
-            + '\n\nVí dụ:\n• 1\n• doanh số Bích Trâm\n• 13 hôm qua\n• hội viên Long 10/12\n• thưởng bia\n• Cao Kỳ (tổng hợp 1 NV)\n\n🖼️ Theo mẫu:\n• MT đầu ngày (số đến hết hôm qua)\n• Tracking giữa ngày (số hôm nay)\n• DS Hội Viên (tuyến hôm nay)\n• ASO Focus\n\n⏰ Nhắn "hẹn" để cài giờ tự gửi, "lịch" để xem giờ đã cài.')
+            + '\n\nVí dụ:\n• 1\n• doanh số Bích Trâm\n• 13 hôm qua\n• hội viên Long 10/12\n• thưởng bia\n• Cao Kỳ (tổng hợp 1 NV)\n\n🖼️ Theo mẫu:\n• MT đầu ngày (số đến hết hôm qua)\n• Tracking giữa ngày (số hôm nay)\n• DS Hội Viên (tuyến hôm nay)\n• ASO Focus\n\n🔍 Ảnh HD: thêm chữ HD ở cuối, vd "Tracking giữa ngày HD". Lịch tự gửi: "bật HD" / "tắt HD"\n\n⏰ Nhắn "hẹn" để cài giờ tự gửi, "lịch" để xem giờ đã cài.')
 
 
 class Ask(Exception):
@@ -285,12 +319,13 @@ def mau_req(text):
 
 def mau_ten(text):
     """Tên hiện trong lịch của báo cáo theo mẫu; None nếu không phải mẫu."""
+    text, hd = tach_hd(text)
     m = mau_req(text)
     if not m:
         return None
     if m[0] is BO:
-        return f'{TEN_BO[m[1]]} ({" + ".join(mau.KINDS.values())})'
-    return mau.KINDS[m[0][0]]
+        return f'{TEN_BO[m[1]]}{" • ẢNH HD" if hd else ""} ({" + ".join(mau.KINDS.values())})'
+    return mau.KINDS[m[0][0]] + (' • ẢNH HD' if hd else '')
 
 
 def send_mau(z, data, chat, kinds, mode, warn=''):
@@ -340,6 +375,8 @@ def answer(z, data, chat, text):
     data.refresh()
     if sched_cmd(z, data, chat, text):
         return
+    text, hd = tach_hd(text)
+    z = HD(z) if hd else z
     m = mau_req(text)
     if m:
         send_mau(z, data, chat, *m)
@@ -373,6 +410,15 @@ def sched_cmd(z, data, chat, text):
     if q in ('lich', 'xem lich', 'lich gui'):
         z.text(chat, '⏰ LỊCH TỰ GỬI\n' + '\n'.join(map(_line, mine)) + '\n\nXoá: xoá lịch <số>' if mine
                else 'Chưa cài lịch nào.\n\n' + HELP_SCHED)
+    elif q in ('bat hd', 'bat anh hd', 'tat hd', 'tat anh hd'):
+        if not mine:
+            z.text(chat, 'Ở đây chưa cài lịch tự gửi nào nên không có gì để đổi.')
+            return True
+        for s in mine:
+            s['items'] = [tach_hd(it)[0] + (' HD' if w[0] == 'bat' else '') for it in s['items']]
+        _save(SCHED, sch)
+        z.text(chat, ('✅ Từ giờ lịch tự gửi ở đây gửi ảnh HD (file gốc, bấm vào để mở). Đổi lại: tắt HD' if w[0] == 'bat'
+                      else '✅ Lịch tự gửi ở đây quay lại gửi ảnh thường.'))
     elif w[:2] == ['xoa', 'lich'] or w[:2] == ['thu', 'lich']:
         pick = mine if w[2:] in (['het'], ['tat', 'ca']) else [s for s in mine if w[2:] == [str(s['id'])]]
         if not pick:
@@ -394,14 +440,13 @@ def sched_cmd(z, data, chat, text):
                 raise ValueError(f'Tối đa {schedule.MAX} lịch thôi bro.')
             names = []
             for it in items:  # kiểm ngay lúc cài, khỏi tới giờ mới báo không hiểu
-                m = mau_req(it)
-                if m:
+                if mau_ten(it):
                     names.append(mau_ten(it))
                     continue
-                got = resolve(data, it)
+                got = resolve(data, tach_hd(it)[0])
                 if not got:
                     raise ValueError(f'"{it}" không phải báo cáo.')
-                names.append(got[1]['name'] + (f' ({got[3]})' if got[3] else ''))
+                names.append(got[1]['name'] + (f' ({got[3]})' if got[3] else '') + (' • ẢNH HD' if tach_hd(it)[1] else ''))
         except (ValueError, Ask) as e:
             z.text(chat, f'Chưa cài được: {e}\n\n' + HELP_SCHED)
             return True
@@ -428,7 +473,10 @@ def cho_sync(data, s, now):
 
 def run_sched(z, data, s):
     data.refresh(force=True)
+    thuong = z
     for it in s['items']:
+        it, hd = tach_hd(it)
+        z = HD(thuong) if hd else thuong
         m = mau_req(it)
         if m:
             send_mau(z, data, s['chat'], *m)

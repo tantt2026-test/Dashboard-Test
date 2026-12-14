@@ -4,6 +4,7 @@ import io
 import json
 import os
 import re
+import shutil
 import subprocess
 import tempfile
 
@@ -134,6 +135,11 @@ def _measure(tmp, f):
     return json.loads(html.unescape(m.group(1)))
 
 
+def goc(png):
+    """Đường dẫn ảnh gốc chưa giảm màu, để gửi HD dạng file."""
+    return png[:-4] + '.goc.png'
+
+
 def nhe(png):
     """Giảm dung lượng (gom về ≤256 màu), giữ nguyên số px, để Zalo không bóp mờ ảnh."""
     try:
@@ -166,6 +172,7 @@ def shoot(docs, out_dir):
                     f'--screenshot={png}', 'file://' + f)
             if not os.path.exists(png):
                 raise RuntimeError('Chrome không chụp được ảnh báo cáo')
+            shutil.copy(png, goc(png))
             nhe(png)
             out.append(png)
     return out
