@@ -1,5 +1,6 @@
 #!/bin/bash
 # Cài / cập nhật bot Zalo KPI chạy nền trên Mac (tự bật khi đăng nhập Mac, tự chạy lại khi lỗi).
+# LƯU Ý: từ 14/12/2026 bot chạy trên F-51C (kpibot_keep.sh) — KHÔNG bật đồng thời ở Mac, 2 nơi sẽ giành tin nhắn và gửi trùng.
 # Cần: ~/.kpi_zalo_bot_token, ~/.kpi_gh_token, Google Chrome.  Gỡ: bash install.sh remove
 set -euo pipefail
 L=com.tantan.kpi-zalobot; W=~/.kpi_work/zalobot; PL=~/Library/LaunchAgents/$L.plist
