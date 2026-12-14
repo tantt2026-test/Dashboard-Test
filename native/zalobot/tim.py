@@ -14,6 +14,7 @@ from concurrent.futures import ThreadPoolExecutor
 
 import ngay
 import query
+import xep
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 BIN = os.path.join(HERE, 'tim', f"tim-{platform.system().lower()}-{'arm64' if platform.machine() in ('arm64', 'aarch64') else platform.machine()}")
@@ -132,6 +133,8 @@ class Tim:
             self.prepare(plan, day)
             r = self._run(req)
         k = r['kind']
+        if k == 'qa' and query.chua_hieu(r.get('left') or ''):  # thà nói chưa hiểu còn hơn trả lời lạc đề
+            return {'kind': 'chu', 'text': KHONG_HIEU}
         if k == 'qa' and r['items'][0] and _AI_CHUA.search(query.norm(cau)):
             c = self._ai_chua(cau, hoi, f if hoi else None)
             if c:
@@ -139,12 +142,13 @@ class Tim:
         if k == 'qa':
             ten = _chu(r['items'][0]).replace('🤖 ', '')
             tb = ten.startswith('Trưng bày') and hoi
-            tom = _tom_tat(r['items'], ten)  # lời nhắn trả lời đúng câu hỏi (cao nhất / thấp nhất)
-            if _xep(r['items']):
+            uu = '% ≥ 6 bộ' if '6 bộ' in ten else None
+            te = bool(re.search(r'\b(te|kem|yeu|bet|chan)( nhat)?\b', query.norm(cau)))  # 'tệ nhất' = % thấp nhất; 'bán ít nhất' = doanh số thấp nhất
+            tom = _tom_tat(r['items'], ten, uu, te)  # lời nhắn trả lời đúng câu hỏi (cao nhất / thấp nhất)
+            if xep.xep(r['items'], uu):
                 ten = re.sub(r' · (cao → thấp|thấp → cao)', '', ten) + ' · % thấp → cao'
             return {'kind': 'anh', 'title': '📊 ' + ten, 'items': _chia([x for x in r['items'][1:] if not (hoi and x['t'] == 'p' and 'Hỏi đáp tính theo tháng' in _chu(x))]),
                     'cap': f'📊 {ten}' + (f' (tới {self.asof[:5]})' if not hoi and re.search('MTD|các tháng|Trưng bày', ten) else '') + tom
-                    + (f'\n(Em chưa hiểu chữ: {r["left"]})' if r.get('left') else '')
                     + ('\n⚠ Trưng bày chỉ có số lũy kế, không có số riêng từng ngày.' if tb else '')
                     + ''.join('\n' + _chu(x) for x in r['items'] if x['t'] == 'p' and _chu(x).startswith('⚠') and not (hoi and 'tính theo tháng' in _chu(x)))}
         if k == 'kh':
@@ -223,32 +227,20 @@ def _chu(it):
     return ''.join(str(x.get('x') or '') for x in it.get('r') or [])
 
 
-def _xep(items):
-    """Bảng có cột % TH → xếp % từ thấp đến cao (Tân chốt 14/12/2026), đánh lại số thứ tự. → có xếp hay không."""
-    ok = False
-    for t in items:
-        if t['t'] != 'tbl' or len(t.get('h') or []) != 1:
-            continue
-        h = [str(c.get('x') or '') for c in t['h'][0]]
-        i = next((i for i, x in enumerate(h) if x.startswith('% TH')), None)
-        if i is None or h[0] != '#' or h[1] == 'Tháng':
-            continue
-
-        def so(r):
-            m = re.fullmatch(r'(-?[\d.]+(?:,\d+)?)%', str(r[i].get('x') or ''))
-            return float(m[1].replace('.', '').replace(',', '.')) if m else float('inf')  # không có chỉ tiêu → cuối bảng
-        rows = sorted((r for r in t['b'] if r[0].get('x')), key=so)
-        t['b'] = [[{**r[0], 'x': str(n + 1)}, *r[1:]] for n, r in enumerate(rows)] + [r for r in t['b'] if not r[0].get('x')]
-        ok = True
-    return ok
+def _chu1(c):
+    return str((c or {}).get('x') or '')
 
 
-def _tom_tat(items, ten=''):
+def _tom_tat(items, ten='', uu=None, te=False):
     """3 dòng trả lời câu hỏi + dòng TỔNG của bảng kết quả, để đọc ngay trong tin nhắn."""
     cao, thap = 'cao → thấp' in ten, 'thấp → cao' in ten
-    if not cao and not thap:  # không hỏi nhất / bét → nêu các dòng % thấp nhất
-        items = copy.deepcopy(items)
-        thap = _xep(items)
+    items = copy.deepcopy(items)
+    goc = next((x['b'] for x in items if x['t'] == 'tbl' and x.get('b')), [])
+    chon = {_chu1(r[1]) for r in [r for r in goc if len(r) > 1 and _chu1(r[0])][:3]}  # 3 dòng đúng câu hỏi (App đã xếp)
+    co = xep.xep(items, uu)
+    if co and te and not cao or not cao and not thap:  # không hỏi nhất / bét → nêu các dòng % thấp nhất
+        thap, chon = bool(co), None
+    ds_thap = thap and chon and co and ten.startswith('Doanh số')
     t = next((x for x in items if x['t'] == 'tbl' and x.get('b')), None)
     if not t or len(t['h']) != 1:
         return ''.join('\n' + _chu(x) for x in items[1:2] if x['t'] == 'p')
@@ -258,7 +250,7 @@ def _tom_tat(items, ten=''):
         return ''.join('\n' + _chu(x) for x in items[1:2] if x['t'] == 'p')
     tong = [r for r in rows if not r[0]][:1]
     top = [r for r in rows if r[0]]
-    top = top[-3:] if h[1] == 'Tháng' else top[:3]  # từng tháng → 3 tháng gần nhất
+    top = top[-3:] if h[1] == 'Tháng' else ([r for r in top if r[1] in chon] if chon else top[:3])  # từng tháng → 3 tháng gần nhất
     ds = h[2].startswith('DS') if len(h) > 2 else False
 
     def line(r):
@@ -271,8 +263,8 @@ def _tom_tat(items, ten=''):
             t = f'{r[2]} ' + ('đơn' if h[2].startswith('Số đơn') else 'KH')
         else:
             t = ' | '.join(f'{a} {b}' for a, b in v.items() if b and b != '–')
-        return f"{r[0] + '. ' if r[0] else ''}{r[1]}: {t}"
-    dau = ('🏆 ' + ('Doanh số cao' if ten.startswith('Doanh số') else 'Cao') + ' nhất:\n' if cao else '📉 Thấp nhất:\n' if thap else '') if len(rows) > 3 else ''
+        return f"{('• ' if chon and co else r[0] + '. ') if r[0] else ''}{r[1]}: {t}"
+    dau = ('🏆 ' + ('Tăng cao' if re.search(r'(MTD|\d) so (T\d|\d)', ten) else 'Doanh số cao' if ten.startswith('Doanh số') else 'Cao') + ' nhất:\n' if cao else ('📉 Doanh số thấp nhất:\n' if ds_thap else '📉 Thấp nhất:\n') if thap else '') if len(rows) > 3 else ''
     return '\n\n' + dau + '\n'.join(map(line, top + tong))
 
 

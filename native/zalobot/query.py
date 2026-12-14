@@ -22,7 +22,9 @@ HOI_DUOC = {'doanh so', 'ds', 'don hang', 'so don hang', 'trung bay', 'bao cao t
 DEM = set('''ket qua tinh hinh nhu the nao ra sao roi vay a oi ha he hen nhi dau chi tiet coi check kiem tra giup ho dum gium can muon biet hoi ve
   team doi toan ca tong cong theo tung moi nv nvbh nhan vien ddkd ai nguoi ban dua nhat cao thap nhieu it tot te kem yeu gioi manh cham dung cuoi bang top bottom
   co khong ko chua da duoc dat phat sinh ra len dang con thieu hien tai gio moi den toi may luy ke mtd ty le phan tram
-  doanh so ds don dh hang kh khach chi tieu target kpi ct bao cao ngay dang thuc hien lam an the'''.split())
+  doanh so ds don dh hang kh khach chi tieu target kpi ct bao cao ngay dang thuc hien lam an the va cung nua luon thi la gui cap nhat moi nhat'''.split())
+
+CAP = ('ASO_FOCUS', 'ASO_FOCUS_2')  # 2 trận đi chung 1 ảnh mẫu
 
 
 def norm(s):
@@ -92,6 +94,9 @@ def find_report(q, reports):
         if code in by:
             rest, ok = _cut(q, al)
             if ok:
+                for a in sorted((a for c in (CAP if code in CAP else (code,)) for a in ALIAS[c]), key=len, reverse=True):
+                    if a not in CHUNG:  # "ASO Focus Trận Xanh - Trận Vàng": các tên khác của cùng báo cáo
+                        rest = _cut(rest, a)[0]
                 return rest, by[code]
     # tên chương trình không có chữ "thưởng" ("thắp lửa xuân") → cần khớp từ 2 chữ trở lên
     if len(q.split()) >= 2:
@@ -133,3 +138,22 @@ def goi_ten(q, reports):
     co = {r['code'] for r in reports}
     al = next((a for a, c in _alias() if c in co and _cut(q, a)[1]), None)
     return bool(al) and al not in HOI_DUOC
+
+
+def nhieu_bao_cao(q, reports):
+    """Gọi từ 2 báo cáo trong 1 câu ("gửi Combo và ASO Focus hôm nay") → [(câu riêng từng báo cáo)]; còn lại → []."""
+    co, ten, rest = {r['code'] for r in reports}, [], q
+    if _cut(q, 'thuong')[1]:
+        return []
+    for _ in range(6):
+        al, code = next(((a, c) for a, c in _alias() if c in co and a not in CHUNG | HOI_DUOC and _cut(rest, a)[1]), (None, None))
+        if not al:
+            break
+        ten.append(al)
+        rest = find_report(rest, [r for r in reports if r['code'] == code])[0]
+    return [f'{a} {rest}'.strip() for a in ten] if len(ten) > 1 else []
+
+
+def chua_hieu(left):
+    """Chữ còn lại sau khi tách câu hỏi mà bot không biết nghĩa."""
+    return [w for w in left.split() if w not in STOP and w not in DEM and not w.isdigit()]

@@ -39,6 +39,7 @@ import query  # noqa: E402
 import render  # noqa: E402
 import schedule  # noqa: E402
 import tim  # noqa: E402
+import xep  # noqa: E402
 
 
 def log(*a):
@@ -323,6 +324,7 @@ def tra_loi_tu_do(z, data, chat, text):
 
 
 def gui_anh(z, chat, title, sub, items, cap0, most=render.MAX_PAGES):
+    xep.xep(items)  # luôn xếp % thấp → cao
     tmp = tempfile.mkdtemp(prefix='kpibot')
     try:
         pages = render.render(title, sub, items, tmp, most)
@@ -453,6 +455,14 @@ def answer(z, data, chat, text):
         return
     z.typing(chat)
     try:
+        mk = f'Thang{dt.date.today().month:02d}'
+        if mk in data.months():
+            hoi, d = ngay.tach(text, dt.date.today())
+            cau = query.nhieu_bao_cao(query.norm(hoi), [r for r in data.plan(mk)['reports'] if r['group'] in ('kpi', 'sup')])
+            for c in cau:
+                answer(z, data, chat, c + (f' {d:%d/%m/%Y}' if d else ''))
+            if cau:
+                return
         hoi, d = ngay.tach(text, dt.date.today())  # 'nay doanh số Long' → đúng ngày hôm nay
         got = resolve(data, f'{hoi} {d:%d/%m/%Y}' if d and 'so sánh' not in hoi else text)
         if got and got[1]['code'] == 'SUMMARY' and chi_ten_nv(text, got[0]):

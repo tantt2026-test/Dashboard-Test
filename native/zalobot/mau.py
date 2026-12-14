@@ -145,7 +145,8 @@ def nhan_xet(c, groups):
     for name, rows, extra in groups:
         if name:
             out.append(f'▪️ {name}' + (f' – {extra}' if extra else ''))
-        out += [f'{i + 1}. {n}: {t}' for i, (_, n, t) in enumerate(sorted(rows, key=lambda x: x[0], reverse=c.cao)[:3])]
+        ba = sorted(rows, key=lambda x: x[0])
+        out += [f'• {n}: {t}' for _, n, t in ba[-3:]] if c.cao else [f'{i + 1}. {n}: {t}' for i, (_, n, t) in enumerate(ba[:3])]  # luôn thấp → cao
         if extra and not name:
             out.append(f'({extra})')
     c.nx = '\n'.join(out)
