@@ -23,9 +23,11 @@ CSS = """
 #w{display:inline-block;min-width:900px;padding:20px;font-family:-apple-system,'Helvetica Neue',Arial,sans-serif;color:#1a202c;font-size:17px}
 .b{padding:6px 0}.hd{background:#1a365d;color:#fff;border-radius:10px;padding:14px 18px;font-size:22px;font-weight:700}
 .hd small{display:block;font-size:15px;font-weight:500;opacity:.85;margin-top:4px}
-table{border-collapse:collapse;width:100%}td,th{border:1px solid #bcd3e6;padding:7px 10px;white-space:nowrap;font-size:17px}
+table{border-collapse:collapse;width:100%}td,th{border:1px solid #bcd3e6;padding:7px 10px;white-space:nowrap;font-size:17px;text-align:center}
+th{background:#1a365d;color:#fff}tr.z td{background:#f0f7fd}tr.tg td{background:#1a365d;color:#fff;font-weight:700}
+.pb{position:relative;height:14px;min-width:150px;border-radius:7px;overflow:hidden}.pb i{position:absolute;left:0;top:0;bottom:0;border-radius:7px}.pb u{position:absolute;top:0;bottom:0;width:3px}
 td.l{white-space:normal;min-width:260px;max-width:460px}
-.cards{display:flex;gap:10px}.card{flex:1;border:1px solid #bcd3e6;border-radius:10px;padding:10px;text-align:center;white-space:nowrap}
+.cards{display:flex;gap:10px}.cards.n{display:grid;grid-template-columns:repeat(4,1fr)}.card{flex:1;border:1px solid #bcd3e6;border-radius:10px;padding:10px;text-align:center;white-space:nowrap}
 .card b{display:block;font-size:23px;margin-top:4px}.box{border:1px solid #cbd5e0;border-radius:10px;padding:10px 16px;background:#f7fafc}
 .t{max-width:1500px;line-height:1.45}.note{color:#718096;font-size:14px;padding-top:4px}
 """
@@ -52,11 +54,25 @@ def _runs(rs):
     return ''.join(out)
 
 
+def _sang(v):
+    m = re.fullmatch(r'#([0-9a-fA-F]{6})', v)
+    return bool(m) and sum(int(m[1][i:i + 2], 16) * k for i, k in ((0, .3), (2, .59), (4, .11))) > 150
+
+
+def _thanh(b):
+    """Thanh tiến độ trong ô (cột TIẾN ĐỘ): phần đạt + vạch mốc timegone, như app."""
+    m = f'<u style="left:{float(b["m"])}%;background:{_c(b.get("mc")) or "#1a365d"}"></u>' if b.get('m') is not None else ''
+    return (f'<div class="pb" style="background:{_c(b.get("t")) or "#e2e8f0"}">'
+            f'<i style="width:{float(b.get("p") or 0)}%;background:{_c(b.get("c")) or "#034ea2"}"></i>{m}</div>')
+
+
 def _cell(c, tag):
     c = c or {}
     st = ''
     if _c(c.get('bg')):
         st += f"background:{_c(c['bg'])};"
+    if tag == 'th' and _c(c.get('bg')) and not c.get('fg') and _sang(c['bg']):
+        st += 'color:#1a202c;'
     if _c(c.get('fg')):
         st += f"color:{_c(c['fg'])};"
     if c.get('b') or tag == 'th':
@@ -65,7 +81,9 @@ def _cell(c, tag):
         st += f"text-align:{_al(c['al'])};"
     sp = ''.join(f' {a}="{int(c[k])}"' for k, a in (('rs', 'rowspan'), ('cs', 'colspan')) if c.get(k))
     x = str('' if c.get('x') is None else c.get('x'))
-    if not x and c.get('r'):
+    if not x and c.get('bar'):
+        x_html = _thanh(c['bar'])
+    elif not x and c.get('r'):
         x_html = _runs(c['r'])
     else:
         x_html = _esc(x)
@@ -79,12 +97,15 @@ def _is_total(row):
 
 def _table(it):
     body, note = it.get('b') or [], ''
-    if len(body) > MAX_ROWS and not any((c or {}).get('rs') for r in body for c in r):
+    if len(body) > MAX_ROWS and not it.get('du') and not any((c or {}).get('rs') for r in body for c in r):
         tail = [r for r in body[HEAD_ROWS:] if _is_total(r)][-3:]
         note = f'<div class="note">Hiện {HEAD_ROWS} dòng đầu / {len(body) - len(tail)} dòng. Xem đủ trong app KPI Dashboard.</div>'
         body = body[:HEAD_ROWS] + tail
     h = ''.join('<tr>' + ''.join(_cell(c, 'th') for c in r) + '</tr>' for r in it.get('h') or [])
-    b = ''.join('<tr>' + ''.join(_cell(c, 'td') for c in r) + '</tr>' for r in body)
+    b = ''
+    for i, r in enumerate(body):  # màu nền chung như app: sọc xanh nhạt, dòng Tổng nền đậm (ô có màu riêng giữ màu riêng)
+        tong = _is_total(r) and not any((c or {}).get('bg') or (c or {}).get('fg') for c in r)
+        b += f'<tr class="{"tg" if tong else ("z" if i % 2 == 0 else "")}">' + ''.join(_cell(c, 'td') for c in r) + '</tr>'
     return f'<table>{h}{b}</table>{note}'
 
 
@@ -98,9 +119,9 @@ def block(it):
         body = ('• ' if it.get('li') else '') + _runs(it.get('r'))
         return f'<div{" data-h" if t == "h" else ""} class="t" style="font-size:{size}px;text-align:{al};{"max-width:none;" if t == "h" or al == "center" else ""}{"font-weight:700" if t == "h" else ""}">{body}</div>'
     if t == 'cards':
-        return '<div class="cards">' + ''.join(
+        return f'<div class="cards{" n" if len(it.get("it") or []) > 5 else ""}">' + ''.join(
             f'<div class="card" style="background:{_c(c.get("bg")) or "#ebf8ff"};color:{_c(c.get("c")) or "#034ea2"}">'
-            f'{_esc(c.get("l"))}<b>{_esc(c.get("v"))}</b></div>' for c in it.get('it') or []) + '</div>'
+            f'{_esc(c.get("l"))}<b>{_esc(c.get("v"))}</b>{"<br>".join(_esc(x) for x in c.get("s") or [])}</div>' for c in it.get('it') or []) + '</div>'
     if t == 'tbl':
         return _table(it) if it.get('b') else ''
     if t in ('box', 'exp'):
@@ -178,7 +199,7 @@ def shoot(docs, out_dir):
     return out
 
 
-def render(title, sub, items, out_dir):
+def render(title, sub, items, out_dir, most=MAX_PAGES):
     """→ [đường dẫn PNG]"""
     blocks = [f'<div class="hd">{_esc(title)}<small>{_esc(sub)}</small></div>'] + [b for b in map(block, items) if b]
     with tempfile.TemporaryDirectory() as tmp:
@@ -197,7 +218,7 @@ def render(title, sub, items, out_dir):
         cur.append(b)
         h += bh
     pages.append(cur)
-    if len(pages) > MAX_PAGES:
-        pages = pages[:MAX_PAGES]
+    if len(pages) > most:
+        pages = pages[:most]
         pages[-1].append('<div class="note">Báo cáo còn tiếp, xem đủ trong app KPI Dashboard.</div>')
     return shoot([_doc(p) for p in pages], out_dir)

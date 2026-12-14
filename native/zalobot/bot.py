@@ -37,6 +37,7 @@ import mau  # noqa: E402
 import query  # noqa: E402
 import render  # noqa: E402
 import schedule  # noqa: E402
+import tim  # noqa: E402
 
 
 def log(*a):
@@ -167,6 +168,7 @@ def tach_hd(text):
 class Data:
     def __init__(self):
         self.checked, self.plans, self.plan_day, self.restart, self.stale = 0, {}, None, False, False
+        self._tim = None
         with contextlib.redirect_stdout(sys.stderr):
             import local_engine
         self.eng, self.root = local_engine, REPO
@@ -232,13 +234,22 @@ class Data:
             raise RuntimeError(str(r.get('status'))[:200])
         return r['items']
 
+    def tab(self, plan, name, code, day):
+        return self._handle({'req': {'month_key': plan['month_key'], 'date': day, 'code': code, 'name': name,
+                                     'nav': name, 'ddkd': [], 'values': {}}})['items']
+
+    def tim(self):
+        if not self._tim:
+            self._tim = tim.Tim(self, HOME, CTX, log)
+        return self._tim
+
 
 def menu(plan):
     kpi = [r['name'] for r in plan['reports'] if r['group'] == 'kpi']
     sup = [r['name'] for r in plan['reports'] if r['group'] == 'sup']
     return ('📊 BÁO CÁO KPI (nhắn số hoặc tên)\n' + '\n'.join(kpi)
             + ('\n\n🎁 THƯỞNG (nhắn "thưởng …")\n' + '\n'.join(sup) if sup else '')
-            + '\n\nVí dụ:\n• 1\n• doanh số Bích Trâm\n• 13 hôm qua\n• hội viên Long 10/12\n• thưởng bia\n• Cao Kỳ (tổng hợp 1 NV)\n\n🖼️ Theo mẫu:\n• MT đầu ngày (số đến hết hôm qua)\n• Tracking giữa ngày (số hôm nay)\n• DS Hội Viên (tuyến hôm nay)\n• ASO Focus\n\n🔍 Ảnh HD: thêm chữ HD ở cuối, vd "Tracking giữa ngày HD". Lịch tự gửi: "bật HD" / "tắt HD"\n\n⏰ Nhắn "hẹn" để cài giờ tự gửi, "lịch" để xem giờ đã cài.')
+            + '\n\nVí dụ:\n• 1\n• doanh số Bích Trâm\n• 13 hôm qua\n• hội viên Long 10/12\n• thưởng bia\n• Cao Kỳ (trang 1 NV như app)\n• Cao Kỳ hôm qua\n\n💬 HỎI TỰ DO như ô 🔍 trên app:\n• NV nào bán Wake up 247 thấp nhất\n• KH nào chưa mua nước mắm của Thủy\n• DS Omachi theo NV tháng này so T11\n• Mã KH / tên KH bất kỳ\n\n🖼️ Theo mẫu:\n• MT đầu ngày (số đến hết hôm qua)\n• Tracking giữa ngày (số hôm nay)\n• DS Hội Viên (tuyến hôm nay)\n• ASO Focus\n\n🔍 Ảnh HD: thêm chữ HD ở cuối, vd "Tracking giữa ngày HD". Lịch tự gửi: "bật HD" / "tắt HD"\n\n⏰ Nhắn "hẹn" để cài giờ tự gửi, "lịch" để xem giờ đã cài.')
 
 
 class Ask(Exception):
@@ -279,21 +290,46 @@ def resolve(data, text):
     return plan, rep, day.isoformat() if day else plan['default_date'], nvs[0] if nvs else None
 
 
-def send_report(z, data, chat, plan, rep, d, nv):
-    items = data.report(plan, rep, d, nv)
-    dd = f'{d[8:]}/{d[5:7]}/{d[:4]}'
-    sub = f"Ngày {dd} • {nv or 'Cả team'} • Data lúc {data.when()}" + (' • CHƯA LẤY ĐƯỢC DATA MỚI (mất mạng)' if data.stale else '')
+def chi_ten_nv(text, plan):
+    """Chỉ gõ tên NV (± ngày) → trang NV như app (không phải báo cáo Tổng hợp)."""
+    try:
+        q, _ = query.parse_date(query.norm(text), dt.date.today())
+    except ValueError:
+        return False
+    rest, nvs = query.find_nv(q, plan['nv'])
+    return bool(nvs) and not query.leftover(rest)
+
+
+def tra_loi_tu_do(z, data, chat, text):
+    """Câu hỏi bất kỳ → trả lời như ô 🔍 Tìm kiếm trên app."""
+    mk = f'Thang{dt.date.today().month:02d}'
+    plan = data.plan(mk if mk in data.months() else data.months()[-1])
+    r = data.tim().ask(plan, text)
+    if r['kind'] == 'chu':
+        return z.text(chat, r['text'])
+    sub = f"Số liệu tới {data.tim().asof} • Data lúc {data.when()}" + (' • CHƯA LẤY ĐƯỢC DATA MỚI (mất mạng)' if data.stale else '')
+    return gui_anh(z, chat, r['title'], sub, r['items'], r['cap'], 6)
+
+
+def gui_anh(z, chat, title, sub, items, cap0, most=render.MAX_PAGES):
     tmp = tempfile.mkdtemp(prefix='kpibot')
     try:
-        pages = render.render(rep['name'], sub, items, tmp)
+        pages = render.render(title, sub, items, tmp, most)
         for i, p in enumerate(pages):
-            cap = f"{rep['name']}\n{sub}" if i == 0 else f'Trang {i + 1}/{len(pages)}'
+            cap = cap0 if i == 0 else f'Trang {i + 1}/{len(pages)}'
             if not z.photo(chat, p, cap) and not z.photo(chat, p, cap):
-                z.text(chat, f"Ảnh {rep['name']} gửi bị lỗi bro, thử lại giúp tao.")
+                z.text(chat, f'Ảnh {title} gửi bị lỗi bro, thử lại giúp tao.')
                 return False
         return True
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
+
+
+def send_report(z, data, chat, plan, rep, d, nv):
+    items = data.report(plan, rep, d, nv)
+    dd = f'{d[8:]}/{d[5:7]}/{d[:4]}'
+    sub = f"Ngày {dd} • {nv or 'Cả team'} • Data lúc {data.when()}" + (' • CHƯA LẤY ĐƯỢC DATA MỚI (mất mạng)' if data.stale else '')
+    return gui_anh(z, chat, rep['name'], sub, items, f"{rep['name']}\n{sub}")
 
 
 # ---------- báo cáo theo mẫu ảnh ----------
@@ -381,10 +417,15 @@ def answer(z, data, chat, text):
     if m:
         send_mau(z, data, chat, *m)
         return
+    z.typing(chat)
     try:
         got = resolve(data, text)
+        if got and got[1]['code'] == 'SUMMARY' and chi_ten_nv(text, got[0]):
+            return tra_loi_tu_do(z, data, chat, text)
     except Ask as e:
-        return z.text(chat, str(e))
+        if re.search('chưa có số|Chưa có data|Ngày không hợp lệ', str(e)) and not chi_ten_nv(text, next(iter(data.plans.values()))):
+            return z.text(chat, str(e))
+        return tra_loi_tu_do(z, data, chat, text)  # không phải tên báo cáo → hỏi tự do như ô 🔍 trên app
     if not got:
         return z.text(chat, menu(next(iter(data.plans.values()))))
     z.typing(chat)
@@ -519,6 +560,12 @@ def run_due(z, data):
         t = time.time()
         run_sched(NhieuNoi(z, list(dict.fromkeys(s['chat'] for s in ds))), data, ds[0])
         log(f"đã gửi lịch {[s['id'] for s in ds]} {gio} tới {len(ds)} nơi, {time.time() - t:.1f}s")
+    try:  # data vừa mới → tính sẵn data tìm kiếm, để câu hỏi tự do đầu tiên khỏi chờ
+        if gom:
+            plan = data.plan(data.months()[-1])
+            data.tim().prepare(plan, plan['default_date'])
+    except Exception as e:  # noqa: BLE001
+        log('tim: chưa tính sẵn được', type(e).__name__)
 
 
 # ---------- quyền ----------
