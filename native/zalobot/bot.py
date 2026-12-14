@@ -540,7 +540,7 @@ def try_pair(uid, text):
     return False
 
 
-LICH_CHUAN = [{'time': t, 'days': [0, 1, 2, 3, 4, 5], 'items': [b]} for t, b in (('08:30', 'bộ sáng'), ('13:45', 'bộ trưa'), ('18:00', 'bộ chiều'))]
+LICH_CHUAN = [{'time': t, 'days': [0, 1, 2, 3, 4, 5], 'items': [b]} for t, b in (('07:30', 'bộ sáng'), ('13:45', 'bộ trưa'), ('18:00', 'bộ chiều'))]
 
 
 def group_cmd(z, uid, gid, text):
