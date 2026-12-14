@@ -6,7 +6,8 @@ import re
 import subprocess
 import tempfile
 
-CHROME = '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome'
+CHROME = os.environ.get('KPI_CHROME') or '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome'
+CHROME_ARGS = os.environ.get('KPI_CHROME_ARGS', '').split()  # máy chạy Debian trên điện thoại cần thêm cờ
 PAGE_H = 2400     # px CSS / ảnh, dài hơn → tách ảnh
 MAX_PAGES = 3
 MAX_ROWS = 40     # bảng dài hơn (chi tiết đơn hàng…) chỉ hiện đầu bảng + dòng tổng
@@ -116,7 +117,7 @@ def _doc(blocks):
 
 def _chrome(tmp, *args):
     cmd = [CHROME, '--headless=new', '--disable-gpu', '--no-first-run', '--no-default-browser-check', '--hide-scrollbars',
-           '--disable-extensions', '--disable-background-networking', f'--user-data-dir={tmp}/prof', *args]
+           '--disable-extensions', '--disable-background-networking', f'--user-data-dir={tmp}/prof', *CHROME_ARGS, *args]
     return subprocess.run(cmd, capture_output=True, text=True, timeout=90)
 
 

@@ -7,8 +7,8 @@ SRC=$(cd "$(dirname "$0")" && pwd); URL=https://github.com/tantt2026-test/Dashbo
 launchctl bootout "gui/$(id -u)/$L" 2>/dev/null || true
 if [ "${1:-}" = remove ]; then rm -f "$PL"; echo "Da go bot"; exit 0; fi
 mkdir -p "$W"; export GIT_ASKPASS="$SRC/askpass.sh" GIT_TERMINAL_PROMPT=0
-[ -d "$W/repo" ] || git -c credential.helper= clone -q --depth 1 --single-branch -b main "$URL" "$W/repo"
-git -C "$W/repo" -c credential.helper= fetch -q --depth 1 origin main
+[ -d "$W/repo" ] || git -c credential.helper= clone -q --depth 40 --single-branch -b main "$URL" "$W/repo"
+git -C "$W/repo" -c credential.helper= fetch -q --depth 40 origin main
 git -C "$W/repo" reset -q --hard FETCH_HEAD
 [ -d "$W/python" ] || cp -Rc "$SRC/../app/build/macpy/python" "$W/python"
 cat > "$PL" <<P

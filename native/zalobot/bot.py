@@ -1,4 +1,4 @@
-"""Zalo Bot KPI (bot.zaloplatforms.com) — chạy nền trên Mac bằng LaunchAgent com.tantan.kpi-zalobot (install.sh).
+"""Zalo Bot KPI (bot.zaloplatforms.com) — chạy nền trên Mac (install.sh) hoặc điện thoại Android F-51C (Termux).
 
 Nhắn tên báo cáo / tên nhân viên / ngày → bot trả ảnh báo cáo, tính bằng App.py + data mới nhất trên GitHub
 (cùng bộ tính local_engine.py với app Mac) → số giống app.
@@ -23,13 +23,15 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 REPO = os.path.dirname(os.path.dirname(HERE))
 HOME = os.environ.get('KPI_BOT_HOME') or os.path.expanduser('~/.kpi_work/zalobot')
 TOKEN_FILE = os.path.expanduser('~/.kpi_zalo_bot_token')
-ALLOWED, PAIR = os.path.join(HOME, 'allowed.json'), os.path.join(HOME, 'pair.json')
-CTX = ssl.create_default_context(cafile='/etc/ssl/cert.pem')
+ALLOWED, PAIR, SCHED = (os.path.join(HOME, f) for f in ('allowed.json', 'pair.json', 'schedule.json'))
+CTX = ssl.create_default_context(cafile='/etc/ssl/cert.pem' if sys.platform == 'darwin' else None)
 FETCH_EVERY = 180  # giây
+DEPTH = '40'  # số commit giữ lại: đủ để tìm lần đổi data gần nhất (chỉ 1 commit thì mọi file bị coi là vừa đổi)
 sys.path[:0] = [HERE, os.path.join(REPO, 'native', 'pipeline')]
 
 import query  # noqa: E402
 import render  # noqa: E402
+import schedule  # noqa: E402
 
 
 def log(*a):
@@ -95,7 +97,7 @@ class Zalo:
 # ---------- dữ liệu ----------
 class Data:
     def __init__(self):
-        self.checked, self.plans, self.restart, self.stale = 0, {}, False, False
+        self.checked, self.plans, self.plan_day, self.restart, self.stale = 0, {}, None, False, False
         with contextlib.redirect_stdout(sys.stderr):
             import local_engine
         self.eng = local_engine
@@ -107,11 +109,11 @@ class Data:
             raise RuntimeError('git ' + a[0] + ' lỗi')
         return r.stdout.strip()
 
-    def refresh(self):
-        if time.time() - self.checked < FETCH_EVERY:
+    def refresh(self, force=False):
+        if not force and time.time() - self.checked < FETCH_EVERY:
             return
         try:
-            self.git('fetch', '-q', '--depth', '1', 'origin', 'main')
+            self.git('fetch', '-q', '--depth', DEPTH, 'origin', 'main')
             old, new = self.git('rev-parse', 'HEAD'), self.git('rev-parse', 'FETCH_HEAD')
             if old != new:
                 changed = self.git('diff', '--name-only', old, new)
@@ -142,6 +144,9 @@ class Data:
         return sorted(x for x in os.listdir(d) if x.startswith('Thang') and os.path.isdir(os.path.join(d, x)))
 
     def plan(self, mk):
+        if self.plan_day != dt.date.today():  # ngày mặc định của App.py đổi theo hôm nay
+            self.plans.clear()
+            self.plan_day = dt.date.today()
         if mk not in self.plans:
             self.plans[mk] = self._handle({'op': 'plan', 'month_key': mk})['plan']
         return self.plans[mk]
@@ -159,12 +164,16 @@ def menu(plan):
     sup = [r['name'] for r in plan['reports'] if r['group'] == 'sup']
     return ('📊 BÁO CÁO KPI (nhắn số hoặc tên)\n' + '\n'.join(kpi)
             + ('\n\n🎁 THƯỞNG (nhắn "thưởng …")\n' + '\n'.join(sup) if sup else '')
-            + '\n\nVí dụ:\n• 1\n• doanh số Bích Trâm\n• 13 hôm qua\n• hội viên Long 10/12\n• thưởng bia\n• Cao Kỳ (tổng hợp 1 NV)')
+            + '\n\nVí dụ:\n• 1\n• doanh số Bích Trâm\n• 13 hôm qua\n• hội viên Long 10/12\n• thưởng bia\n• Cao Kỳ (tổng hợp 1 NV)\n\n⏰ Nhắn "hẹn" để cài giờ tự gửi, "lịch" để xem giờ đã cài.')
 
 
-def answer(z, data, chat, text):
+class Ask(Exception):
+    """Câu nhắn chưa đủ rõ / chưa có số → nội dung trả lời lại người dùng."""
+
+
+def resolve(data, text):
+    """Câu nhắn → (plan, báo cáo, ngày ISO, NV | None); None = xin menu. Không hiểu → Ask."""
     q = query.norm(text)
-    data.refresh()
     today = dt.date.today()
     mk = f'Thang{today.month:02d}'
     if mk not in data.months():  # đầu tháng chưa có data → tháng gần nhất
@@ -172,30 +181,31 @@ def answer(z, data, chat, text):
     try:
         q, day = query.parse_date(q, today)
     except ValueError:
-        return z.text(chat, 'Ngày không hợp lệ bro. Nhắn dạng 13/12 nhé.')
+        raise Ask('Ngày không hợp lệ bro. Nhắn dạng 13/12 nhé.') from None
     if day:
         mk = f'Thang{day.month:02d}'
         if mk not in data.months():
-            return z.text(chat, f'Chưa có data tháng {day.month}/{day.year} bro.')
-    if not q and not day or q in ('menu', 'help', 'start', '/start', 'hi', 'hello', 'alo', 'chao', 'xin chao', 'danh sach'):
-        return z.text(chat, menu(data.plan(mk)))
-    z.typing(chat)
+            raise Ask(f'Chưa có data tháng {day.month}/{day.year} bro.')
     plan = data.plan(mk)
+    if not q and not day or q in ('menu', 'help', 'start', '/start', 'hi', 'hello', 'alo', 'chao', 'xin chao', 'danh sach'):
+        return None
     if day and (plan['year'] != day.year or day.isoformat() not in plan['dates']):
         ds = plan['dates']
         rng = f"{ds[0][8:]}/{ds[0][5:7]} đến {ds[-1][8:]}/{ds[-1][5:7]}" if ds else 'trống'
-        return z.text(chat, f"Ngày {day:%d/%m/%Y} chưa có số. Data tháng {plan['month']}/{plan['year']} đang có: {rng}.")
+        raise Ask(f"Ngày {day:%d/%m/%Y} chưa có số. Data tháng {plan['month']}/{plan['year']} đang có: {rng}.")
     reps = [r for r in plan['reports'] if r['group'] in ('kpi', 'sup')]
     q, rep = query.find_report(q, reps)
     q, nvs = query.find_nv(q, plan['nv'])
     if len(nvs) > 1:
-        return z.text(chat, 'Có mấy người trùng tên, bro nhắn rõ hơn nha:\n' + '\n'.join('• ' + n for n in nvs))
+        raise Ask('Có mấy người trùng tên, bro nhắn rõ hơn nha:\n' + '\n'.join('• ' + n for n in nvs))
     rest = query.leftover(q)
     if rest or (not rep and not nvs):  # không đoán bừa: chữ lạ có thể là tên NV gõ sai → trả nhầm số cả team
-        return z.text(chat, f'Tao chưa hiểu {"chữ “" + " ".join(rest) + "”" if rest else "ý bro"}. Nhắn "menu" để xem cách hỏi nha.')
+        raise Ask(f'Tao chưa hiểu {"chữ “" + " ".join(rest) + "”" if rest else "ý bro"}. Nhắn "menu" để xem cách hỏi nha.')
     rep = rep or next(r for r in reps if r['code'] == 'SUMMARY')
-    nv = nvs[0] if nvs else None
-    d = day.isoformat() if day else plan['default_date']
+    return plan, rep, day.isoformat() if day else plan['default_date'], nvs[0] if nvs else None
+
+
+def send_report(z, data, chat, plan, rep, d, nv):
     items = data.report(plan, rep, d, nv)
     dd = f'{d[8:]}/{d[5:7]}/{d[:4]}'
     sub = f"Ngày {dd} • {nv or 'Cả team'} • Data lúc {data.when()}" + (' • CHƯA LẤY ĐƯỢC DATA MỚI (mất mạng)' if data.stale else '')
@@ -204,11 +214,114 @@ def answer(z, data, chat, text):
         pages = render.render(rep['name'], sub, items, tmp)
         for i, p in enumerate(pages):
             cap = f"{rep['name']}\n{sub}" if i == 0 else f'Trang {i + 1}/{len(pages)}'
-            if not z.photo(chat, p, cap):
-                z.text(chat, 'Ảnh gửi bị lỗi bro, thử lại giúp tao.')
-                break
+            if not z.photo(chat, p, cap) and not z.photo(chat, p, cap):
+                z.text(chat, f"Ảnh {rep['name']} gửi bị lỗi bro, thử lại giúp tao.")
+                return False
+        return True
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
+
+
+def answer(z, data, chat, text):
+    data.refresh()
+    if sched_cmd(z, data, chat, text):
+        return
+    try:
+        got = resolve(data, text)
+    except Ask as e:
+        return z.text(chat, str(e))
+    if not got:
+        return z.text(chat, menu(next(iter(data.plans.values()))))
+    z.typing(chat)
+    send_report(z, data, chat, *got)
+
+
+# ---------- lịch tự gửi ----------
+HELP_SCHED = ('⏰ CÀI GIỜ TỰ GỬI\nNhắn: hẹn <giờ> <thứ> <báo cáo, cách nhau bằng dấu phẩy>\n\nVí dụ:\n• hẹn 8:00 1, 18\n'
+              '• hẹn 8:00 18:45 t2-t7 1, 13\n• hẹn 20h cn thưởng, doanh số Long\n\nKhông ghi thứ = gửi mỗi ngày.\n'
+              'Xem: lịch\nXoá 1 lịch: xoá lịch 2\nXoá hết: xoá lịch hết\nGửi thử ngay: thử lịch 2')
+
+
+def _line(s):
+    return f"#{s['id']} • {s['time']} • {schedule.days_text(s['days'])}\n   " + ', '.join(s.get('names') or s['items'])
+
+
+def sched_cmd(z, data, chat, text):
+    """Xử lý lệnh lịch; trả False nếu không phải lệnh lịch."""
+    q = query.norm(text)
+    sch = _load(SCHED, [])
+    mine = [s for s in sch if s['chat'] == chat]
+    w = q.split()
+    if q in ('lich', 'xem lich', 'lich gui'):
+        z.text(chat, '⏰ LỊCH TỰ GỬI\n' + '\n'.join(map(_line, mine)) + '\n\nXoá: xoá lịch <số>' if mine
+               else 'Chưa cài lịch nào.\n\n' + HELP_SCHED)
+    elif w[:2] == ['xoa', 'lich'] or w[:2] == ['thu', 'lich']:
+        pick = mine if w[2:] in (['het'], ['tat', 'ca']) else [s for s in mine if w[2:] == [str(s['id'])]]
+        if not pick:
+            z.text(chat, 'Không có lịch số đó. Nhắn "lịch" để xem số.')
+        elif w[0] == 'xoa':
+            _save(SCHED, [s for s in sch if s not in pick])
+            z.text(chat, 'Đã xoá:\n' + '\n'.join(map(_line, pick)))
+        else:
+            for s in pick:
+                run_sched(z, data, s)
+    elif w[:1] == ['hen'] or w[:2] == ['dat', 'lich'] or w[:2] == ['cai', 'lich']:
+        body = text.split(None, 1 if w[0] == 'hen' else 2)[1 if w[0] == 'hen' else 2:]
+        if not body:
+            z.text(chat, HELP_SCHED)
+            return True
+        try:
+            times, days, items = schedule.parse(body[0])
+            if len(mine) + len(times) > schedule.MAX:
+                raise ValueError(f'Tối đa {schedule.MAX} lịch thôi bro.')
+            names = []
+            for it in items:  # kiểm ngay lúc cài, khỏi tới giờ mới báo không hiểu
+                got = resolve(data, it)
+                if not got:
+                    raise ValueError(f'"{it}" không phải báo cáo.')
+                names.append(got[1]['name'] + (f' ({got[3]})' if got[3] else ''))
+        except (ValueError, Ask) as e:
+            z.text(chat, f'Chưa cài được: {e}\n\n' + HELP_SCHED)
+            return True
+        new = schedule.add(sch, chat, times, days, items, dt.datetime.now())
+        for s in new:
+            s['names'] = names
+        _save(SCHED, sch)
+        z.text(chat, 'Đã cài ✅ Tới giờ tao tự gửi:\n' + '\n'.join(map(_line, new)))
+    else:
+        return False
+    return True
+
+
+def run_sched(z, data, s):
+    data.refresh(force=True)
+    for it in s['items']:
+        for n in (1, 2):
+            try:
+                send_report(z, data, s['chat'], *resolve(data, it))
+                break
+            except Exception as e:  # noqa: BLE001
+                log('lịch lỗi', it, traceback.format_exc()[-800:])
+                if n == 2 or isinstance(e, Ask):
+                    z.text(s['chat'], f'⏰ {s["time"]}: chưa gửi được "{it}". ' + (str(e) if isinstance(e, Ask) else 'Tính báo cáo bị lỗi.'))
+                    break
+                time.sleep(20)
+
+
+def run_due(z, data):
+    sch = _load(SCHED, [])
+    go, missed = schedule.due(sch, dt.datetime.now())
+    if not go and not missed:
+        return
+    _save(SCHED, sch)  # đánh dấu trước khi gửi → bot có chết giữa chừng cũng không gửi lặp
+    allowed = _load(ALLOWED, [])
+    for s in missed:
+        log('lỡ lịch', s['id'], s['time'])
+    for s in go:
+        if s['chat'] in allowed:
+            t = time.time()
+            run_sched(z, data, s)
+            log(f"đã gửi lịch {s['id']} {s['time']} {time.time() - t:.1f}s")
 
 
 # ---------- quyền ----------
@@ -261,7 +374,15 @@ def main():
     log('bot chạy')
     while True:
         try:
-            r = z.call('getUpdates', {'timeout': '30'}, timeout=45)
+            run_due(z, data)
+            if data.restart:
+                log('code mới → khởi động lại')
+                return
+        except Exception:  # noqa: BLE001
+            log('lỗi lịch\n' + traceback.format_exc()[-1500:])
+        sec = schedule.wait(_load(SCHED, []), dt.datetime.now())
+        try:
+            r = z.call('getUpdates', {'timeout': str(sec)}, timeout=sec + 15)
         except Exception as e:  # noqa: BLE001
             if not isinstance(e, TimeoutError):
                 log('getUpdates', type(e).__name__)
@@ -282,9 +403,6 @@ def main():
                 on_message(z, data, m)
             except Exception:  # noqa: BLE001
                 log('lỗi\n' + traceback.format_exc()[-1500:])
-        if data.restart:
-            log('code mới → khởi động lại')
-            return
 
 
 if __name__ == '__main__':
