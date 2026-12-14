@@ -2,6 +2,7 @@
 
 Phần hiểu câu hỏi và dựng kết quả là code Dart của chính app (tim/tim.dart → tim/tim-linux-arm64) → trả lời giống app.
 Data tìm kiếm do App.py tính (tab 🔍 TÌM KIẾM). Báo cáo đi kèm: lấy bản đã xuất (nhánh reports) nếu cùng data, không thì tự tính."""
+import copy
 import datetime as dt
 import json
 import os
@@ -134,8 +135,11 @@ class Tim:
         if k == 'qa':
             ten = _chu(r['items'][0]).replace('🤖 ', '')
             tb = ten.startswith('Trưng bày') and hoi
+            tom = _tom_tat(r['items'], ten)  # lời nhắn trả lời đúng câu hỏi (cao nhất / thấp nhất)
+            if _xep(r['items']):
+                ten = re.sub(r' · (cao → thấp|thấp → cao)', '', ten) + ' · % thấp → cao'
             return {'kind': 'anh', 'title': '📊 ' + ten, 'items': _chia(r['items'][1:]),
-                    'cap': f'📊 {ten}' + ('' if hoi else f' (tới {self.asof[:5]})') + _tom_tat(r['items'])
+                    'cap': f'📊 {ten}' + ('' if hoi else f' (tới {self.asof[:5]})') + tom
                     + (f'\n(Em chưa hiểu chữ: {r["left"]})' if r.get('left') else '')
                     + ('\n⚠ Trưng bày chỉ có số lũy kế, không có số riêng từng ngày.' if tb else '')
                     + ''.join('\n' + _chu(x) for x in r['items'] if x['t'] == 'p' and _chu(x).startswith('⚠'))}
@@ -215,8 +219,32 @@ def _chu(it):
     return ''.join(str(x.get('x') or '') for x in it.get('r') or [])
 
 
-def _tom_tat(items):
-    """Vài dòng đầu + dòng TỔNG của bảng kết quả, để đọc ngay trong tin nhắn."""
+def _xep(items):
+    """Bảng có cột % TH → xếp % từ thấp đến cao (Tân chốt 14/12/2026), đánh lại số thứ tự. → có xếp hay không."""
+    ok = False
+    for t in items:
+        if t['t'] != 'tbl' or len(t.get('h') or []) != 1:
+            continue
+        h = [str(c.get('x') or '') for c in t['h'][0]]
+        i = next((i for i, x in enumerate(h) if x.startswith('% TH')), None)
+        if i is None or h[0] != '#' or h[1] == 'Tháng':
+            continue
+
+        def so(r):
+            m = re.fullmatch(r'(-?[\d.]+(?:,\d+)?)%', str(r[i].get('x') or ''))
+            return float(m[1].replace('.', '').replace(',', '.')) if m else float('inf')  # không có chỉ tiêu → cuối bảng
+        rows = sorted((r for r in t['b'] if r[0].get('x')), key=so)
+        t['b'] = [[{**r[0], 'x': str(n + 1)}, *r[1:]] for n, r in enumerate(rows)] + [r for r in t['b'] if not r[0].get('x')]
+        ok = True
+    return ok
+
+
+def _tom_tat(items, ten=''):
+    """3 dòng trả lời câu hỏi + dòng TỔNG của bảng kết quả, để đọc ngay trong tin nhắn."""
+    cao, thap = 'cao → thấp' in ten, 'thấp → cao' in ten
+    if not cao and not thap:  # không hỏi nhất / bét → nêu các dòng % thấp nhất
+        items = copy.deepcopy(items)
+        thap = _xep(items)
     t = next((x for x in items if x['t'] == 'tbl' and x.get('b')), None)
     if not t or len(t['h']) != 1:
         return ''.join('\n' + _chu(x) for x in items[1:2] if x['t'] == 'p')
@@ -225,7 +253,8 @@ def _tom_tat(items):
     if h[:1] != ['#'] or len(h) > 9 or 'Mã KH' in h:
         return ''.join('\n' + _chu(x) for x in items[1:2] if x['t'] == 'p')
     tong = [r for r in rows if not r[0]][:1]
-    top = [r for r in rows if r[0]][:3]
+    top = [r for r in rows if r[0]]
+    top = top[-3:] if h[1] == 'Tháng' else top[:3]  # từng tháng → 3 tháng gần nhất
     ds = h[2].startswith('DS') if len(h) > 2 else False
 
     def line(r):
@@ -237,7 +266,8 @@ def _tom_tat(items):
         else:
             t = ' | '.join(f'{a} {b}' for a, b in v.items() if b and b != '–')
         return f"{r[0] + '. ' if r[0] else ''}{r[1]}: {t}"
-    return '\n\n' + '\n'.join(map(line, top + tong))
+    dau = ('🏆 ' + ('Doanh số cao' if ten.startswith('Doanh số') else 'Cao') + ' nhất:\n' if cao else '📉 Thấp nhất:\n' if thap else '') if len(rows) > 3 else ''
+    return '\n\n' + dau + '\n'.join(map(line, top + tong))
 
 
 def _con(r):

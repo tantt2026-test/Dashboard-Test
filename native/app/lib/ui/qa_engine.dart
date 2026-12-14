@@ -311,8 +311,8 @@ class QaEngine {
       metric = 'chua';
     } else if (k.contains('rot')) {
       metric = 'rot';
-    } else if (k.contains('pct')) {
-      metric = 'pct';
+    } else if (k.contains('pct') || (k.contains('ds') && k.contains('ct'))) {
+      metric = 'pct'; // "doanh số / chỉ tiêu" = % đạt chỉ tiêu
     } else if (k.contains('ct') && !k.contains('ds')) {
       metric = 'ct';
     } else if (k.contains('kh')) {
@@ -360,7 +360,7 @@ class QaEngine {
       metric = 'ds';
     }
     final desc = !k.contains('bot');
-    final limit = q.topN ?? (k.contains('top') || k.contains('bot') ? 10 : (by == 'kh' ? 50 : 1000));
+    final limit = q.topN ?? ((k.contains('top') || k.contains('bot')) && by != 'nv' ? 10 : (by == 'kh' ? 50 : 1000));
 
     // ---- mô tả "Hiểu là"
     final mName = const {
