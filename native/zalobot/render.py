@@ -108,11 +108,14 @@ def block(it):
     return ''  # bộ lọc, biểu đồ, ô tìm kiếm: chỉ có trong app
 
 
+MEASURE = ("<script>var w=document.getElementById('w');document.title=JSON.stringify({w:Math.ceil(w.getBoundingClientRect().width),"
+           "h:[].map.call(document.querySelectorAll('#w>.b'),function(e){return Math.ceil(e.getBoundingClientRect().height)})})</script>")
+
+
 def _doc(blocks):
     return (f'<!doctype html><meta charset="utf-8"><style>{CSS}</style><div id="w">'
             + ''.join(f'<div class="b">{b}</div>' for b in blocks) + '</div>'
-            "<script>var w=document.getElementById('w');document.title=JSON.stringify({w:Math.ceil(w.getBoundingClientRect().width),"
-            "h:[].map.call(document.querySelectorAll('.b'),function(e){return Math.ceil(e.getBoundingClientRect().height)})})</script>")
+            + MEASURE)
 
 
 def _chrome(tmp, *args):
@@ -121,42 +124,51 @@ def _chrome(tmp, *args):
     return subprocess.run(cmd, capture_output=True, text=True, timeout=90)
 
 
+def _measure(tmp, f):
+    m = re.search(r'<title>(.*?)</title>', _chrome(tmp, '--window-size=4000,2000', '--dump-dom', 'file://' + f).stdout, re.S)
+    if not m:
+        raise RuntimeError('Chrome không đo được trang báo cáo')
+    return json.loads(html.unescape(m.group(1)))
+
+
+def shoot(docs, out_dir):
+    """Chụp từng trang HTML (có #w, .b và MEASURE) vừa khít nội dung → [đường dẫn PNG]."""
+    out = []
+    with tempfile.TemporaryDirectory() as tmp:
+        f = os.path.join(tmp, 'a.html')
+        for i, doc in enumerate(docs):
+            with open(f, 'w', encoding='utf-8') as h:
+                h.write(doc)
+            d = _measure(tmp, f)
+            png = os.path.join(out_dir, f'{i + 1}.png')
+            _chrome(tmp, f'--window-size={max(d["w"], 500)},{sum(d["h"]) + 40}', f'--force-device-scale-factor={SCALE}',
+                    f'--screenshot={png}', 'file://' + f)
+            if not os.path.exists(png):
+                raise RuntimeError('Chrome không chụp được ảnh báo cáo')
+            out.append(png)
+    return out
+
+
 def render(title, sub, items, out_dir):
     """→ [đường dẫn PNG]"""
     blocks = [f'<div class="hd">{_esc(title)}<small>{_esc(sub)}</small></div>'] + [b for b in map(block, items) if b]
     with tempfile.TemporaryDirectory() as tmp:
         f = os.path.join(tmp, 'a.html')
-        open(f, 'w', encoding='utf-8').write(_doc(blocks))
-        dom = _chrome(tmp, '--window-size=4000,2000', '--dump-dom', 'file://' + f).stdout
-        m = re.search(r'<title>(.*?)</title>', dom, re.S)
-        if not m:
-            raise RuntimeError('Chrome không đo được trang báo cáo')
-        dim = json.loads(html.unescape(m.group(1)))
-        pages, cur, h = [], [], 0
-        for b, bh in zip(blocks, dim['h']):
-            if cur and h + bh > PAGE_H:
-                keep = []  # tiêu đề nằm cuối trang → đưa sang trang sau cùng bảng của nó
-                while len(cur) > 1 and 'data-h' in cur[-1][:20]:
-                    keep.insert(0, cur.pop())
-                pages.append((cur, h))
-                cur, h = keep, 50 * len(keep)
-            cur.append(b)
-            h += bh
-        pages.append((cur, h))
-        cut = len(pages) > MAX_PAGES
+        with open(f, 'w', encoding='utf-8') as h:
+            h.write(_doc(blocks))
+        dim = _measure(tmp, f)
+    pages, cur, h = [], [], 0
+    for b, bh in zip(blocks, dim['h']):
+        if cur and h + bh > PAGE_H:
+            keep = []  # tiêu đề nằm cuối trang → đưa sang trang sau cùng bảng của nó
+            while len(cur) > 1 and 'data-h' in cur[-1][:20]:
+                keep.insert(0, cur.pop())
+            pages.append(cur)
+            cur, h = keep, 50 * len(keep)
+        cur.append(b)
+        h += bh
+    pages.append(cur)
+    if len(pages) > MAX_PAGES:
         pages = pages[:MAX_PAGES]
-        out = []
-        for i, (bs, _h) in enumerate(pages):
-            if cut and i == len(pages) - 1:
-                bs = bs + ['<div class="note">Báo cáo còn tiếp, xem đủ trong app KPI Dashboard.</div>']
-            open(f, 'w', encoding='utf-8').write(_doc(bs))
-            # đo lại riêng trang này (bề rộng đổi theo bảng trong trang)
-            d2 = json.loads(html.unescape(re.search(
-                r'<title>(.*?)</title>', _chrome(tmp, '--window-size=4000,2000', '--dump-dom', 'file://' + f).stdout, re.S).group(1)))
-            png = os.path.join(out_dir, f'{i + 1}.png')
-            _chrome(tmp, f'--window-size={max(d2["w"], 500)},{sum(d2["h"]) + 40}', f'--force-device-scale-factor={SCALE}',
-                    f'--screenshot={png}', 'file://' + f)
-            if not os.path.exists(png):
-                raise RuntimeError('Chrome không chụp được ảnh báo cáo')
-            out.append(png)
-        return out
+        pages[-1].append('<div class="note">Báo cáo còn tiếp, xem đủ trong app KPI Dashboard.</div>')
+    return shoot([_doc(p) for p in pages], out_dir)

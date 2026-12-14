@@ -26,9 +26,12 @@ TOKEN_FILE = os.path.expanduser('~/.kpi_zalo_bot_token')
 ALLOWED, PAIR, SCHED = (os.path.join(HOME, f) for f in ('allowed.json', 'pair.json', 'schedule.json'))
 CTX = ssl.create_default_context(cafile='/etc/ssl/cert.pem' if sys.platform == 'darwin' else None)
 FETCH_EVERY = 180  # giây
+CHO = 20  # phút chờ data đồng bộ
+SYNC = {False: [(6, 30), (13, 30), (18, 30), (21, 45)], True: [(13, 30), (18, 30)]}  # giờ Onetech Sync trên F-51C (True: Chủ nhật)
 DEPTH = '40'  # số commit giữ lại: đủ để tìm lần đổi data gần nhất (chỉ 1 commit thì mọi file bị coi là vừa đổi)
 sys.path[:0] = [HERE, os.path.join(REPO, 'native', 'pipeline')]
 
+import mau  # noqa: E402
 import query  # noqa: E402
 import render  # noqa: E402
 import schedule  # noqa: E402
@@ -100,7 +103,7 @@ class Data:
         self.checked, self.plans, self.plan_day, self.restart, self.stale = 0, {}, None, False, False
         with contextlib.redirect_stdout(sys.stderr):
             import local_engine
-        self.eng = local_engine
+        self.eng, self.root = local_engine, REPO
 
     def git(self, *a):
         env = {**os.environ, 'GIT_ASKPASS': os.path.join(HERE, 'askpass.sh'), 'GIT_TERMINAL_PROMPT': '0'}
@@ -131,6 +134,11 @@ class Data:
     def when(self):
         t = dt.datetime.fromtimestamp(int(self.git('log', '-1', '--format=%ct', '--', 'data')))
         return t.strftime('%H:%M %d/%m/%Y')
+
+    def synced(self):
+        """Giờ lần đồng bộ Onetech gần nhất (không tính file up tay)."""
+        t = self.git('log', '-1', '--format=%ct', '--author=Onetech Sync', '--', 'data')
+        return dt.datetime.fromtimestamp(int(t)) if t else dt.datetime.min
 
     def _handle(self, msg):
         with contextlib.redirect_stdout(sys.stderr):
@@ -164,7 +172,7 @@ def menu(plan):
     sup = [r['name'] for r in plan['reports'] if r['group'] == 'sup']
     return ('📊 BÁO CÁO KPI (nhắn số hoặc tên)\n' + '\n'.join(kpi)
             + ('\n\n🎁 THƯỞNG (nhắn "thưởng …")\n' + '\n'.join(sup) if sup else '')
-            + '\n\nVí dụ:\n• 1\n• doanh số Bích Trâm\n• 13 hôm qua\n• hội viên Long 10/12\n• thưởng bia\n• Cao Kỳ (tổng hợp 1 NV)\n\n⏰ Nhắn "hẹn" để cài giờ tự gửi, "lịch" để xem giờ đã cài.')
+            + '\n\nVí dụ:\n• 1\n• doanh số Bích Trâm\n• 13 hôm qua\n• hội viên Long 10/12\n• thưởng bia\n• Cao Kỳ (tổng hợp 1 NV)\n\n🖼️ Theo mẫu: bộ sáng (số hôm qua) • bộ trưa (số hôm nay) • hv tuyến • aso focus\n\n⏰ Nhắn "hẹn" để cài giờ tự gửi, "lịch" để xem giờ đã cài.')
 
 
 class Ask(Exception):
@@ -222,9 +230,71 @@ def send_report(z, data, chat, plan, rep, d, nv):
         shutil.rmtree(tmp, ignore_errors=True)
 
 
+# ---------- báo cáo theo mẫu ảnh ----------
+BO = list(mau.KINDS)
+
+
+def mau_req(text):
+    """→ (các mẫu, 'qua' | 'nay') nếu câu nhắn gọi báo cáo theo mẫu ảnh; không thì None."""
+    q = query.norm(text)
+    if q in ('bo sang', 'bo bao cao sang'):
+        return BO, 'qua'
+    if q in ('bo trua', 'bo chieu', 'bo hom nay', 'bo bao cao', 'bo bao cao trua', 'bo bao cao chieu'):
+        return BO, 'nay'
+    if q in ('hv tuyen', 'hoi vien tuyen', 'danh sach hoi vien', 'ds hoi vien', 'danh sach hv', 'hoi vien hom nay', 'hv hom nay'):
+        return ['HV'], 'nay'
+    if q in ('aso xanh vang', 'aso focus', 'xanh vang', 'tran xanh tran vang', 'aso focus tran xanh tran vang'):
+        return ['ASO'], 'nay'
+    return None
+
+
+def send_mau(z, data, chat, kinds, mode, warn=''):
+    """mode 'qua': số đến hết hôm qua (bộ sáng); 'nay': số trong ngày. DS Hội viên luôn theo tuyến hôm nay."""
+    today = dt.date.today()
+    want = today - dt.timedelta(days=1) if mode == 'qua' else today
+    mk = f'Thang{want.month:02d}'
+    if mk not in data.months():
+        return z.text(chat, f'Chưa có data tháng {want.month} bro.')
+    plan = data.plan(mk)
+    day = want.isoformat()
+    if day not in plan['dates'] or day > plan['data_max_date']:  # data chưa tới ngày cần → lấy ngày gần nhất và nói rõ trên ảnh
+        old = [d for d in plan['dates'] if d <= min(day, plan['data_max_date'])]
+        if not old:
+            return z.text(chat, f'Tháng {want.month} chưa có số bro.')
+        day = old[-1]
+        warn = warn or f'Data chưa có đơn ngày {want:%d/%m} → số đang tính đến {day[8:]}/{day[5:7]}'
+    if data.stale:
+        warn = 'Mất mạng, chưa lấy được data mới'
+    c, ok = mau.Ctx(data, plan, day, today, warn), True
+    for k in kinds:
+        z.typing(chat)
+        tmp = tempfile.mkdtemp(prefix='kpibot')
+        try:
+            pages = render.shoot(mau.MAKE[k](c), tmp)
+            for i, p in enumerate(pages):
+                cap = f'{mau.KINDS[k]} • {"tuyến " + format(today, "%d/%m") if k == "HV" else "ngày " + format(c.d, "%d/%m")}' + (f' • {i + 1}/{len(pages)}' if len(pages) > 1 else '')
+                if not z.photo(chat, p, cap) and not z.photo(chat, p, cap):
+                    ok = False
+                    z.text(chat, f'Ảnh {mau.KINDS[k]} gửi bị lỗi bro.')
+                    break
+        except mau.KhongCoSo as e:
+            z.text(chat, f'{mau.KINDS[k]}: {e}')
+        except Exception:  # noqa: BLE001  1 báo cáo lỗi không làm hỏng các báo cáo còn lại
+            ok = False
+            log('mẫu lỗi', k, traceback.format_exc()[-1200:])
+            z.text(chat, f'{mau.KINDS[k]}: tính bị lỗi bro, tao đã ghi lại trong máy.')
+        finally:
+            shutil.rmtree(tmp, ignore_errors=True)
+    return ok
+
+
 def answer(z, data, chat, text):
     data.refresh()
     if sched_cmd(z, data, chat, text):
+        return
+    m = mau_req(text)
+    if m:
+        send_mau(z, data, chat, *m)
         return
     try:
         got = resolve(data, text)
@@ -276,6 +346,10 @@ def sched_cmd(z, data, chat, text):
                 raise ValueError(f'Tối đa {schedule.MAX} lịch thôi bro.')
             names = []
             for it in items:  # kiểm ngay lúc cài, khỏi tới giờ mới báo không hiểu
+                m = mau_req(it)
+                if m:
+                    names.append(' + '.join(mau.KINDS[k] for k in m[0]))
+                    continue
                 got = resolve(data, it)
                 if not got:
                     raise ValueError(f'"{it}" không phải báo cáo.')
@@ -293,9 +367,24 @@ def sched_cmd(z, data, chat, text):
     return True
 
 
+def cho_sync(data, s, now):
+    """Giờ gửi ngay sau 1 lượt đồng bộ mà data chưa về → chờ thêm (tối đa CHO phút). → True nếu cần chờ."""
+    at = dt.datetime.combine(now.date(), dt.time.fromisoformat(s['time']))
+    slots = [dt.datetime.combine(now.date(), dt.time(h, m)) for h, m in SYNC[now.weekday() == 6]]
+    slot = max((x for x in slots if x <= at), default=None)
+    if not slot or now - at > dt.timedelta(minutes=CHO):
+        return False
+    data.refresh(force=True)
+    return data.synced() < slot
+
+
 def run_sched(z, data, s):
     data.refresh(force=True)
     for it in s['items']:
+        m = mau_req(it)
+        if m:
+            send_mau(z, data, s['chat'], *m)
+            continue
         for n in (1, 2):
             try:
                 send_report(z, data, s['chat'], *resolve(data, it))
@@ -312,6 +401,13 @@ def run_due(z, data):
     sch = _load(SCHED, [])
     go, missed = schedule.due(sch, dt.datetime.now())
     if not go and not missed:
+        return
+    now = dt.datetime.now()
+    for s in [x for x in go if cho_sync(data, x, now)]:
+        s['last'] = ''
+        go.remove(s)
+    if not go and not missed:
+        time.sleep(20)  # còn chờ data đồng bộ về, vòng sau kiểm lại
         return
     _save(SCHED, sch)  # đánh dấu trước khi gửi → bot có chết giữa chừng cũng không gửi lặp
     allowed = _load(ALLOWED, [])
