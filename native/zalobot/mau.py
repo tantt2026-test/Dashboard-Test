@@ -101,6 +101,7 @@ class Ctx:
         self.rep = {r['code']: r for r in plan['reports']}
         self.sync = data.when()
         self.ss = ''
+        self.cao = False  # True: nhận xét nêu 3 NV tốt nhất thay vì tệ nhất
         self.nx = ''  # lời nhận xét nhắn kèm ảnh
         self.ngay_nx = f'{self.d:%d/%m}'
 
@@ -140,11 +141,11 @@ def color_note(tg):
 
 def nhan_xet(c, groups):
     """Lời nhắn kèm ảnh: Bottom 3 NV có THN tệ nhất → c.nx. groups: [(tên nhóm, [(khoá xếp — nhỏ = tệ, tên NV, số liệu)], ghi chú)]."""
-    out = [f'📉 Bottom 3 NV có THN tệ nhất (ngày {c.ngay_nx}):']
+    out = [f'🏆 Top 3 NV có THN tốt nhất (ngày {c.ngay_nx}):' if c.cao else f'📉 Bottom 3 NV có THN tệ nhất (ngày {c.ngay_nx}):']
     for name, rows, extra in groups:
         if name:
             out.append(f'▪️ {name}' + (f' – {extra}' if extra else ''))
-        out += [f'{i + 1}. {n}: {t}' for i, (_, n, t) in enumerate(sorted(rows, key=lambda x: x[0])[:3])]
+        out += [f'{i + 1}. {n}: {t}' for i, (_, n, t) in enumerate(sorted(rows, key=lambda x: x[0], reverse=c.cao)[:3])]
         if extra and not name:
             out.append(f'({extra})')
     c.nx = '\n'.join(out)

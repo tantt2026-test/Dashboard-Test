@@ -7,12 +7,22 @@ ALIAS = {  # cụm từ (không dấu) → mã báo cáo; cụm dài xét trư�
     'TURNOVER': ['turnover', 'doanh so', 'ds'], 'PC_BT': ['pc bt', 'so don hang', 'don hang'],
     'LPPC': ['lppc'], 'LPPC_MEAT': ['lppc meat', 'lppc thit'], 'ASO_ALL': ['aso all', 'bao phu', 'aso'],
     'ASO_FOCUS': ['aso focus', 'tran xanh'], 'ASO_FOCUS_2': ['aso focus 2', 'tran vang'],
-    'PC_ON': ['pc on'], 'NEW_OUTLET_ON': ['tao moi', 'mo moi'], 'COMBO': ['combo'],
+    'PC_ON': ['pc on'], 'NEW_OUTLET_ON': ['tao moi', 'mo moi'], 'COMBO': ['don hang combo', 'dh combo', 'don combo', 'combo'],
     'SUMMARY': ['tong hop', 'tong quan', 'kpi'], 'VISIT': ['vieng tham', 'lich vieng tham', 'visit'],
-    'MBS_BRAND': ['hoi vien', 'mbs'], 'PERFORMANCE': ['hieu suat'], 'DISPLAY': ['bao cao trung bay', 'trung bay'],
+    'MBS_BRAND': ['hoi vien', 'mbs', 'hv'], 'PERFORMANCE': ['hieu suat'], 'DISPLAY': ['bao cao trung bay', 'trung bay'],
     'PERF_CAT': ['performance'], 'WEEKLY_PREVIEW': ['weekly', 'tuan'], 'MUC_TIEU_NGAY': ['muc tieu ngay', 'muc tieu'],
 }
 STOP = set('bao cao bc xem cho tao toi minh em anh chi cua la gi ngay thang hom nay bao nhieu so lieu gui di nha nhe voi bot'.split())
+
+# tên gọi chung chung: câu có thêm tên báo cáo cụ thể hơn thì báo cáo đó thắng ("đơn hàng combo" = Combo, không phải Số đơn hàng)
+CHUNG = {'doanh so', 'ds', 'don hang', 'so don hang', 'aso', 'bao phu', 'kpi', 'tong hop', 'tong quan', 'muc tieu', 'tuan'}
+# ô 🔍 trả lời được câu hỏi về 2 loại số này → chỉ ra báo cáo khi gọi đúng tên, còn lại để hỏi tự do
+HOI_DUOC = {'doanh so', 'ds', 'don hang', 'so don hang', 'trung bay', 'bao cao trung bay', 'muc tieu', 'tuan'}
+# chữ đệm / chữ hỏi đi kèm tên báo cáo ("kết quả … như thế nào", "… ai thấp nhất") — không phải tên người
+DEM = set('''ket qua tinh hinh nhu the nao ra sao roi vay a oi ha he hen nhi dau chi tiet coi check kiem tra giup ho dum gium can muon biet hoi ve
+  team doi toan ca tong cong theo tung moi nv nvbh nhan vien ddkd ai nguoi ban dua nhat cao thap nhieu it tot te kem yeu gioi manh cham dung cuoi bang top bottom
+  co khong ko chua da duoc dat phat sinh ra len dang con thieu hien tai gio moi den toi may luy ke mtd ty le phan tram
+  doanh so ds don dh hang kh khach chi tieu target kpi ct bao cao ngay dang thuc hien lam an the'''.split())
 
 
 def norm(s):
@@ -45,6 +55,11 @@ def parse_date(q, today):
     return q, None
 
 
+def _alias():
+    """(tên gọi, mã báo cáo): tên cụ thể trước tên chung, dài trước ngắn."""
+    return sorted(((a, c) for c, v in ALIAS.items() for a in v), key=lambda x: (x[0] in CHUNG, -len(x[0])))
+
+
 def find_report(q, reports):
     """→ (câu còn lại, report | None). reports: [{'code','name'}] theo menu App.py tháng đó."""
     by = {r['code']: r for r in reports}
@@ -73,7 +88,7 @@ def find_report(q, reports):
                 rest = _cut(rest, w)[0]
             return rest, best[0]
         return rest, by.get('SUP_TONG')
-    for al, code in sorted(((a, c) for c, v in ALIAS.items() for a in v), key=lambda x: -len(x[0])):
+    for al, code in _alias():
         if code in by:
             rest, ok = _cut(q, al)
             if ok:
@@ -109,3 +124,12 @@ def find_nv(q, names):
 
 def leftover(q):
     return [w for w in q.split() if w not in STOP]
+
+
+def goi_ten(q, reports):
+    """Câu nói có nhắc tên 1 báo cáo mà ô 🔍 không trả lời được ("kết quả ĐH Combo … như thế nào") → được bỏ qua chữ đệm."""
+    if _cut(q, 'thuong')[1]:
+        return True
+    co = {r['code'] for r in reports}
+    al = next((a for a, c in _alias() if c in co and _cut(q, a)[1]), None)
+    return bool(al) and al not in HOI_DUOC

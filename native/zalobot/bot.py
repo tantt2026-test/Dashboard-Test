@@ -289,11 +289,12 @@ def resolve(data, text):
         rng = f"{ds[0][8:]}/{ds[0][5:7]} đến {ds[-1][8:]}/{ds[-1][5:7]}" if ds else 'trống'
         raise Ask(f"Ngày {day:%d/%m/%Y} chưa có số. Data tháng {plan['month']}/{plan['year']} đang có: {rng}.")
     reps = [r for r in plan['reports'] if r['group'] in ('kpi', 'sup')]
+    dem = query.DEM if query.goi_ten(q, reps) else set()
     q, rep = query.find_report(q, reps)
     q, nvs = query.find_nv(q, plan['nv'])
     if len(nvs) > 1:
         raise Ask('Có mấy người trùng tên, bro nhắn rõ hơn nha:\n' + '\n'.join('• ' + n for n in nvs))
-    rest = query.leftover(q)
+    rest = [w for w in query.leftover(q) if w not in dem]
     if rest or (not rep and not nvs):  # không đoán bừa: chữ lạ có thể là tên NV gõ sai → trả nhầm số cả team
         raise Ask(f'Tao chưa hiểu {"chữ “" + " ".join(rest) + "”" if rest else "ý bro"}. Nhắn "menu" để xem cách hỏi nha.')
     rep = rep or next(r for r in reps if r['code'] == 'SUMMARY')
@@ -374,7 +375,21 @@ def mau_ten(text):
     return mau.KINDS[m[0][0]] + (' • ẢNH HD' if hd else '')
 
 
-def send_mau(z, data, chat, kinds, mode, warn=''):
+def mau_cua(text, got):
+    """Hỏi Combo / ASO Focus cả team của hôm nay, hôm qua → ảnh mẫu Tân chốt (có số trong ngày + nhận xét). → (mẫu, 'qua' | 'nay', hỏi cao nhất?) | None."""
+    _, rep, day, nv = got
+    k = {'COMBO': 'COMBO', 'ASO_FOCUS': 'ASO', 'ASO_FOCUS_2': 'ASO'}.get(rep['code'])
+    q = query.norm(text)
+    if not k or nv or re.match(r'^(bao cao |bc |so )?\d{1,2}(?![\d/])', q):  # gọi bằng số → báo cáo đầy đủ như app
+        return None
+    today = dt.date.today()
+    hoi = ngay.tach(text, today)[1]
+    mode = {None: 'nay', today: 'nay', today - dt.timedelta(days=1): 'qua'}.get(hoi)
+    cao = bool(re.search(r'\b(cao|nhieu|tot|gioi|manh) nhat\b|\bdung dau\b|\btop\b', q))
+    return (([k], mode, cao) if mode else None)
+
+
+def send_mau(z, data, chat, kinds, mode, warn='', cao=False):
     """mode 'qua': số đến hết hôm qua (bộ sáng); 'nay': số trong ngày. DS Hội viên luôn theo tuyến hôm nay."""
     today = dt.date.today()
     want = today - dt.timedelta(days=1) if mode == 'qua' else today
@@ -392,6 +407,7 @@ def send_mau(z, data, chat, kinds, mode, warn=''):
     if data.stale:
         warn = 'Mất mạng, chưa lấy được data mới'
     c, ok = mau.Ctx(data, plan, day, today, warn), True
+    c.cao = cao
     for k in kinds:
         z.typing(chat)
         c.nx = ''
@@ -448,6 +464,9 @@ def answer(z, data, chat, text):
     if not got:
         return z.text(chat, menu(next(iter(data.plans.values()))))
     z.typing(chat)
+    m = mau_cua(text, got)
+    if m:
+        return send_mau(z, data, chat, m[0], m[1], cao=m[2])
     send_report(z, data, chat, *got)
 
 

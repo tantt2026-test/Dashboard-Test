@@ -138,11 +138,11 @@ class Tim:
             tom = _tom_tat(r['items'], ten)  # lời nhắn trả lời đúng câu hỏi (cao nhất / thấp nhất)
             if _xep(r['items']):
                 ten = re.sub(r' · (cao → thấp|thấp → cao)', '', ten) + ' · % thấp → cao'
-            return {'kind': 'anh', 'title': '📊 ' + ten, 'items': _chia(r['items'][1:]),
+            return {'kind': 'anh', 'title': '📊 ' + ten, 'items': _chia([x for x in r['items'][1:] if not (hoi and x['t'] == 'p' and 'Hỏi đáp tính theo tháng' in _chu(x))]),
                     'cap': f'📊 {ten}' + ('' if hoi else f' (tới {self.asof[:5]})') + tom
                     + (f'\n(Em chưa hiểu chữ: {r["left"]})' if r.get('left') else '')
                     + ('\n⚠ Trưng bày chỉ có số lũy kế, không có số riêng từng ngày.' if tb else '')
-                    + ''.join('\n' + _chu(x) for x in r['items'] if x['t'] == 'p' and _chu(x).startswith('⚠'))}
+                    + ''.join('\n' + _chu(x) for x in r['items'] if x['t'] == 'p' and _chu(x).startswith('⚠') and not (hoi and 'tính theo tháng' in _chu(x)))}
         if k == 'kh':
             return {'kind': 'anh', 'title': '🏪 KH ' + r['title'], 'items': r['items'], 'cap': '🏪 ' + r['title'] + _con(r)}
         if k == 'nv':
@@ -263,6 +263,8 @@ def _tom_tat(items, ten=''):
             t = f'{r[2]} tr ({r[3]})'
         elif ds and h[3:5] == ['Chỉ tiêu', '% TH']:
             t = f'{r[2]} tr / CT {r[3]} tr = {r[4]}'
+        elif len(v) == 1 and h[2].startswith(('Số đơn', 'Số KH')):
+            t = f'{r[2]} ' + ('đơn' if h[2].startswith('Số đơn') else 'KH')
         else:
             t = ' | '.join(f'{a} {b}' for a, b in v.items() if b and b != '–')
         return f"{r[0] + '. ' if r[0] else ''}{r[1]}: {t}"
