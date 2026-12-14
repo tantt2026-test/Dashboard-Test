@@ -1,5 +1,6 @@
 """Câu hỏi của riêng 1 ngày ("nay", "hôm qua", "12/12"): tách ngày khỏi câu hỏi + dựng data tìm kiếm CHỈ có đơn của ngày đó (không cộng dồn)."""
 import datetime as dt
+import os
 import re
 
 THU = {0: {'2', '25'}, 1: {'3', '36'}, 2: {'4', '47'}, 3: {'5', '25'}, 4: {'6', '36'}, 5: {'7', '47'}}  # thứ VT như App.py
@@ -43,6 +44,41 @@ def tach(text, today):
     if len(set(days)) > 1 and not re.search(r'so sánh|so sanh', t, re.I):
         t += ' so sánh'
     return t, max(days)
+
+
+def them_ct(base, ns, root, mk, year):
+    """Thêm chỉ tiêu từng NV theo nhóm SP (file TARGETACTUAL BY STD SKU) vào data tìm kiếm: nv['gt'] = {chỉ số nhóm: [chỉ tiêu các tháng]},
+    nghìn đồng, khớp tổng chỉ tiêu ngành của App."""
+    cwd = os.getcwd()
+    os.chdir(root)
+    try:
+        f = ns['_load_perf_sku_data_m'](mk)
+    finally:
+        os.chdir(cwd)
+    grp, ml = base['qa']['grp'], base['ml']
+    gi = {g[0]: i for i, g in enumerate(grp)}
+    thang = {f'{int(re.search(r"T(\d+)", m)[1]):02d}/{year}': i for i, m in enumerate(ml)}
+    nv = {n['n']: n for n in base['nv']}
+    chu = lambda x: ' '.join(x.split()) if isinstance(x, str) else ''  # noqa: E731
+    raw, tong = {}, {}
+    for m, n, g, b, c, t in zip(f['MONTH'], f['SM NAME'], f['KPI_OBJ_CATLOG'], f['BRAND'], f['SUB DIV'], f['TARGET SO']):
+        i, n, g, c = thang.get(str(m).strip()), chu(n), chu(g), chu(c)
+        try:
+            t = float(t) / 1000
+        except (TypeError, ValueError):
+            continue
+        if i is None or n not in nv or not g or not t > 0:
+            continue
+        if g not in gi:
+            gi[g] = len(grp)
+            grp.append([g, chu(b), c])
+        raw[n, gi[g], c, i] = raw.get((n, gi[g], c, i), 0) + t
+        tong[n, c, i] = tong.get((n, c, i), 0) + t
+    for (n, g, c, i), t in raw.items():
+        ct = (nv[n].get('cat') or {}).get(c, {}).get('t')
+        k = ct[i] / tong[n, c, i] if ct and ct[i] else 1
+        nv[n].setdefault('gt', {}).setdefault(str(g), [0] * len(ml))[i] += t * k
+    return base
 
 
 def data_ngay(base, ns, day, den):
@@ -89,7 +125,7 @@ def data_ngay(base, ns, day, den):
         x = nvs.pop(e['n'], {'a': [0, 0], 'cat': {}})
         ct = lambda v: [(v or [0])[-1] / den] * 2  # noqa: E731
         cats = {c: {'a': x['cat'].get(c, [0, 0]), 't': ct((e.get('cat') or {}).get(c, {}).get('t'))} for c in {**(e.get('cat') or {}), **x['cat']}}
-        nv.append({'n': e['n'], 'a': x['a'], 't': ct(e.get('t')), 'cat': cats})
+        nv.append({'n': e['n'], 'a': x['a'], 't': ct(e.get('t')), 'cat': cats, 'gt': {g: ct(v) for g, v in (e.get('gt') or {}).items()}})
     nv += [{'n': n, 'a': x['a'], 't': [0, 0], 'cat': {c: {'a': v, 't': [0, 0]} for c, v in x['cat'].items()}} for n, x in nvs.items() if n]
     return {**base, 'tg': 100, 'ml': [f'{d:%d/%m}' for d in ds], 'kh': kh, 'nv': nv, 'qa': {**base['qa'], 'grp': grp}, 'asof': f'{day:%d/%m/%Y}'}
 
@@ -105,6 +141,7 @@ def sua_chu(x, day, den):
     n = f'{day:%d/%m}'
     x = x.replace('± so cùng kỳ*', '±')
     x = re.sub(r'Nguồn: data đơn hàng \(.*?\), KH tính cho NV đang phụ trách\.', f'Nguồn: đơn hàng ngày {n} (bỏ đơn hủy), tính cho NV bán đơn đó. DS sau chiết khấu (báo cáo Turnover tính trước chiết khấu).', x)
+    x = x.replace('Chỉ tiêu: file TARGETACTUAL theo NV × nhóm SP.', f'Chỉ tiêu ngày = chỉ tiêu tháng theo nhóm SP ÷ {den} ngày làm việc.')
     x = re.sub(r'Nguồn: báo cáo Performance \(.*?\)\.', f'Nguồn: đơn hàng ngày {n} (bỏ đơn hủy), DS sau chiết khấu. Chỉ tiêu ngày = chỉ tiêu tháng ÷ {den} ngày làm việc.', x)
     x = re.sub(r' ?\*Tháng này tính tới.*$', '', x)
     x = re.sub(r'^DS: triệu đồng\. Tháng .*$', 'DS: triệu đồng, sau chiết khấu (báo cáo Turnover tính trước chiết khấu).', x)

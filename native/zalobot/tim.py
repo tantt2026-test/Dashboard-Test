@@ -77,6 +77,10 @@ class Tim:
             d = next((x['d'] for x in its if x['t'] == 'search'), None)
             if not d:
                 raise RuntimeError('App.py không trả data tìm kiếm')
+            try:
+                ngay.them_ct(d, self.data.ns(plan, dt.date.fromisoformat(day)), self.data.root, plan['month_key'], plan['year'])
+            except Exception as e:  # noqa: BLE001  không ghép được chỉ tiêu theo nhóm SP → vẫn trả lời, chỉ thiếu cột Chỉ tiêu
+                self.log('tim: thiếu chỉ tiêu nhóm SP', type(e).__name__, str(e)[:150])
             with open(self.file + '.tmp', 'w', encoding='utf-8') as f:
                 json.dump(d, f, ensure_ascii=False)
             os.replace(self.file + '.tmp', self.file)
@@ -139,7 +143,7 @@ class Tim:
             if _xep(r['items']):
                 ten = re.sub(r' · (cao → thấp|thấp → cao)', '', ten) + ' · % thấp → cao'
             return {'kind': 'anh', 'title': '📊 ' + ten, 'items': _chia([x for x in r['items'][1:] if not (hoi and x['t'] == 'p' and 'Hỏi đáp tính theo tháng' in _chu(x))]),
-                    'cap': f'📊 {ten}' + ('' if hoi else f' (tới {self.asof[:5]})') + tom
+                    'cap': f'📊 {ten}' + (f' (tới {self.asof[:5]})' if not hoi and re.search('MTD|các tháng|Trưng bày', ten) else '') + tom
                     + (f'\n(Em chưa hiểu chữ: {r["left"]})' if r.get('left') else '')
                     + ('\n⚠ Trưng bày chỉ có số lũy kế, không có số riêng từng ngày.' if tb else '')
                     + ''.join('\n' + _chu(x) for x in r['items'] if x['t'] == 'p' and _chu(x).startswith('⚠') and not (hoi and 'tính theo tháng' in _chu(x)))}

@@ -355,7 +355,9 @@ class QaEngine {
         (gset == null || catOnly) &&
         q.kh == null &&
         (by == null || by == 'nv' || by == 'cat' || by == 'm');
-    if ((metric == 'ct' || metric == 'pct') && !official) {
+    // chỉ tiêu theo nhóm SP của từng NV (nv['gt'], nếu data có) → nhãn / SP cũng có Chỉ tiêu, % TH
+    final hasGt = !official && q.kh == null && !series && by != 'kh' && by != null && nv.any((n) => n['gt'] is Map);
+    if ((metric == 'ct' || metric == 'pct') && !official && !hasGt) {
       notes.add('Chỉ tiêu chỉ có theo NV × ngành hàng (báo cáo Performance) → hiện Doanh số.');
       metric = 'ds';
     }
@@ -397,7 +399,7 @@ class QaEngine {
       items.addAll(_official(metric, q, catOnly ? {for (final p in q.prods) p.cat!} : null, by, series, a, b, desc,
           limit, k.contains('top') || k.contains('bot')));
     } else {
-      items.addAll(_cube(metric, q, gset, by, series, a, b, desc, limit, k.contains('top') || k.contains('bot')));
+      items.addAll(_cube(metric, q, gset, by, series, a, b, desc, limit, k.contains('top') || k.contains('bot'), hasGt));
     }
     for (final n in notes) {
       items.add(_p('⚠ $n'));
@@ -689,7 +691,7 @@ class QaEngine {
 
   // ---- data đơn hàng: KH × nhóm SP × tháng ----
   List<Map<String, dynamic>> _cube(String metric, _Q q, Set<int>? gset, String? by, bool series, int a, int? b,
-      bool desc, int limit, bool ranked) {
+      bool desc, int limit, bool ranked, [bool hasGt = false]) {
     final keys = <String>[];
     final agg = <String, List<num>>{}; // [a, -, b, -]
     final buyers = <String, List<Set<String>>>{};
@@ -775,6 +777,27 @@ class QaEngine {
     }
     // bỏ dòng = 0 cả 2 kỳ
     keys.removeWhere((x) => agg[x]![0] == 0 && agg[x]![2] == 0);
+    if (hasGt && (metric == 'ds' || metric == 'ct' || metric == 'pct')) {
+      for (final n in nv) {
+        if (q.nvs.isNotEmpty && !q.nvs.contains('${n['n']}')) continue;
+        ((n['gt'] as Map?) ?? const {}).forEach((gi, v) {
+          final i = int.parse('$gi');
+          final t = _nums(v)[a];
+          if (t <= 0 || (gset != null && !gset.contains(i))) return;
+          final gg = grp[i];
+          final key = switch (by) {
+            'nv' => '${n['n']}',
+            'br' => gg[1].isEmpty ? gg[0] : gg[1],
+            'cat' => catVn[gg[2]] ?? gg[2],
+            _ => gg[0],
+          };
+          if (!keys.contains(key)) {
+            agg.remove(key); // có chỉ tiêu mà chưa bán → vẫn hiện (DS 0)
+          }
+          ent(key)[1] += t;
+        });
+      }
+    }
     final label = switch (by) {
       'nv' => 'Tên NV',
       'kh' => 'KH',
@@ -799,7 +822,7 @@ class QaEngine {
       totalOverride: totalRow,
       total: keys.length > 1 && !series,
       foot: 'Nguồn: data đơn hàng (data-2 các tháng trước + đơn tháng này), KH tính cho NV đang phụ trách. '
-          '${metric == 'ds' ? 'DS: triệu đồng.' : ''}',
+          '${hasGt && metric != 'od' && metric != 'kh' ? 'Chỉ tiêu: file TARGETACTUAL theo NV × nhóm SP. DS, Chỉ tiêu: triệu đồng.' : (metric == 'ds' ? 'DS: triệu đồng.' : '')}',
     );
   }
 
