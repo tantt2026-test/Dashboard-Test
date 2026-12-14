@@ -34,6 +34,7 @@ DEPTH = '40'  # số commit giữ lại: đủ để tìm lần đổi data gầ
 sys.path[:0] = [HERE, os.path.join(REPO, 'native', 'pipeline')]
 
 import mau  # noqa: E402
+import ngay  # noqa: E402
 import query  # noqa: E402
 import render  # noqa: E402
 import schedule  # noqa: E402
@@ -168,7 +169,7 @@ def tach_hd(text):
 class Data:
     def __init__(self):
         self.checked, self.plans, self.plan_day, self.restart, self.stale = 0, {}, None, False, False
-        self._tim = None
+        self._tim = self.ns_mk = None
         with contextlib.redirect_stdout(sys.stderr):
             import local_engine
         self.eng, self.root = local_engine, REPO
@@ -237,6 +238,15 @@ class Data:
     def tab(self, plan, name, code, day):
         return self._handle({'req': {'month_key': plan['month_key'], 'date': day, 'code': code, 'name': name,
                                      'nav': name, 'ddkd': [], 'values': {}}})['items']
+
+    def ns(self, plan, day):
+        """Biến của App.py sau khi nạp đơn hàng của tháng (df…)."""
+        app = self.eng._apps.get(REPO)
+        if not app or self.ns_mk != (id(app), plan['month_key']):
+            self.report(plan, next(r for r in plan['reports'] if r['code'] == 'PC_ON'), day.isoformat(), None)
+            app = self.eng._apps[REPO]
+            self.ns_mk = (id(app), plan['month_key'])
+        return app.ns
 
     def tim(self):
         if not self._tim:
@@ -407,7 +417,15 @@ def send_mau(z, data, chat, kinds, mode, warn=''):
     return ok
 
 
+def cam_on(text):
+    """'Thanks em nha' → True; 'cảm ơn, cho anh xem doanh số' → False."""
+    q, n = re.subn(r'\b(thanks?( you)?|thank u|thanh?kiu|tks|thks|thx|ty|(cam|cảm|cám) on( nhieu)?|camon)\b', ' ', query.norm(text))
+    return bool(n) and not set(q.split()) - set('em bot a anh nha nhe nhen nhieu nhiu ok oke okie roi da bro ban may nghen very much so you u lam qua tot gioi hay'.split())
+
+
 def answer(z, data, chat, text):
+    if cam_on(text):
+        return z.text(chat, 'Dạ Anh!')
     data.refresh()
     if sched_cmd(z, data, chat, text):
         return
@@ -419,7 +437,8 @@ def answer(z, data, chat, text):
         return
     z.typing(chat)
     try:
-        got = resolve(data, text)
+        hoi, d = ngay.tach(text, dt.date.today())  # 'nay doanh số Long' → đúng ngày hôm nay
+        got = resolve(data, f'{hoi} {d:%d/%m/%Y}' if d and 'so sánh' not in hoi else text)
         if got and got[1]['code'] == 'SUMMARY' and chi_ten_nv(text, got[0]):
             return tra_loi_tu_do(z, data, chat, text)
     except Ask as e:

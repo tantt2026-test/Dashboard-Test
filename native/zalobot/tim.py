@@ -11,19 +11,24 @@ import subprocess
 import urllib.request
 from concurrent.futures import ThreadPoolExecutor
 
+import ngay
 import query
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 BIN = os.path.join(HERE, 'tim', f"tim-{platform.system().lower()}-{'arm64' if platform.machine() in ('arm64', 'aarch64') else platform.machine()}")
 REPORTS = 'https://raw.githubusercontent.com/tantt2026-test/Dashboard-Test/reports/'
 TAB = '🔍 TÌM KIẾM'
+KHONG_HIEU = 'Dạ em chưa hiểu'  # Tân chốt 14/12/2026
 NANG = ('TAB_MCP', 'TAB_SEARCH')  # quá nặng, không dò nội dung
+
+_AI_CHUA = re.compile(r'\b(ai|nv nao|nhan vien nao|ban nao|em nao|dua nao|nvbh nao)\b.*\b(chua|khong|ko)( co| ra| len| phat sinh)? (ban|don|doanh so|ds|hang|phat sinh)\b')
 
 
 class Tim:
     def __init__(self, data, home, ctx=None, log=print):
         self.data, self.ctx, self.log = data, ctx, log
         self.home, self.file, self.asof = home, None, ''
+        self.ngay = None     # (commit, ngày) của tim-ngay.json
         self.co = {}         # (tháng, ngày) → (commit, asof): data tìm kiếm đã tính
         self.pub = (None, False)  # (commit, bản xuất có cùng data không)
 
@@ -78,32 +83,61 @@ class Tim:
             self.co[k] = (head, d.get('asof') or '')
         self.asof = self.co[k][1]
 
-    def _run(self, req):
-        r = subprocess.run([BIN, self.file], input=json.dumps(req, ensure_ascii=False).encode(), capture_output=True, timeout=60)
+    def _run(self, req, f=None):
+        r = subprocess.run([BIN, f or self.file], input=json.dumps(req, ensure_ascii=False).encode(), capture_output=True, timeout=60)
         if r.returncode:
             raise RuntimeError('tim: ' + r.stderr.decode(errors='replace')[-400:])
         return json.loads(r.stdout)
 
+    def _file_ngay(self, plan, day):
+        """Data tìm kiếm chỉ gồm đơn của ngày `day` → đường dẫn file."""
+        head, f = self.data.git('rev-parse', 'HEAD'), os.path.join(self.home, 'tim-ngay.json')
+        ns = self.data.ns(plan, day)
+        den = ns['_working_days_in_month'](day.year, day.month)
+        if self.ngay != (head, day) or not os.path.exists(f):
+            with open(self.file, encoding='utf-8') as h:
+                d = ngay.data_ngay(json.load(h), ns, day, den)
+            with open(f, 'w', encoding='utf-8') as h:
+                json.dump(d, h, ensure_ascii=False)
+            self.ngay = (head, day)
+        return f, den
+
     def ask(self, plan, text):
         """→ dict: kind 'anh' {title, sub, items, cap} hoặc 'chu' {text}."""
         today = dt.date.today()
+        cau, hoi = ngay.tach(text, today)  # 'nay ai bán…' → ('ai bán…', hôm nay): số của riêng ngày đó
+        if hoi and f'Thang{hoi.month:02d}' != plan['month_key']:
+            if f'Thang{hoi.month:02d}' not in self.data.months() or self.data.plan(f'Thang{hoi.month:02d}')['year'] != hoi.year:
+                return {'kind': 'chu', 'text': f'Dạ chưa có data tháng {hoi.month}/{hoi.year}.'}
+            plan = self.data.plan(f'Thang{hoi.month:02d}')
         day = plan['default_date']  # như app: số tới ngày mặc định (hôm qua)
         self.prepare(plan, day)
-        qd = text
-        for w, k in (('hôm qua', 1), ('hom qua', 1), ('hôm kia', 2), ('hom kia', 2), ('hôm nay', 0), ('hom nay', 0)):
-            qd = re.sub(w, (today - dt.timedelta(days=k)).strftime('%d/%m'), qd, flags=re.I)
-        r = self._run({'op': 'ask', 'q': text, 'qd': qd})
-        k = r['kind']
-        if k in ('qa', 'kh', 'nv') and (plan['data_max_date'] or day) > day and re.search(
-                r'\b(hom nay|bay gio|toi gio|den gio|hien tai|hien gio|moi nhat|toi nay|den nay)\b', query.norm(text)):
-            day = plan['data_max_date']  # câu có "hôm nay / tới giờ…" → tính lại với số mới nhất
+        req = {'op': 'ask', 'q': cau, 'qd': f'{cau} {hoi:%d/%m/%Y}' if hoi else cau}
+        r = self._run(req)
+        if r['kind'] == 'qa' and hoi:
+            if hoi.isoformat() > (plan['data_max_date'] or ''):
+                co = plan['data_max_date'] or day
+                return {'kind': 'chu', 'text': f'Dạ chưa có số ngày {hoi:%d/%m}. Data mới nhất tới ngày {co[8:]}/{co[5:7]}.'}
+            f, den = self._file_ngay(plan, hoi)
+            r = ngay.sua_chu(self._run(req, f), hoi, den)
+            self.asof = f'{hoi:%d/%m/%Y}'
+        elif r['kind'] in ('qa', 'kh', 'nv') and (plan['data_max_date'] or day) > day and re.search(
+                r'\b(nay|bay gio|toi gio|den gio|hien tai|hien gio|moi nhat)\b', re.sub(r'\b(thang|nam|tuan) nay\b', '', query.norm(text))):
+            day = plan['data_max_date']  # luỹ kế "đến nay / tới giờ…" → tính lại với số mới nhất
             self.prepare(plan, day)
-            r = self._run({'op': 'ask', 'q': text, 'qd': qd})
-            k = r['kind']
+            r = self._run(req)
+        k = r['kind']
+        if k == 'qa' and r['items'][0] and _AI_CHUA.search(query.norm(cau)):
+            c = self._ai_chua(cau, hoi, f if hoi else None)
+            if c:
+                return c
         if k == 'qa':
-            hieu = _chu(r['items'][0]).replace('🤖 ', '')
-            return {'kind': 'anh', 'title': '🔍 ' + hieu, 'items': _chia(r['items'][1:]),
-                    'cap': f'🤖 Hiểu là: {hieu}\n📅 Số tới {self.asof}' + (f'\n(Bỏ qua chữ chưa hiểu: {r["left"]})' if r.get('left') else '') + _tom_tat(r['items'])
+            ten = _chu(r['items'][0]).replace('🤖 ', '')
+            tb = ten.startswith('Trưng bày') and hoi
+            return {'kind': 'anh', 'title': '📊 ' + ten, 'items': _chia(r['items'][1:]),
+                    'cap': f'📊 {ten}' + ('' if hoi else f' (tới {self.asof[:5]})') + _tom_tat(r['items'])
+                    + (f'\n(Em chưa hiểu chữ: {r["left"]})' if r.get('left') else '')
+                    + ('\n⚠ Trưng bày chỉ có số lũy kế, không có số riêng từng ngày.' if tb else '')
                     + ''.join('\n' + _chu(x) for x in r['items'] if x['t'] == 'p' and _chu(x).startswith('⚠'))}
         if k == 'kh':
             return {'kind': 'anh', 'title': '🏪 KH ' + r['title'], 'items': r['items'], 'cap': '🏪 ' + r['title'] + _con(r)}
@@ -116,6 +150,23 @@ class Tim:
         if k == 'list':
             return {'kind': 'chu', 'text': _ds(r)}
         return self._noi_dung(plan, r)
+
+    def _ai_chua(self, cau, hoi, f):
+        """'Ai / NV nào chưa bán <SP>' → tên NV chưa có số (app hiểu thành KH chưa mua)."""
+        q = re.sub(r'\b(ai|nv nao|nhan vien nao|ban nao|em nao|dua nao|chua|khong|ko|co|duoc|ban|phat sinh|nhung|ra|len|don|hang|so|nhieu|it|nhat)\b', ' ', query.norm(cau))
+        q = re.sub(r'\s+', ' ', q).strip()
+        r = self._run({'op': 'ask', 'q': f'doanh số {q} theo nv', 'qd': ''}, f)
+        if r['kind'] != 'qa' or r.get('left') or ' · theo NV' not in _chu(r['items'][0]):
+            return None
+        with open(f or self.file, encoding='utf-8') as h:
+            nv = [n['n'] for n in json.load(h)['nv'] if any(n.get('t') or [])]  # NV có chỉ tiêu
+        co = {str(x[1].get('x')) for t in r['items'] if t['t'] == 'tbl' for x in t['b'] if len(x) > 2 and str(x[2].get('x')) not in ('0,0', '–')}
+        chua = [n for n in nv if n not in co]
+        sp = [x for x in _chu(r['items'][0]).split(' · ')[1:] if x != 'theo NV']
+        ten = ' · '.join(sp[:-1] + [f'ngày {hoi:%d/%m}' if hoi else f'tháng này (tới {self.asof[:5]})'])
+        if not chua:
+            return {'kind': 'chu', 'text': f'Dạ cả {len(nv)} NV đều đã có bán: {ten}.'}
+        return {'kind': 'chu', 'text': f'📊 {len(chua)}/{len(nv)} NV chưa bán: {ten}\n\n' + '\n'.join(f'{i + 1}. {n}' for i, n in enumerate(chua))}
 
     def _pf(self, plan, r, today):
         y = r['y'] or (today.year - 1 if r['m'] > today.month else today.year)
@@ -148,9 +199,7 @@ class Tim:
             if h['names']:
                 return {'kind': 'anh', 'title': f'🔎 "{key}" trong các báo cáo', 'items': h['items'],
                         'cap': f'🔎 "{key}" có trong {len(h["names"])} báo cáo:\n' + '\n'.join('• ' + n for n in h['names'])}
-        ex = r.get('ex') or []
-        return {'kind': 'chu', 'text': 'Tao chưa hiểu ý này bro. Tao chỉ trả lời được số liệu KPI, thử hỏi kiểu:\n' + '\n'.join('• ' + x for x in ex[:8])
-                + '\n• Thơm hôm qua\n• <Mã KH> hoặc <tên KH>\n\nNhắn "menu" để xem các báo cáo.'}
+        return {'kind': 'chu', 'text': KHONG_HIEU}
 
 
 def _chia(items, n=40):
@@ -177,7 +226,17 @@ def _tom_tat(items):
         return ''.join('\n' + _chu(x) for x in items[1:2] if x['t'] == 'p')
     tong = [r for r in rows if not r[0]][:1]
     top = [r for r in rows if r[0]][:3]
-    line = lambda r: f"{r[0] + '. ' if r[0] else ''}{r[1]}: " + ' | '.join(f'{a} {b}' for a, b in zip(h[2:], r[2:]) if b and b != '–')  # noqa: E731
+    ds = h[2].startswith('DS') if len(h) > 2 else False
+
+    def line(r):
+        v = dict(zip(h[2:], r[2:]))
+        if ds and h[3:] == ['Tỷ trọng']:
+            t = f'{r[2]} tr ({r[3]})'
+        elif ds and h[3:5] == ['Chỉ tiêu', '% TH']:
+            t = f'{r[2]} tr / CT {r[3]} tr = {r[4]}'
+        else:
+            t = ' | '.join(f'{a} {b}' for a, b in v.items() if b and b != '–')
+        return f"{r[0] + '. ' if r[0] else ''}{r[1]}: {t}"
     return '\n\n' + '\n'.join(map(line, top + tong))
 
 

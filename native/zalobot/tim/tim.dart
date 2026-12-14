@@ -64,8 +64,8 @@ class Tim with SearchCalc {
     final bareD = RegExp(r'\d{1,2}/\d{1,2}(?:/\d{2,4})?').firstMatch(rawD);
     if (bareD != null) {
       var r = pfQuery(rawD);
-      if (r.$2 == null) {
-        final rest = _bare('${rawD.substring(0, bareD.start)} ${rawD.substring(bareD.end)}', {'stop', 'ds', 'pct', 'by_nv'});
+      if (r.$2 == null && qa.answer(q) == null) {  // có ý hỏi số ("Thơm bán được bao nhiêu") → trả lời đúng câu hỏi
+        final rest = _bare('${rawD.substring(0, bareD.start)} ${rawD.substring(bareD.end)}', {'stop', 'by_nv'});
         if (rest.isNotEmpty) r = pfQuery('$rest ${bareD.group(0)}');
       }
       if (r.$2 != null) return _pf(r);
