@@ -177,7 +177,7 @@ def menu(plan):
     sup = [r['name'] for r in plan['reports'] if r['group'] == 'sup']
     return ('📊 BÁO CÁO KPI (nhắn số hoặc tên)\n' + '\n'.join(kpi)
             + ('\n\n🎁 THƯỞNG (nhắn "thưởng …")\n' + '\n'.join(sup) if sup else '')
-            + '\n\nVí dụ:\n• 1\n• doanh số Bích Trâm\n• 13 hôm qua\n• hội viên Long 10/12\n• thưởng bia\n• Cao Kỳ (tổng hợp 1 NV)\n\n🖼️ Theo mẫu: bộ sáng (số hôm qua) • bộ trưa (số hôm nay) • hv tuyến • aso focus\n\n⏰ Nhắn "hẹn" để cài giờ tự gửi, "lịch" để xem giờ đã cài.')
+            + '\n\nVí dụ:\n• 1\n• doanh số Bích Trâm\n• 13 hôm qua\n• hội viên Long 10/12\n• thưởng bia\n• Cao Kỳ (tổng hợp 1 NV)\n\n🖼️ Theo mẫu:\n• MT đầu ngày (số đến hết hôm qua)\n• Tracking giữa ngày (số hôm nay)\n• DS Hội Viên (tuyến hôm nay)\n• ASO Focus\n\n⏰ Nhắn "hẹn" để cài giờ tự gửi, "lịch" để xem giờ đã cài.')
 
 
 class Ask(Exception):
@@ -239,18 +239,31 @@ def send_report(z, data, chat, plan, rep, d, nv):
 BO = list(mau.KINDS)
 
 
+TEN_BO = {'qua': 'MT đầu ngày', 'nay': 'Tracking giữa ngày'}  # tên Tân đặt 14/12/2026 (tên cũ: bộ sáng / bộ trưa)
+
+
 def mau_req(text):
     """→ (các mẫu, 'qua' | 'nay') nếu câu nhắn gọi báo cáo theo mẫu ảnh; không thì None."""
     q = query.norm(text)
-    if q in ('bo sang', 'bo bao cao sang'):
+    if q in ('mt dau ngay', 'muc tieu dau ngay', 'dau ngay', 'bo sang', 'bo bao cao sang'):
         return BO, 'qua'
-    if q in ('bo trua', 'bo chieu', 'bo hom nay', 'bo bao cao', 'bo bao cao trua', 'bo bao cao chieu'):
+    if q in ('tracking giua ngay', 'giua ngay', 'tracking', 'bo trua', 'bo chieu', 'bo hom nay', 'bo bao cao', 'bo bao cao trua', 'bo bao cao chieu'):
         return BO, 'nay'
-    if q in ('hv tuyen', 'hoi vien tuyen', 'danh sach hoi vien', 'ds hoi vien', 'danh sach hv', 'hoi vien hom nay', 'hv hom nay'):
+    if q in ('ds hoi vien', 'danh sach hoi vien', 'ds hv', 'danh sach hv', 'hv tuyen', 'hoi vien tuyen', 'hoi vien hom nay', 'hv hom nay'):
         return ['HV'], 'nay'
     if q in ('aso xanh vang', 'aso focus', 'xanh vang', 'tran xanh tran vang', 'aso focus tran xanh tran vang'):
         return ['ASO'], 'nay'
     return None
+
+
+def mau_ten(text):
+    """Tên hiện trong lịch của báo cáo theo mẫu; None nếu không phải mẫu."""
+    m = mau_req(text)
+    if not m:
+        return None
+    if m[0] is BO:
+        return f'{TEN_BO[m[1]]} ({" + ".join(mau.KINDS.values())})'
+    return mau.KINDS[m[0][0]]
 
 
 def send_mau(z, data, chat, kinds, mode, warn=''):
@@ -321,7 +334,7 @@ HELP_SCHED = ('⏰ CÀI GIỜ TỰ GỬI\nNhắn: hẹn <giờ> <thứ> <báo c�
 
 
 def _line(s):
-    return f"#{s['id']} • {s['time']} • {schedule.days_text(s['days'])}\n   " + ', '.join(s.get('names') or s['items'])
+    return f"#{s['id']} • {s['time']} • {schedule.days_text(s['days'])}\n   " + ', '.join(mau_ten(it) or n for it, n in zip(s['items'], s.get('names') or s['items']))
 
 
 def sched_cmd(z, data, chat, text):
@@ -356,7 +369,7 @@ def sched_cmd(z, data, chat, text):
             for it in items:  # kiểm ngay lúc cài, khỏi tới giờ mới báo không hiểu
                 m = mau_req(it)
                 if m:
-                    names.append(' + '.join(mau.KINDS[k] for k in m[0]))
+                    names.append(mau_ten(it))
                     continue
                 got = resolve(data, it)
                 if not got:

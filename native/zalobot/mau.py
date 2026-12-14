@@ -8,7 +8,7 @@ import re
 
 import render
 
-KINDS = {'TO': 'Turnover', 'ASO': 'ASO Focus Trận Xanh & Trận Vàng', 'COMBO': 'ĐH Combo', 'HV': 'DS Hội viên theo tuyến hôm nay'}
+KINDS = {'TO': 'Turnover', 'ASO': 'ASO Focus Trận Xanh & Trận Vàng', 'COMBO': 'ĐH Combo', 'HV': 'DS Hội Viên'}
 THU = {0: {'2', '25'}, 1: {'3', '36'}, 2: {'4', '47'}, 3: {'5', '25'}, 4: {'6', '36'}, 5: {'7', '47'}}  # như App.py compute_hv_day_metrics
 HV_ROWS = 34  # dòng KH tối đa mỗi ảnh
 NAVY, BLUE, GREEN, GOLD = '#1b365d', '#2a6cb0', '#2c875a', '#b7791f'
