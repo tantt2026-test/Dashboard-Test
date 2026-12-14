@@ -730,18 +730,19 @@ MONTH_OPTIONS = {
         'aso_focus2_dual': True,  # MOQ nhóm 8.2 Tea 365: ≥12 chai/đơn (cả nhóm) & ≥6 chai/mã
         'moq_match_group': True,  # MOQ dò luật theo Tên SP → Group STD SKU → Sub Division+Group+Tên (user chốt 01/12)
         'no_mbs_cat': True,
-        'mbs_brand_name': 'HỘI VIÊN DOANH NHÂN MASAN – NHÃN HÀNG TRỌNG ĐIỂM',  # tên theo CV 549
+        'mbs_brand_name': 'HỘI VIÊN DOANH NHÂN MASAN – NHÃN HÀNG TRỌNG ĐIỂM',  # tên theo CV 561 (thay CV 549)
         'hv_short': 'HỘI VIÊN DOANH NHÂN',
         'mbs_menu_label': 'BÁO CÁO HỘI VIÊN',  # tên ngắn ở menu báo cáo (user chốt 03/12)
         'mbs_tab_label': 'BÁO CÁO HỘI VIÊN',  # tên ngắn ở mục Các tab khác (user chốt 03/12)
         'hv_tracking': True,  # BC Hội Viên: 2 tab nhỏ Data Hội Viên / Tracking Hội Viên (user chốt 05/12)
         'hv_abc': True,  # Hội viên 7 nhóm A–G (Còn lại tách E đúng / F dưới tiến độ) (user chốt 05/12)
-        'hv_cap': True,  # CV 549: chặn trần DS 13 SP trọng yếu (file RAW TRACKING CAP TRẦN; chưa có → file tháng trước)
+        'hv_cap': True,  # chặn trần DS tính thưởng theo SP
+        'hv_moq': True,  # CV 561-141226 (thay CV 549): hạn mức tính thưởng cho MỌI SP trong Danh mục MOQ (HV_MOQ)
         'hide_reports': ('TEA_BATTLE',),  # Kế hoạch tác chiến Trà Búp Non là báo cáo T10
         'sup': 't12',  # tab 🎁 TRACKING THƯỞNG — CV 029 / 543 / 544 / 550 / 551 / 552
         # CV 531-301126 (CTKM Đơn hàng Combo T12) — tóm tắt hiển thị ở BÁO CÁO ĐH COMBO
-        # CV 549-301126 — HVDN Masan_Nhãn hàng trọng điểm T12 (báo cáo Hội viên / Data_Brand)
-        # CV 549: 4 nhãn trọng điểm Hội viên T12 (T11: Chanté / Chinsu / Kokomi / Nam Ngư) — (key, tên, regex)
+        # CV 561-141226 (thay thế hoàn toàn CV 549-301126) — HVDN Masan_Nhãn hàng trọng điểm T12 (báo cáo Hội viên / Data_Brand)
+        # CV 561: 4 nhãn trọng điểm Hội viên T12 (T11: Chanté / Chinsu / Kokomi / Nam Ngư) — (key, tên, regex)
         'hv_brands': [
             ('omachi', 'Omachi', r'omachi'),
             ('wake up 247', 'Wake up 247', r'wake\s*-?\s*up\s*247|wakeup\s*247'),
@@ -749,7 +750,7 @@ MONTH_OPTIONS = {
             ('vinacafe', 'Vinacafe', r'vinacaf'),
         ],
         'hv_recap': {
-            'cv': 'CV 549-301126', 'ky': '01/12 – 31/12/2026',
+            'cv': 'CV 561-141226', 'ky': '01/12 – 31/12/2026',
             'items': [
                 ('Nhóm KH_HVDN_T12_VIP Đại sứ', 'BRAND_VIPDAISU',
                  'DS tích lũy (sau VAT) mọi SP Masan ≥ 95% chỉ tiêu DS tháng · VÀ đủ 4 nhãn trọng điểm '
@@ -763,7 +764,10 @@ MONTH_OPTIONS = {
             'muc': 'Điểm = Hệ số × DS được tính thưởng · Mức 1 (≥95% CT): ×1.2 · Mức 2 (≥100%): ×1.5 · '
                    'Mức 3 (≥105%): ×2.0 · 100 điểm = 1đ (cấn trừ đơn hàng sau)',
             'note': ('Chỉ tiêu DS tháng = CT Wincare (nếu ≥ 3 triệu) hoặc 140% DS bình quân 06–09/2026 (nếu BQ ≥ 3 triệu) · '
-                     'DS 13 SP trọng yếu bị chặn trần (không CT: tối đa 1 MOQ; có CT: Roundup(115%×CT/MOQ)×MOQ) · '
+                     'Hạn mức tính thưởng từng SP (143 SP trong Danh mục MOQ) — SP thuộc 4 nhãn trọng điểm: '
+                     'Roundup(Max(500.000; 115%×CT SP)/MOQ)×MOQ; SP nhãn khác: Roundup(115%×CT SP/MOQ)×MOQ '
+                     '→ SP nhãn khác không có CT: hạn mức = 0đ; SP ngoài danh mục MOQ: không chặn · '
+                     'CV 561 thay thế hoàn toàn CV 549 · '
                      'KH mới phải đăng ký hội viên trong kỳ · Đóng đơn trước 22h 04/01/2027 · Công bố điểm 05–10/01/2027'),
         },
         'combo_rule': 'cv531',  # luật tính ĐH Combo T12 (ĐK chính + ĐK phụ CV 531) — xem _combo_t12_order_ok
@@ -14550,6 +14554,154 @@ HV_KEY_SKUS = [
 ]
 HV_CAP_FILE = 'RAW TRACKING CAP TRẦN BY STD BY OUTLET.xlsx'
 
+# CV 561-141226 (T12): "Danh mục MOQ" miền HCM — (Mã STD, MOQ đồng, Tên Standard SKU, 1 = thuộc 4 nhãn trọng điểm).
+# Mã STD None: SP chưa từng bán trong data → dò theo tên khi phát sinh. Nhãn theo BRAND_DESC của Cty (Café Phil ≠ Vinacafe).
+HV_MOQ = [
+    (58, 230000, 'Mì Omachi Core gói sườn 80gr', 1),
+    (4347, 230000, 'Mì Omachi Core gói bò 81gr', 1),
+    (80, 290400, 'Café Vinacafe 3 in 1 24gói 20gr', 1),
+    (166, 96000, 'Nước tăng lực Wake up 247 vị cà phê 330ml', 1),
+    (48, 123200, 'Tương Ớt Chinsu 250gr', 0),
+    (1141, 171000, 'Tương Ớt Chinsu 500gr', 0),
+    (62, 77500, 'Mì Kokomi 65 gói tôm 30 65gr', 0),
+    (13, 187200, 'Nước Mắm Nam Ngư 500ml', 0),
+    (14, 267000, 'Nước Mắm Nam Ngư 750ml', 0),
+    (17, 333000, 'Nước chấm Nam Ngư Đệ Nhị 900ml', 0),
+    (208, 310800, 'Nước Mắm Nam Ngư 900ml', 0),
+    (37, 35712, 'Nước Tương Tam Thái Tử Nhị Ca 500ml', 0),
+    (97, 189200, 'Café Wake up 3 in 1 Sài Gòn 19gr', 0),
+    (3946, 43500, 'Trà TEA365 hương mật ong 500ml', 1),
+    (4883, 43500, 'Trà Bupnon TEA365 hương đào 450ml', 1),
+    (4885, 43500, 'Trà Bupnon TEA365 ô long vị đào 450ml', 1),
+    (4981, 43500, 'Trà TEA365 lài hương mãng cầu 500ml', 1),
+    (366, 231000, 'Mì Omachi Special gói bò hầm xốt vang 92gr', 1),
+    (846, 61000, 'Mì Omachi ly thịt bò 113gr', 1),
+    (1183, 52000, 'Mì Omachi trộn tô xốt tôm phô mai trứng muối 105gr', 1),
+    (1187, 50000, 'Mì Omachi tô bò 93gr', 1),
+    (1210, 52000, 'Mì Omachi trộn tô xốt spaghetti 105gr', 1),
+    (3490, 245000, 'Mì Omachi trộn gói spaghetti bò 90gr', 1),
+    (3569, 61000, 'Mì Omachi ly thịt sườn 115gr', 1),
+    (None, 230000, 'Mì Omachi Core gói lẩu bắp bò riêu cua 80gr', 1),
+    (4355, 230000, 'Mì Omachi Core gói lẩu tôm càng 80gr', 1),
+    (4356, 50000, 'Mì Omachi tô lẩu tôm càng 92gr', 1),
+    (4368, 50000, 'Mì Omachi tô sườn 96gr', 1),
+    (4389, 321000, 'Mì Omachi 102 gói bắp bò hầm dưa chua 125gr', 1),
+    (4465, 52000, 'Mì Omachi trộn tô thịt xiên nướng 104gr', 1),
+    (None, 245000, 'Mì Omachi gói trộn thịt xiên nướng 90gr', 1),
+    (4574, 39500, 'Mì Omachi ly bò 69gr', 1),
+    (4575, 39500, 'Mì Omachi ly sườn 70gr', 1),
+    (4576, 39500, 'Mì Omachi ly lẩu tôm càng 67gr', 1),
+    (4578, 61000, 'Mì Omachi ly thịt lẩu tôm càng 112gr', 1),
+    (4600, 245000, 'Mì Omachi gói trộn xốt tôm phô mai trứng muối 92gr', 1),
+    (4678, 144000, 'Mì Omachi quán xá Châu Á hộp tomyum BangKok 96gr', 1),
+    (4793, 52000, 'Mì Omachi trộn tô cua xốt ớt 96gr', 1),
+    (4862, 256000, 'Mì nấu Omachi thần ớt gói cua xốt ớt 128gr', 1),
+    (4863, 230000, 'Mì Omachi Core gói lẩu hải sản chua cay 82gr', 1),
+    (4864, 39500, 'Mì Omachi ly hải sản chua cay 66gr', 1),
+    (4870, 128500, 'Mì Omachi Lẩu cầm tay ly lẩu tomyum hải sản 68gr', 1),
+    (4872, 128500, 'Mì Omachi Lẩu cầm tay ly lẩu tôm hùm phô mai 78gr', 1),
+    (4950, 256000, 'Mì nấu Omachi thần ớt gói tôm khổ qua 127gr', 1),
+    (4674, 144000, 'Mì Omachi quán xá Châu Á hộp bò Đài Loan 95gr', 1),
+    (307, 194400, 'Café Vinacafe 3 in 1 Chất SG 29gr', 1),
+    (1169, 148400, 'Café Vinacafe 3 in 1 Chất SG dây 29gr', 1),
+    (1344, 473200, 'Café Vinacafe 3 in 1 40gói 20gr', 1),
+    (4435, 94000, 'Nước tăng lực Wake up 247 Amazon 245ml', 1),
+    (146, 214000, "Ngũ cốc B'fast Dinh Dưỡng 25gr", 0),
+    (4205, 144000, "Sữa ngũ cốc B'fast lúa mạch canxi 180ml", 0),
+    (4296, 277200, 'Nước giặt Chanté hương hoa hồng Pháp 3.1kg', 0),
+    (4336, 271600, 'Nước giặt Chanté hương hoa hồng Pháp túi 3.05kg', 0),
+    (4421, 271600, 'Nước giặt Chanté de élégante túi 3.05kg', 0),
+    (4706, 252200, 'Nước giặt xả Chanté Active năng động túi 3.2kg', 0),
+    (2, 138000, 'Nước Mắm Chinsu Cá Hồi đậm đặc 500ml', 0),
+    (315, 123200, 'Tương Cà Chinsu 250gr', 0),
+    (344, 144000, 'Tương Ớt Chinsu 1kg', 0),
+    (1147, 69000, 'Xốt Chinsu Gia vị hoàn chỉnh xốt thịt kho 70gr', 0),
+    (1150, 69000, 'Xốt Chinsu Gia vị hoàn chỉnh xốt gà chiên nước mắm 70gr', 0),
+    (1172, 270000, 'Hạt Nêm Chinsu ngọt tôm thơm thịt 900gr', 0),
+    (2109, 93000, 'Nước Tương Chinsu Nấm Shiitake 330ml', 0),
+    (2111, 105000, 'Nước Tương Chinsu Tỏi Ớt 330ml', 0),
+    (2157, 441600, 'Hạt Nêm Chinsu ngọt tôm thơm thịt 1.8kg', 0),
+    (2271, 169500, 'Nước Mắm Chinsu Cá cơm Biển Đông 720ml', 0),
+    (3234, 171000, 'Tương Cà Chinsu 500gr', 0),
+    (3813, 107000, 'Tương Ớt Chinsu Professional 2.1kg', 0),
+    (3949, 69000, 'Xốt Chinsu Gia vị hoàn chỉnh xốt thịt nướng 80gr', 0),
+    (4021, 156000, 'Hạt Nêm Chinsu ngọt tôm thơm thịt 500gr', 0),
+    (4081, 240000, 'Phở Chinsu Story bò 80gr', 0),
+    (None, 92000, 'Tương Ớt Chinsu 2kg', 0),
+    (4259, 138000, 'Dầu hào Chinsu sò điệp 400gr', 0),
+    (4307, 85000, 'Xốt Chinsu Xốt nhà hàng nướng muối ớt 80gr', 0),
+    (None, 42000, 'Gia Vị & Thảo Mộc Chinsu muối tôm chua cay 120gr', 0),
+    (4553, 120000, 'Xốt muối ớt Chinsu xanh 200gr', 0),
+    (4554, 120000, 'Xốt muối ớt Chinsu đỏ 200gr', 0),
+    (4565, 140000, 'Dầu Hào Chinsu sò điệp 820gr', 0),
+    (4657, 214500, 'Nước mắm Chinsu 365 40N 700ml', 0),
+    (4860, 45600, 'Hạt nêm Chinsu siêu tiết kiệm 1kg', 0),
+    (5037, 48000, 'Sa tế Chinsu tôm 85gr', 0),
+    (4694, 85000, 'Xốt Chinsu Xốt nhà hàng lẩu Thái 80gr', 0),
+    (4418, 86500, 'Nước tăng lực Compact cà phê 1.5L', 0),
+    (3976, 25158, 'Xúc xích tiệt trùng Heo cao bồi xốt spaghetti 13gr', 0),
+    (3977, 25158, 'Xúc xích tiệt trùng Heo cao bồi lắc phô mai 13gr', 0),
+    (3978, 25158, 'Xúc xích tiệt trùng Heo cao bồi xốt tôm sữa 13gr', 0),
+    (3979, 25158, 'Xúc xích tiệt trùng Heo cao bồi lắc phô mai bắp bơ 13gr', 0),
+    (3980, 25158, 'Xúc xích tiệt trùng Heo cao bồi xốt trứng muối cay 13gr', 0),
+    (3981, 25158, 'Xúc xích tiệt trùng Heo cao bồi lắc thịt nướng phô mai 13gr', 0),
+    (4240, 50800, 'Xúc xích tiệt trùng Heo cao bồi Cuốn cuốn rong biển 13gr', 0),
+    (4381, 61500, 'Xúc xích tiệt trùng Heo cao bồi doubling nhân phô mai vị bắp 32gr', 0),
+    (4382, 61500, 'Xúc xích tiệt trùng Heo cao bồi doubling nhân phô mai 32gr', 0),
+    (4475, 50800, 'Xúc xích tiệt trùng Heo cao bồi Cuốn cuốn rong biển xốt kem trứng cà chua 13gr', 0),
+    (4691, 50800, 'Xúc xích tiệt trùng Heo cao bồi Cuốn cuốn rong biển 27gr', 0),
+    (4698, 32000, 'Heo cao bồi xì xèo xốt phô mai bắp bơ 30gr', 0),
+    (4699, 32000, 'Heo cao bồi xì xèo xốt me chua ngọt 30gr', 0),
+    (4931, 61500, 'Xúc xích tiệt trùng Heo cao bồi đũa phép bắp 32gr', 0),
+    (4836, 82000, 'Xúc xích tiệt trùng Heo cao bồi doubling nhân bơ sữa vị mật ong 32gr', 0),
+    (4861, 82000, 'Xúc xích tiệt trùng Heo cao bồi doubling nhân xốt spaghetti 32gr', 0),
+    (4932, 61500, 'Xúc xích tiệt trùng Heo cao bồi đũa phép tôm cua phô mai 32gr', 0),
+    (4778, 120000, 'Bột giặt Joins 2.9kg', 0),
+    (4946, 34300, 'Bột giặt Joins combo 1.02kg', 0),
+    (4947, 120000, 'Bột giặt Joins combo 3.4kg', 0),
+    (4777, 34300, 'Bột giặt Joins 770gr', 0),
+    (None, 234000, 'Mì Kokomi 65 gói tôm 100 65gr', 0),
+    (868, 72500, 'Mì Kokomi 65 ly tôm 65gr', 0),
+    (958, 115000, 'Mì Kokomi 90 gói tôm 90gr', 0),
+    (1320, 103000, 'Mì Kokomi 90 ly thịt tôm 90gr', 0),
+    (None, 115000, 'Mì Kokomi 90 gói sườn hành phi 90gr', 0),
+    (4439, 115000, 'Mì Kokomi 90 trộn gói hải sản cay tê 95gr', 0),
+    (4581, 72500, 'Mì Komi 60 ly xốt kiểu Thái 60gr', 0),
+    (161, 67000, 'Nước ngọt có ga Lemona Chanh 500ml', 0),
+    (15, 212400, 'Nước chấm Nam Ngư Siêu tiết kiệm 800ml', 0),
+    (235, 188400, 'Nước Mắm Nam Ngư Siêu tiết kiệm 4.8L', 0),
+    (321, 153000, 'Nước Mắm Nam Ngư cao cấp 500ml', 0),
+    (880, 138000, 'Nước Mắm Nam Ngư Nhãn Vàng 650ml', 0),
+    (3939, 165000, 'Nước chấm Nam Ngư ớt tỏi Lý Sơn 300ml', 0),
+    (917, 228800, 'Café Vinacafe Phil 2 in 1 hộp 16gr', 0),
+    (966, 66800, 'Xúc xích tiệt trùng Ponnie mainstream 35gr', 0),
+    (3128, 112000, 'Xúc xích tiệt trùng Ponnie mainstream heo 70gr', 0),
+    (4015, 95000, 'Snack thịt Ponnie Hotdog cay 28gr', 0),
+    (4016, 95000, 'Snack thịt Ponnie Hotdog bắp 28gr', 0),
+    (4329, 95000, 'Snack thịt Ponnie Hotdog sườn nướng 28gr', 0),
+    (4487, 75600, 'Snack thịt Ponnie Hotdog sụn vị BBQ 20gr', 0),
+    (4571, 14000, 'Xúc xích dinh dưỡng Ponnie Bin & Bon Heo 35gr', 0),
+    (4784, 12600, 'Xúc xích tiệt trùng Ponnie cay vị ớt 120gr', 0),
+    (4785, 12600, 'Xúc xích tiệt trùng Ponnie cay vị heo 120gr', 0),
+    (4819, 70000, 'Xúc xích tiệt trùng Ponnie Bin & Bon heo ca 19gr', 0),
+    (4894, 12600, 'Xúc xích tiệt trùng Ponnie cay vị bắp 120gr', 0),
+    (4944, 160000, 'Xúc xích tiệt trùng Ponnie doubling phô mai 58gr', 0),
+    (4967, 8000, 'Xúc xích tiệt trùng Ponnie Bin & Bon heo 19gr', 0),
+    (4641, 75600, 'Snack thịt Ponnie Hotdog phô mai bắp 20gr', 0),
+    (4812, 75000, 'Chân gà rút xương Ponnie xốt mật ong 22gr', 0),
+    (4813, 75000, 'Chân gà Ponnie xốt cay 33gr', 0),
+    (4844, 26000, 'Snack da heo Ponnie rong biển 27gr', 0),
+    (4845, 26000, 'Snack da heo Ponnie kim chi 27gr', 0),
+    (1278, 230000, 'Bia Red Ruby Cao cấp 330ml', 0),
+    (1151, 230000, 'Bia Sư Tử Trắng Cao cấp 330ml', 0),
+    (35, 105000, 'Nước Tương Tam Thái Tử Nhất Ca 500ml', 0),
+    (36, 124800, 'Nước Tương Tam Thái Tử Nhất Ca 650ml', 0),
+    (150, 57500, 'Nước khoáng Vĩnh Hảo Có ga 500ml', 0),
+    (153, 31000, 'Nước khoáng Vĩnh Hảo Không ga 350ml', 0),
+    (155, 34500, 'Nước khoáng Vĩnh Hảo Không ga 500ml', 0),
+    (2232, 40000, 'Nước khoáng Vivant chứa khoáng nhẹ 500ml', 0),
+]
+
 
 def _hv_cap_file_path():
   """File trần DS SP trọng yếu của tháng đang xem; chưa có → dùng tạm file tháng trước (user chốt 01/12: T12 dùng T11)."""
@@ -14713,11 +14865,186 @@ def hv_cap_excess_map(_month_key, cap_path, cap_mtime):
   return out
 
 
+def _hv_txt(v):
+  import unicodedata
+  t = unicodedata.normalize('NFD', str(v).lower().replace('đ', 'd').replace('chin-su', 'chinsu'))
+  t = ''.join(c for c in t if unicodedata.category(c) != 'Mn')
+  return re.findall(r'[a-z0-9.]+', re.sub(r'(\d)\s+(gr|kg|ml|l)\b', r'\1\2', t))
+
+
+def hv_moq_table():
+  """{mã: (MOQ, tên SP, thuộc 4 nhãn trọng điểm)}; SP chưa có Mã STD → mã tạm 90001, 90002…"""
+  out, tmp = {}, 90000
+  for c, m, n, f in HV_MOQ:
+    if c is None:
+      tmp += 1
+      c = tmp
+    out[c] = (float(m), n, bool(f))
+  return out
+
+
+def _hv_moq_code(name, tbl):
+  """Tên SP trên đơn / trong data → mã trong danh mục MOQ: mọi chữ của tên danh mục đều có trong tên SP, lấy tên khớp dài nhất."""
+  w = set(_hv_txt(name))
+  best, n = None, 0
+  for c, (_m, nm, _f) in tbl.items():
+    t = _hv_txt(nm)
+    if len(t) > n and all(x in w for x in t):
+      best, n = c, len(t)
+  return best
+
+
+@st.cache_data(ttl=600, show_spinner=False)
+def hv_sp_ds(_month_key):
+  """DS MTD từng SP trong danh mục MOQ theo CH: {(Mã CH, mã): DS} — RPT trừ Đã hủy; nhận SP theo Mã SP → Mã STD
+  (data-2), Mã SP mới chưa có trong data-2 → dò theo tên SP."""
+  df_r, _ = load_main_data(_month_key)
+  if df_r is None or df_r.empty:
+    return {}
+  c_it, c_nm, c_o = find_col(df_r, ['Mã sản phẩm']), find_col(df_r, ['Tên sản phẩm']), find_col(df_r, ['Mã CH'])
+  c_v = find_col(df_r, ['Tổng tiền', 'Giá trị sau CK'])
+  if not (c_it and c_nm and c_o and c_v):
+    return {}
+  d = df_r
+  sc = find_col(d, ['Tình trạng đơn hàng'])
+  if sc:
+    d = d[d[sc] != 'Đã hủy']
+  tbl = hv_moq_table()
+  imap = _item_std_map(_cap_data2_files(1900, 1))
+  ma = {}
+  for it, nm in zip(d[c_it].astype(str).str.strip(), d[c_nm].astype(str)):
+    if it not in ma:
+      c = imap.get(it)
+      if c is None:
+        c = _hv_moq_code(nm, tbl)
+      elif c not in tbl:  # mã STD mới của SP trong danh mục chưa ghi mã
+        c2 = _hv_moq_code(nm, {k: v for k, v in tbl.items() if k > 90000})
+        c = c2 if c2 is not None else c
+      ma[it] = c if c in tbl else None
+  x = pd.DataFrame({'o': d[c_o].map(_norm_ma), 'c': d[c_it].astype(str).str.strip().map(ma),
+                    'v': pd.to_numeric(d[c_v], errors='coerce').fillna(0.0)}).dropna(subset=['c'])
+  return {(o, int(c)): float(v) for (o, c), v in x.groupby(['o', 'c'])['v'].sum().items()}
+
+
+@st.cache_data(ttl=600, show_spinner=False)
+def _hv_wincare_total(path, mtime):
+  """{Mã KH: chỉ tiêu Wincare tháng (đồng)} từ TARGETACTUAL BY OUTLET (file ghi nghìn đồng)."""
+  try:
+    t = _read_xl_safe(path, header=2)
+    c_o, c_t = find_col(t, ['Outlet code', 'Outlet_code']), find_col(t, ['Target current month'])
+    if not (c_o and c_t):
+      return {}
+    v = pd.to_numeric(t[c_t], errors='coerce').fillna(0.0) * 1000.0
+    return v.groupby(t[c_o].map(_norm_ma)).max().to_dict()
+  except Exception:
+    return {}
+
+
+@st.cache_data(ttl=600, show_spinner=False)
+def hv_sp_ct(_month_key, cap_path, cap_mtime):
+  """Chỉ tiêu DS từng SP theo KH (CV 561): {(Mã KH, Mã STD): CT}.
+  - 13 SP có trong file RAW TRACKING CAP TRẦN của tháng: lấy đúng cột 'Chỉ tiêu tháng'.
+  - SP còn lại (Cty chưa có file CT theo KH): CT Wincare = hệ số SP × DS bình quân T6–T9 của SP đó tại KH. Hệ số =
+    TARGET SO tháng của SP (TARGETACTUAL BY STD SKU -BY SM) ÷ tổng bình quân T6–T9 của KH từng NV, lấy mức thấp
+    (phân vị 10%) vì MCP có thể có KH không được chia CT. Đối chiếu 13 SP đã biết CT: lệch ≤ 0,3%.
+  - KH không có CT Wincare (hoặc < 3 triệu): CT SP = 140% × bình quân T6–T9."""
+  known, _n = hv_cap_rows(cap_path, cap_mtime) if cap_path else ({}, {})
+  out = {(_norm_ma(k), int(c)): float(v) for k, m in known.items() for c, v in m.items()}
+  co_file = {c for _, c in out}
+  kh_file = {k for k, _ in out}
+  h = _load_weekly_sales_m(_month_key)
+  if h is None or getattr(h, 'empty', True):
+    return out
+  c_o, c_m = find_col(h, ['OUTLET_CODE', 'Outlet Code']), find_col(h, ['Month', 'Tháng'])
+  c_v, c_s = find_col(h, ['Sales After Discount']), find_col(h, ['STANDARD_SKU_CODE'])
+  if not (c_o and c_m and c_v and c_s):
+    return out
+  h = h[h[c_m].map(_parse_ym_value).isin(set(HV_RR_MONTHS))]
+  keep = [c for c in (find_col(h, ['ORDER_NUM']), find_col(h, ['ITEM_CODE']), find_col(h, ['FREE_ITEM_FLAG']), c_o, c_v) if c]
+  h = h.drop_duplicates(subset=keep) if len(keep) >= 4 else h
+  x = pd.DataFrame({'o': h[c_o].map(_norm_ma), 'c': pd.to_numeric(h[c_s], errors='coerce'),
+                    'v': pd.to_numeric(h[c_v], errors='coerce').fillna(0.0)}).dropna(subset=['c'])
+  x['c'] = x['c'].astype(int)
+  bq = x.groupby(['o', 'c'])['v'].sum() / float(len(HV_RR_MONTHS))
+  bq = bq[bq > 0].reset_index()
+  # hệ số từng SP
+  hs = {}
+  t = load_perf_sku_data()
+  _, mcp = load_main_data(_month_key)
+  if t is not None and not getattr(t, 'empty', True) and mcp is not None and not mcp.empty:
+    t_m, t_s = find_col(t, ['MONTH']), find_col(t, ['STANDARD_SKU_CODE'])
+    t_n, t_t = find_col(t, ['SM NAME', 'SM_NAME']), find_col(t, ['TARGET SO'])
+    m_o, m_n = find_col(mcp, ['Outlet_code', 'Outlet Code', 'Mã CH']), find_col(mcp, ['SM name', 'SM Name', 'Tên NVBH'])
+    if t_m and t_s and t_n and t_t and m_o and m_n:
+      t = t[t[t_m].map(_parse_ym_value) == _weekly_cur()]
+      tg = pd.to_numeric(t[t_t], errors='coerce').fillna(0.0).groupby(
+          [pd.to_numeric(t[t_s], errors='coerce'), t[t_n].astype(str).str.strip()]).sum()
+      nv = dict(zip(mcp[m_o].map(_norm_ma), mcp[m_n].astype(str).str.strip()))
+      b = bq.assign(nv=bq['o'].map(nv)).dropna(subset=['nv']).groupby(['c', 'nv'])['v'].sum()
+      ty = {}
+      for (c, n), v in tg.items():
+        base = float(b.get((int(c), n), 0.0)) if pd.notna(c) else 0.0
+        if v > 0 and base > 0:
+          ty.setdefault(int(c), []).append(float(v) / base)
+      hs = {c: float(np.quantile(v, 0.1)) for c, v in ty.items()}
+  wc = {}
+  for fn in ('TARGETACTUAL BY OUTLET.xlsx', 'TARGETACTUAL_BY_OUTLET.xlsx'):
+    fp = os.path.join(get_data_dir(), fn)
+    if os.path.isfile(fp):
+      wc = _hv_wincare_total(fp, os.path.getmtime(fp))
+      break
+  tbl = hv_moq_table()
+  for o, c, v in zip(bq['o'], bq['c'], bq['v']):
+    if c not in tbl or (o in kh_file and c in co_file):
+      continue
+    if wc and wc.get(o, 0.0) < 3000000:
+      out[(o, c)] = 1.4 * v
+    elif hs.get(c):
+      out[(o, c)] = hs[c] * v
+  return out
+
+
+def hv_han_muc(ct, moq, trong_diem):
+  """CV 561 — hạn mức tính thưởng 1 SP. 4 nhãn trọng điểm: Roundup(Max(500.000; 115%×CT)/MOQ)×MOQ; nhãn khác:
+  Roundup(115%×CT/MOQ)×MOQ (không có CT → 0)."""
+  base = 1.15 * max(0.0, float(ct or 0.0))
+  if trong_diem:
+    base = max(500000.0, base)
+  return max(0.0, float(np.ceil(base / moq - 1e-6))) * moq if moq > 0 else float('inf')
+
+
+@st.cache_data(ttl=600, show_spinner=False)
+def hv_sp_rows(_month_key, cap_path, cap_mtime):
+  """CV 561: {Mã KH: [(mã SP, CT, hạn mức, DS MTD), …]} — các SP trong danh mục MOQ có DS hoặc có CT."""
+  tbl, ds, ct = hv_moq_table(), hv_sp_ds(_month_key), hv_sp_ct(_month_key, cap_path, cap_mtime)
+  out = {}
+  for k in set(ds) | {x for x, v in ct.items() if v > 0}:
+    o, c = k
+    if c not in tbl:
+      continue
+    m, _n, f = tbl[c]
+    out.setdefault(o, []).append((c, ct.get(k, 0.0), hv_han_muc(ct.get(k, 0.0), m, f), ds.get(k, 0.0)))
+  return out
+
+
+def _hv_cap_this_month():
+  """(đường dẫn, mtime) file trần của đúng tháng đang xem; chưa có → (None, 0)."""
+  p, old = _hv_cap_file_path()
+  return (p, os.path.getmtime(p)) if p and not old else (None, 0)
+
+
+@st.cache_data(ttl=600, show_spinner=False)
+def _hv_moq_excess_map(_month_key, cap_path, cap_mtime):
+  return {o: sum(max(0.0, v - h) for _c, _t, h, v in rows) for o, rows in hv_sp_rows(_month_key, cap_path, cap_mtime).items()}
+
+
 def hv_cap_excess(outlet):
-  """DS vượt trần SP trọng yếu của 1 CH (0 nếu tháng không áp dụng / không có data)."""
+  """DS vượt hạn mức tính thưởng của 1 CH (0 nếu tháng không áp dụng / không có data)."""
   try:
     if not get_month_cfg().get('hv_cap'):
       return 0.0
+    if get_month_cfg().get('hv_moq'):
+      return float(_hv_moq_excess_map(get_month_key(), *_hv_cap_this_month()).get(_norm_ma(outlet), 0.0))
     p, _ = _hv_cap_file_path()
     return float(hv_cap_excess_map(get_month_key(), p, os.path.getmtime(p) if p else 0).get(str(outlet).strip(), 0.0))
   except Exception:
@@ -14750,7 +15077,7 @@ def mbs_t11_eval(df_outlet, member_type, actual, target, col_brand='_brand', col
   by_brand = act.groupby(b).sum()
   _hb = hv_brand_cfg()
   if _hb:
-    # T12 (CV 549): 4 nhãn trọng điểm theo cấu hình tháng; dò tên nhãn bằng regex; VIP Đại sứ xét theo nhãn (không lọc FOCUS)
+    # T12 (CV 561): 4 nhãn trọng điểm theo cấu hình tháng; dò tên nhãn bằng regex; VIP Đại sứ xét theo nhãn (không lọc FOCUS)
     _BR = tuple(k for k, _, _ in _hb)
     _disp = {k: dn for k, dn, _ in _hb}
     by_norm = {k: 0.0 for k in _BR}
@@ -14778,7 +15105,7 @@ def mbs_t11_eval(df_outlet, member_type, actual, target, col_brand='_brand', col
         if pct >= lim:
           muc, rate = name, r
           break
-    # CV 549: điểm = hệ số × DS được tính thưởng (DS 13 SP trọng yếu bị chặn trần); % đạt vẫn trên DS thực
+    # CV 561: điểm = hệ số × DS được tính thưởng (từng SP bị chặn ở hạn mức tính thưởng); % đạt vẫn trên DS thực
     _oc = find_col(df_outlet, ['_ma', '_summary_code', 'Outlet Code', 'Outlet_code', 'Mã CH', 'Mã KH'])
     _ds_tt = max(0.0, actual - (hv_cap_excess(df_outlet[_oc].iloc[0]) if _oc and len(df_outlet) else 0.0))
     if with_gap:
@@ -15641,8 +15968,17 @@ def _search_hv_map(mcp_df, report_date):
 
 
 def _search_cap_map():
-  """Cap trần 13 SP trọng yếu (CV 549) từng KH tháng đang xem: {KH: [[Mã STD, CT, Cap, DS MTD], ...]} (nghìn đồng)
-  + tên SP. Trần = cột Cap của file trần; KH/SP không có trong file → trần = MOQ."""
+  """Hạn mức tính thưởng từng SP của KH tháng đang xem: {KH: [[Mã STD, CT, Hạn mức, DS MTD], ...]} (nghìn đồng) + tên SP.
+  T12 (CV 561): mọi SP trong danh mục MOQ có DS hoặc có CT. T11: 13 SP trọng yếu, trần = cột Cap của file trần."""
+  if get_month_cfg().get('hv_moq'):
+    try:
+      rows = hv_sp_rows(get_month_key(), *_hv_cap_this_month())
+      dung = {x[0] for v in rows.values() for x in v}
+      return ({o: [[c, round(t / 1000.0, 1), round(h / 1000.0, 1), round(v / 1000.0, 1)] for c, t, h, v in x]
+               for o, x in rows.items()},
+              {str(c): n for c, (_m, n, _f) in hv_moq_table().items() if c in dung})
+    except Exception:
+      return {}, {}
   try:
     p, _old = _hv_cap_file_path()
     # tháng chưa áp dụng chặn trần (vd T11) vẫn xem được nếu có file trần của chính tháng đó
@@ -16252,7 +16588,7 @@ def build_search_index(df_rpt, mcp_df, report_date):
     _tgp = 100.0
   return {'v': 2, 'u': 1000, 'tg': _tgp, 'ml': ml, 'rr': 'RR T6–T9', 'hvl': [hv_pl, _hv_lab],
           'hvname': get_month_cfg().get('mbs_brand_name') or 'Hội Viên',
-          'capn': cap_n, 'cbp': cbp, 'cbk': ['Target', 'MTD CH', '% MTD', 'Suất MTD', 'Chỉ Tiêu DS', 'TH DS', '% DS'], 'kh': kh, 'nv': sorted(nvs.values(), key=lambda e: e['n']),
+          'capn': cap_n, 'capv': 561 if get_month_cfg().get('hv_moq') else 549, 'cbp': cbp, 'cbk': ['Target', 'MTD CH', '% MTD', 'Suất MTD', 'Chỉ Tiêu DS', 'TH DS', '% DS'], 'kh': kh, 'nv': sorted(nvs.values(), key=lambda e: e['n']),
           'br_cat': br_cat, 'pen_cat': pen_cat, 'pen_br': pen_br, 'qa': qa, 'odm': odl, 'odp': odp,
           'asof': report_date.strftime('%d/%m/%Y') if hasattr(report_date, 'strftime') else ''}
 
@@ -26247,7 +26583,10 @@ def render_hv_recap(df_brand, filter_nv=None):
     agg = {'pl': (c_pl, 'first'), 'md': (c_md, 'max')}
     if c_pt:
       agg['pt'] = (c_pt, 'max')
-    _d = d.assign(**{c_md: pd.to_numeric(d[c_md], errors='coerce').fillna(0)})
+    # File gốc: Mức đạt 1/2/3, điểm (100 điểm = 1đ); app đã tính lại: 'Mức 1/2/3', cột điểm đã quy ra đồng
+    da_tinh = d[c_md].astype(str).str.contains('Mức', na=False).any() or (
+        bool(hv_brand_cfg()) and d[c_pl].map(is_mbs_t11_member).any())
+    _d = d.assign(**{c_md: pd.to_numeric(d[c_md].astype(str).str.extract(r'(\d+)')[0], errors='coerce').fillna(0)})
     if c_pt:
       _d[c_pt] = pd.to_numeric(_d[c_pt], errors='coerce').fillna(0)
     kh = _d.groupby(c_ma).agg(**agg)
@@ -26261,7 +26600,7 @@ def render_hv_recap(df_brand, filter_nv=None):
         n = len(g)
         m1, m2, m3 = (int((g['md'] == i).sum()) for i in (1, 2, 3))
         dat = m1 + m2 + m3
-        tien = float(g['pt'].sum()) / 100 if 'pt' in g.columns else 0.0
+        tien = float(g['pt'].sum()) / (1 if da_tinh else 100) if 'pt' in g.columns else 0.0
         res = (f'KH đạt {dat}/{format_number_vn(n)} (Mức 1: {m1} · Mức 2: {m2} · Mức 3: {m3}) → '
                f'thưởng dự kiến {format_number_vn(tien)}đ')
         head += f' · Đạt {dat}/{format_number_vn(n)} KH · {format_number_vn(tien)}đ'
@@ -26272,7 +26611,7 @@ def render_hv_recap(df_brand, filter_nv=None):
       )
       html = (f'<div style="{sty}">🎯 Điều kiện: {tieu_chi}</div>'
               f'<div style="{sty}">💰 Mức thưởng: {rc.get("muc", "")}</div>'
-              + (f'<div style="{sty}">📊 Thực đạt (theo file Data_Brand): {res}</div>' if res else ''))
+              + (f'<div style="{sty}">📊 Thực đạt: {res}</div>' if res else ''))
       html += f'<div style="color:#718096;font-style:italic;font-size:12px;margin:2px 0 6px;">Đối tượng: {doi_tuong}</div>'
       st.markdown(html, unsafe_allow_html=True)
     if rc.get('note'):
@@ -26281,6 +26620,13 @@ def render_hv_recap(df_brand, filter_nv=None):
                   unsafe_allow_html=True)
     if get_month_cfg().get('hv_cap'):
       _cp, _old = _hv_cap_file_path()
+      if get_month_cfg().get('hv_moq'):
+        st.markdown('<div style="color:#c05621;font-style:italic;font-size:12px;margin:4px 0;">'
+                    f'🔒 Điểm thưởng app tính đã chặn hạn mức tính thưởng từng SP theo CV 561 ({len(HV_MOQ)} SP trong Danh mục MOQ). '
+                    + ('CT từng SP: 13 SP lấy từ file trần tháng này, ' if _cp and not _old else 'CT từng SP: ')
+                    + 'các SP còn lại app ước tính từ DS bình quân T6–T9 × hệ số chia CT Wincare (chưa có file CT '
+                    'theo KH của Cty) → điểm là số dự kiến.</div>', unsafe_allow_html=True)
+        return
       _src = ('⚠️ chưa có file trần → trần = 1 MOQ/SP' if not _cp else
               (f'⚠️ tạm dùng file trần {os.path.basename(os.path.dirname(_cp))} (chưa có file tháng này)' if _old
                else 'file trần tháng này'))
@@ -28533,10 +28879,12 @@ if _nav == '📊 BÁO CÁO KPI':
               ' &nbsp;|&nbsp; Mức 1 (≥95% CT, 1,2%): <b>' + str(int(_lv.get('Mức 1', 0))) + '</b> KH'
               ' &nbsp;|&nbsp; Mức 2 (≥100% CT, 1,5%): <b>' + str(int(_lv.get('Mức 2', 0))) + '</b> KH'
               ' &nbsp;|&nbsp; Mức 3 (≥105% CT, 2%): <b>' + str(int(_lv.get('Mức 3', 0))) + '</b> KH'
-              '<br><span style="font-size:11.5px;color:#2f855a;">Điểm thưởng = % thưởng × Actual (DS thực đạt'
-              + (f' của CH). VIP: tổng DS 4 nhãn ({", ".join(hv_brand_names())}) ≥ 500.000 | '
+              '<br><span style="font-size:11.5px;color:#2f855a;">Điểm thưởng (quy ra đồng) = % thưởng × '
+              + ('DS được tính thưởng (từng SP không vượt hạn mức theo CV 561' if get_month_cfg().get('hv_moq')
+                 else 'Actual (DS thực đạt của CH')
+              + (f'). VIP: tổng DS 4 nhãn ({", ".join(hv_brand_names())}) ≥ 500.000 | '
                  'VIP Đại sứ: đủ 4 nhãn, mỗi nhãn ≥ 150.000.</span></div>' if hv_brand_cfg() else
-              ' của CH). VIP: tổng DS 4 nhãn (Nam Ngư gồm cả Đệ Nhị &amp; Siêu Tiết Kiệm, Chinsu, Kokomi,'
+              '). VIP: tổng DS 4 nhãn (Nam Ngư gồm cả Đệ Nhị &amp; Siêu Tiết Kiệm, Chinsu, Kokomi,'
               ' Chanté) ≥ 500.000 | VIP Đại sứ: đủ 4 nhãn, mỗi nhãn ≥ 150.000.</span></div>'),
               unsafe_allow_html=True,
           )
