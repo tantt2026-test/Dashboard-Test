@@ -1,5 +1,6 @@
 """Vẽ báo cáo (items của report_doc.convert — cùng dữ liệu app Mac/APK dùng) ra ảnh PNG bằng Chrome headless."""
 import html
+import io
 import json
 import os
 import re
@@ -13,6 +14,8 @@ MAX_PAGES = 3
 MAX_ROWS = 40     # bảng dài hơn (chi tiết đơn hàng…) chỉ hiện đầu bảng + dòng tổng
 HEAD_ROWS = 15
 SCALE = 2
+RONG = 2560       # ảnh 2K: bề ngang tối thiểu (px)
+NANG = 680_000    # byte. Zalo bóp nhỏ + làm nhoè ảnh nặng (1,5MB bị mờ; 690KB còn nguyên nét), không phụ thuộc số px
 
 CSS = """
 *{box-sizing:border-box}html,body{margin:0;background:#fff}
@@ -131,6 +134,23 @@ def _measure(tmp, f):
     return json.loads(html.unescape(m.group(1)))
 
 
+def nhe(png):
+    """Giảm dung lượng (gom về ≤256 màu), giữ nguyên số px, để Zalo không bóp mờ ảnh."""
+    try:
+        from PIL import Image
+    except ImportError:
+        return  # thiếu Pillow: vẫn gửi ảnh gốc
+    im = Image.open(png).convert('RGB')
+    for mau, co in ((256, 1), (128, 1), (64, 1), (64, .85), (64, .7), (64, .55)):
+        a = im if co == 1 else im.resize((int(im.width * co), int(im.height * co)), Image.LANCZOS)
+        b = io.BytesIO()
+        a.quantize(mau, method=Image.Quantize.MEDIANCUT, dither=Image.Dither.NONE).save(b, 'PNG', optimize=True)
+        if b.tell() <= NANG:
+            break
+    with open(png, 'wb') as f:
+        f.write(b.getvalue())
+
+
 def shoot(docs, out_dir):
     """Chụp từng trang HTML (có #w, .b và MEASURE) vừa khít nội dung → [đường dẫn PNG]."""
     out = []
@@ -141,10 +161,12 @@ def shoot(docs, out_dir):
                 h.write(doc)
             d = _measure(tmp, f)
             png = os.path.join(out_dir, f'{i + 1}.png')
-            _chrome(tmp, f'--window-size={max(d["w"], 500)},{sum(d["h"]) + 40}', f'--force-device-scale-factor={SCALE}',
+            w = max(d['w'], 500)
+            _chrome(tmp, f'--window-size={w},{sum(d["h"]) + 40}', f'--force-device-scale-factor={max(SCALE, RONG / w):.4f}',
                     f'--screenshot={png}', 'file://' + f)
             if not os.path.exists(png):
                 raise RuntimeError('Chrome không chụp được ảnh báo cáo')
+            nhe(png)
             out.append(png)
     return out
 

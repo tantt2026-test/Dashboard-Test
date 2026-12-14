@@ -492,14 +492,17 @@ def try_pair(uid, text):
     return False
 
 
+LICH_CHUAN = [{'time': t, 'days': [0, 1, 2, 3, 4, 5], 'items': [b]} for t, b in (('08:30', 'bộ sáng'), ('13:45', 'bộ trưa'), ('18:00', 'bộ chiều'))]
+
+
 def group_cmd(z, uid, gid, text):
     """Bật / tắt nhóm (người dùng đã ghép mới gọi được). → True nếu đã xử lý xong tin này."""
     q, groups, sch = query.norm(text), _load(GROUPS, []), _load(SCHED, [])
     if q in ('bat nhom', 'bat group', 'mo nhom'):
         if gid not in groups:
             _save(GROUPS, groups + [gid])
-        if not any(s['chat'] == gid for s in sch):  # chép lịch đang cài ở chat riêng sang nhóm
-            for s in [s for s in sch if s['chat'] == uid]:
+        if not any(s['chat'] == gid for s in sch):  # chép lịch ở chat riêng sang nhóm; chat riêng không cài lịch → 3 khung giờ chuẩn
+            for s in [s for s in sch if s['chat'] == uid] or LICH_CHUAN:
                 schedule.add(sch, gid, [s['time']], s['days'], s['items'], dt.datetime.now())[0]['names'] = s.get('names') or s['items']
             _save(SCHED, sch)
         mine = [s for s in sch if s['chat'] == gid]
