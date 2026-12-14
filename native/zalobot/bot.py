@@ -268,11 +268,14 @@ def send_mau(z, data, chat, kinds, mode, warn=''):
     c, ok = mau.Ctx(data, plan, day, today, warn), True
     for k in kinds:
         z.typing(chat)
+        c.nx = ''
         tmp = tempfile.mkdtemp(prefix='kpibot')
         try:
             pages = render.shoot(mau.MAKE[k](c), tmp)
             for i, p in enumerate(pages):
                 cap = f'{mau.KINDS[k]} • {"tuyến " + format(today, "%d/%m") if k == "HV" else "ngày " + format(c.d, "%d/%m")}' + (f' • {i + 1}/{len(pages)}' if len(pages) > 1 else '')
+                if i == 0 and c.nx:
+                    cap += '\n\n' + c.nx
                 if not z.photo(chat, p, cap) and not z.photo(chat, p, cap):
                     ok = False
                     z.text(chat, f'Ảnh {mau.KINDS[k]} gửi bị lỗi bro.')
