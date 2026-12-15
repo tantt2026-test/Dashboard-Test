@@ -375,6 +375,7 @@ def gui_anh(z, chat, title, sub, items, cap0, most=render.MAX_PAGES):
         shutil.rmtree(tmp, ignore_errors=True)
 
 
+NANG = ('PERFORMANCE', 'WEEKLY_PREVIEW')  # cả team: 7 phút / 2 phút trên F-51C (đo 15/12/2026)
 CHI_BANG = {'MUC_TIEU_NGAY': 'CHI TIẾT THEO NV'}  # Tân chốt 15/12/2026: Mục tiêu ngày chỉ gửi bảng số theo NV, bỏ thẻ / chữ giải thích / logic
 
 
@@ -413,7 +414,12 @@ def the_mtn(z, data, chat, plan, rep, d, nv):
 def send_report(z, data, chat, plan, rep, d, nv):
     if rep['code'] == 'MUC_TIEU_NGAY' and nv:
         return the_mtn(z, data, chat, plan, rep, d, nv)
-    items = chi_bang(rep, data.report(plan, rep, d, nv))
+    items = None
+    if rep['code'] in NANG and not nv:  # App.py tính mấy phút trên điện thoại → lấy bản GitHub đã tính từ đúng data này
+        items = data.tim().doc(plan, rep['code'], d, tu_tinh=False)
+        if not items:
+            z.text(chat, 'Dạ báo cáo này em phải tính lại từ data mới, mất vài phút. Anh chờ em xíu, xong em gửi Anh liền nha.')
+    items = chi_bang(rep, items or data.report(plan, rep, d, nv))
     dd = f'{d[8:]}/{d[5:7]}/{d[:4]}'
     sub = f"Ngày {dd} • {nv or 'Cả team'} • Data lúc {data.when()}" + (' • CHƯA LẤY ĐƯỢC DATA MỚI (mất mạng)' if data.stale else '')
     return gui_anh(z, chat, rep['name'], sub, items, f"{rep['name']}\n{sub}")

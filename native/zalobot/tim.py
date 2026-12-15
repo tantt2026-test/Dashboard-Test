@@ -19,7 +19,7 @@ import xep
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 BIN = os.path.join(HERE, 'tim', f"tim-{platform.system().lower()}-{'arm64' if platform.machine() in ('arm64', 'aarch64') else platform.machine()}")
-REPORTS = 'https://raw.githubusercontent.com/tantt2026-test/Dashboard-Test/reports/'
+REPORTS = 'https://raw.githubusercontent.com/tantt2026-test/Dashboard-Test/'  # + mã commit của nhánh reports
 TAB = '🔍 TÌM KIẾM'
 KHONG_HIEU = 'Dạ em chưa hiểu'  # Tân chốt 14/12/2026
 NANG = ('TAB_MCP', 'TAB_SEARCH')  # quá nặng, không dò nội dung
@@ -39,10 +39,11 @@ class Tim:
         self.home, self.file, self.asof = home, None, ''
         self.ngay = None     # (commit, ngày) của tim-ngay.json
         self.co = {}         # (tháng, ngày) → (commit, asof): data tìm kiếm đã tính
+        self.rep = 'reports'  # commit nhánh reports đang dùng: ghim theo mã → sổ ghi và số luôn cùng 1 bản (tên nhánh bị mạng lưu tạm vài phút)
         self.pub = (None, False)  # (commit, bản xuất có cùng data không)
 
     def _get(self, path, timeout=25):
-        with urllib.request.urlopen(REPORTS + path, timeout=timeout, context=self.ctx) as r:
+        with urllib.request.urlopen(f'{REPORTS}{self.rep}/{path}', timeout=timeout, context=self.ctx) as r:
             return json.loads(r.read())
 
     def _pub_ok(self):
@@ -51,6 +52,7 @@ class Tim:
         if self.pub[0] != head or not self.pub[1]:
             ok = False
             try:
+                self.rep = self.data.git('ls-remote', 'origin', 'refs/heads/reports').split()[0]
                 src = self._get('manifest.json')['source_commit']
                 ok = not self.data.git('diff', '--name-only', src, head, '--', 'data', 'App.py')
             except Exception as e:  # noqa: BLE001  mất mạng / commit quá cũ → tự tính
