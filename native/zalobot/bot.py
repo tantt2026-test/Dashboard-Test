@@ -47,7 +47,7 @@ import xep  # noqa: E402
 
 
 def log(*a):
-    print(dt.datetime.now().isoformat(' ', 'seconds'), *a, flush=True)
+    print(dt.datetime.now().isoformat(' ', 'seconds'), *a, file=sys.__stdout__, flush=True)  # __stdout__: lúc App.py đang tính, stdout bị chuyển hướng
 
 
 def _load(p, default):
@@ -418,6 +418,8 @@ def send_report(z, data, chat, plan, rep, d, nv):
     items = None
     if rep['code'] in NANG and not nv:  # App.py tính mấy phút trên điện thoại → lấy bản GitHub đã tính từ đúng data này
         items = data.tim().doc(plan, rep['code'], d, tu_tinh=False)
+        if not items and getattr(z, 'nhanh', False):
+            raise ValueError('báo cáo này đang tính lại, mất nhiều phút. Dùng kpi_luong (KPI từng NV), hoặc tra "hiệu suất của <tên NV> hôm nay", "viếng thăm hôm nay"')
         if not items:
             z.text(chat, 'Dạ báo cáo này em phải tính lại từ data mới, mất vài phút. Anh chờ em xíu, xong em gửi Anh liền nha.')
     items = chi_bang(rep, items or data.report(plan, rep, d, nv))
@@ -575,12 +577,15 @@ NHO = {}  # chat → {'q': câu hỏi trước, 'hieu': em đã hiểu là gì, 
 
 def tra_loi(z, data, chat, text):
     """Trả lời tin Anh hỏi trực tiếp: như người nói chuyện, nhớ câu trước, xin lỗi khi gửi sai."""
-    now, cu = time.time(), NHO.get(chat) or {}
-    if ai.san_sang(HOME) and not sched_la_lenh(text) and not tach_hd(text)[1] and not nghe.tim_kh(text) and query.norm(text) not in ('menu', 'help', 'start', '/start', 'danh sach'):
+    now, cu, ai_hong = time.time(), NHO.get(chat) or {}, False
+    if ai.san_sang(HOME) and not sched_la_lenh(text) and query.norm(text) not in ('menu', 'help', 'start', '/start', 'danh sach'):  # Tân chốt 15/12/2026: mọi câu hỏi đều do Claude trả lời, trừ lệnh lịch và menu
         try:
-            if ai.tra_loi(sys.modules[__name__], z, data, chat, text):
+            hoi, hd = tach_hd(text)
+            if ai.tra_loi(sys.modules[__name__], HD(z) if hd else z, data, chat, hoi):
                 return
+            ai_hong = True
         except Exception:  # noqa: BLE001  AI trục trặc → trả lời theo cách cũ
+            ai_hong = True
             log('ai: lỗi\n' + traceback.format_exc()[-1200:])
     if now - cu.get('luc', 0) > 1800:
         cu = {}
@@ -606,7 +611,9 @@ def tra_loi(z, data, chat, text):
         except Exception as e:  # noqa: BLE001  không nối được thì hiểu như câu mới
             log('nối câu', type(e).__name__, str(e)[:150])
     em = loi.Em(z, chao)
-    answer(em, data, chat, text)
+    em.ai_hong = ai_hong
+    with ai.KHOA:  # lượt tra AI bị quá giờ còn chạy dở thì chờ nó xong
+        answer(em, data, chat, text)
     if em.kq != 'chua':
         NHO[chat] = {'q': text, 'hieu': em.hieu, 'luc': now}
 
@@ -841,7 +848,8 @@ def main():
     log('bot chạy')
     while True:
         try:
-            run_due(z, data)
+            with ai.KHOA:
+                run_due(z, data)
             if data.restart:
                 log('code mới → khởi động lại')
                 return
@@ -857,9 +865,10 @@ def main():
             continue
         if not r.get('ok'):
             if r.get('error_code') == 408 and sec >= 30 and time.time() - data.checked > 600:  # rảnh, chưa tới giờ gửi → lấy data mới
-                data.refresh()
-                if not data.restart:
-                    san_sang(data)
+                with ai.KHOA:
+                    data.refresh()
+                    if not data.restart:
+                        san_sang(data)
             if r.get('error_code') != 408:  # 408: hết 30s không có tin
                 log('getUpdates', r.get('error_code'), str(r.get('description'))[:150])
                 time.sleep(10)

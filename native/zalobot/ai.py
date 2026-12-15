@@ -1,6 +1,6 @@
 """Bộ não AI của bot (Tân chốt 15/12/2026): Claude hiểu câu hỏi, nhớ mạch chuyện, viết câu trả lời. Số liệu và ảnh vẫn do code bot tính.
 
-Chạy `claude -p` (Claude Code, gói của Tân) và chỉ cho dùng 3 công cụ của bot (tra_so, tinh, gui_anh) qua MCP nội bộ 127.0.0.1.
+Chạy `claude -p` (Claude Code, gói của Tân) và chỉ cho dùng các công cụ của bot (tra_so, kpi_luong, tinh, gui_anh) qua MCP nội bộ 127.0.0.1.
 Con số trong câu trả lời phải có trong kết quả tra; không thì bắt viết lại, vẫn sai thì dùng lời bot cũ.
 Mã / tên KH được thay bằng KH#1… trước khi gửi ra ngoài. Lỗi, hết lượt, mất mạng → trả False, bot trả lời theo cách cũ.
 Tắt: touch <KPI_BOT_HOME>/ai.off"""
@@ -20,13 +20,15 @@ import threading
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
+import luong
+import nghe
 import query
 import render
 
 CLAUDE = os.environ.get('KPI_CLAUDE') or os.path.expanduser('~/.local/bin/claude')
 MA = os.path.expanduser('~/.kpi_claude_token')
 MODEL, NHE, SUC = os.environ.get('KPI_AI_MODEL', 'opus'), 'sonnet', os.environ.get('KPI_AI_EFFORT', 'low')
-CHO, DAI, NHO_MAX = 150, 14000, 8  # giây chờ 1 lượt; ký tự tối đa 1 kết quả tra; số lượt chuyện nhớ lại
+CHO, DAI, NHO_MAX = int(os.environ.get('KPI_AI_CHO', 240)), 14000, 8  # giây chờ 1 lượt; ký tự tối đa 1 kết quả tra; số lượt chuyện nhớ lại
 THU = ['Thứ 2', 'Thứ 3', 'Thứ 4', 'Thứ 5', 'Thứ 6', 'Thứ 7', 'Chủ nhật']
 nghi_toi = 0  # hết lượt / lỗi đăng nhập → nghỉ gọi AI tới giờ này
 KHO = {}  # (data, ngày, câu tra) → (giờ, chữ, ảnh): tra lại cùng câu khỏi tính lại
@@ -45,6 +47,7 @@ CÁCH NÓI
 SỐ LIỆU (quan trọng nhất)
 - Mọi con số về bán hàng phải lấy từ công cụ tra_so trong lượt này hoặc trong đoạn chuyện trước. Tuyệt đối không đoán, không nhớ mang máng, không làm tròn khác đi. Chép số đúng như kết quả (kể cả dấu phẩy thập phân).
 - Cần cộng, trừ, chia, tính phần trăm: gọi công cụ tinh, không tự nhẩm.
+- Báo cáo không ghi ngày thì App tính tới hôm qua. Hôm nay đã có data thì thêm "hôm nay" vào câu tra để lấy số mới nhất.
 - Kết quả tra ghi số của ngày nào thì nói đúng ngày đó. "nay / hôm nay" là riêng ngày hôm nay; chưa có đơn thì nói chưa có số, không lấy hôm qua thế vào.
 - Gọi nhân viên là "bạn" hoặc tên, không gọi nhân viên là Anh hay Chị.
 - Nêu nhiều người thì xếp % thấp đến cao, trừ khi Anh hỏi ai cao nhất.
@@ -56,6 +59,10 @@ SỐ LIỆU (quan trọng nhất)
 - Gọi gui_anh xong rồi mới viết câu trả lời. Anh CHỈ nhận được tin cuối cùng, nên tin đó phải có đủ câu trả lời (tên, con số Anh hỏi), không viết kiểu "như em đã nói ở trên".
 
 HIỂU NGHIỆP VỤ
+- "KPI" (không nói gì thêm) = 8 chỉ số TÍNH LƯƠNG THƯỞNG: Doanh số, PC BT, LPPC, ASO ALL, Trận Xanh, Trận Vàng, PC ON, LPPC Meat. KHÔNG phải % theo ngành hàng (Seasoning, Coffee, Beer…) ở báo cáo Performance; chỉ nói ngành hàng khi Anh hỏi ngành hàng.
+- "Cần cải thiện / yếu / đang gap / cần đẩy KPI nào" = KPI dưới timegone hoặc thấp hơn team. Gọi kpi_luong, dùng đúng nhãn [CẦN CẢI THIỆN] trong kết quả, đừng tự chấm. Mỗi bạn nêu 2 đến 3 KPI đáng ưu tiên nhất kèm % đạt, lệch bao nhiêu điểm, còn thiếu bao nhiêu hoặc cần mỗi ngày bao nhiêu. Anh hỏi cả danh sách thì phải đủ mọi bạn, mỗi bạn 1 đến 2 dòng, và gửi ảnh bảng.
+- Muốn có lương phải đạt mốc cuối tháng ở dòng MỨC LƯƠNG KPI; có thể chỉ ra KPI nào còn kịp lấy mốc.
+- Timegone (tiến độ) dùng đúng số ở đầu tin nhắn, vì đó là tiến độ tới ngày có data mới nhất.
 - MTN = mục tiêu ngày, CTN = chỉ tiêu ngày, CTT = chỉ tiêu tháng, THCD = thực hiện cộng dồn tháng, THN = thực hiện ngày, PSDS = phát sinh doanh số, HV = hội viên MBS.
 - PC = số đơn hàng (OFF / ON là kênh); ASO = số khách có mua (độ phủ); LPPC = số dòng hàng trung bình mỗi đơn; Trận Xanh / Trận Vàng = ASO Focus; VT = viếng thăm tuyến.
 - KPI "trừ ngành Tea" là trừ Trà Phúc Long; Trà Búp Non Tea 365 vẫn tính bình thường.
@@ -71,11 +78,15 @@ CU = """Tra số liệu KPI. `cau` là MỘT câu tiếng Việt ngắn, có d�
 • % chỉ tiêu: "% đạt chỉ tiêu theo NV tháng này"
 • Đơn, khách: "số đơn theo NV hôm nay", "số KH mua Nam Ngư theo NV tháng này", "KH nào chưa mua nước mắm của Huỳnh Tấn Lý", "KH rớt tháng này của Mai Thị Linh", "NV nào chưa bán Wake up 247 hôm nay"
 • Trưng bày: "trưng bày theo NV", "KH chưa chụp trưng bày của Cao Kỳ"
+• Tìm khách: "KH#1" (đúng nguyên thẻ, hệ thống tự đổi thành tên Anh gõ)
 • Trang 1 NV: "<tên NV>" hoặc "<tên NV> <ngày>"; khách: "KH#3"
 So sánh vài NV với nhau: tra bảng cả team (vd "mục tiêu ngày cả team", "% đạt chỉ tiêu theo NV tháng này"), nhanh hơn nhiều so với mở trang từng NV.
 Trả về mã kết quả (K1, K2…) và bảng số. Một câu chỉ hỏi một thứ; cần nhiều thứ thì gọi nhiều lần."""
 TOOLS = [
     {'name': 'tra_so', 'description': CU, 'inputSchema': {'type': 'object', 'properties': {'cau': {'type': 'string'}}, 'required': ['cau'], 'additionalProperties': False}},
+    {'name': 'kpi_luong', 'description': 'Chấm 8 KPI tính lương thưởng (Doanh số, PC BT, LPPC, ASO ALL, Trận Xanh, Trận Vàng, PC ON, LPPC Meat) lũy kế tháng của từng NV: % đạt, lệch so với timegone, lệch so với team, còn thiếu, '
+     'cần mỗi ngày, mức lương. Dùng khi Anh hỏi KPI, lương thưởng, ai cần cải thiện gì, ai yếu KPI nào, đánh giá hoặc xếp hạng nhân viên. nv: họ tên đầy đủ các bạn cần xem; bỏ trống = cả team.',
+     'inputSchema': {'type': 'object', 'properties': {'nv': {'type': 'array', 'items': {'type': 'string'}}}, 'additionalProperties': False}},
     {'name': 'tinh', 'description': 'Tính toán chính xác. bieu_thuc chỉ gồm số (dấu chấm thập phân, không dấu phân nghìn), + - * / và ngoặc. Vd "(86/256)*100".',
      'inputSchema': {'type': 'object', 'properties': {'bieu_thuc': {'type': 'string'}}, 'required': ['bieu_thuc'], 'additionalProperties': False}},
     {'name': 'gui_anh', 'description': 'Gửi ảnh bảng số của một kết quả đã tra cho Anh, kèm câu trả lời. ma: mã kết quả, vd "K1".',
@@ -122,7 +133,7 @@ class _Doc(html.parser.HTMLParser):
             self.out.append(s)
 
 
-def doc_html(h, che=lambda o: o):
+def doc_html(h, che=lambda d: d, che_chu=lambda s: s):
     p = _Doc()
     p.feed(h)
     ra, an = [], set()
@@ -130,9 +141,9 @@ def doc_html(h, che=lambda o: o):
         if isinstance(x, tuple):
             if any(re.search(r'địa chỉ|điện thoại|sđt|^tel', o, re.I) for o in x[1]):
                 an = {i for i, o in enumerate(x[1]) if re.search(r'địa chỉ|điện thoại|sđt|^tel', o, re.I)}
-            ra.append('\n' + ' | '.join(che(o) for i, o in enumerate(x[1]) if i not in an))
+            ra.append('\n' + ' | '.join(che([o for i, o in enumerate(x[1]) if i not in an])))
         else:
-            ra.append(x)
+            ra.append(che_chu(x) if len(x) > 3 else x)
     return re.sub(r'\n\s*\n+', '\n', re.sub(r'[ \t]+', ' ', ''.join(ra))).strip()
 
 
@@ -156,6 +167,29 @@ def tinh(s):
 
 
 # ---------- kiểm số ----------
+_TL = threading.local()  # .anh: danh sách đang gom của luồng tra số; luồng chính không có → dựng ảnh thật
+KHOA = threading.RLock()  # App.py chỉ chạy 1 việc một lúc, kể cả lượt tra cũ bị quá giờ còn chạy dở
+
+
+def _gan():
+    """Gắn 1 lần: luồng nào đang gom thì chỉ ghi lại nội dung ảnh, luồng khác vẫn dựng ảnh thật."""
+    that_shoot, that_render = render.shoot, render.render
+
+    def shoot(docs, out):
+        if getattr(_TL, 'anh', None) is None:
+            return that_shoot(docs, out)
+        _TL.anh.append(('shoot', docs))
+        return ['x'] * len(docs)
+
+    def ve(title, sub, items, out, most=render.MAX_PAGES):
+        if getattr(_TL, 'anh', None) is None:
+            return that_render(title, sub, items, out, most)
+        _TL.anh.append(('render', (title, sub, items, most)))
+        return ['x']
+    render.shoot, render.render = shoot, ve
+
+
+_gan()
 _SO = re.compile(r'(?<![\w#/.,])[-+]?\d+(?:[.,]\d+)*(?![\w/])')
 
 
@@ -169,6 +203,15 @@ def _gia(s):
     return ra
 
 
+def _khop(a, b):
+    """Số a trong câu trả lời là số gốc b: đúng, làm tròn, hoặc đổi đơn vị (6.440.000đ → 6.440 nghìn / 6,44 triệu)."""
+    for k in (1, 1e3, 1e6) if a >= 100 or a != int(a) else (1,):
+        x = b / k
+        if abs(a - x) < 1e-9 or a == int(x) or any(abs(a - round(x, n)) < 1e-9 for n in (0, 1, 2)):
+            return True
+    return False
+
+
 def so_la(loi_ra, nguon):
     """Các con số trong câu trả lời không thấy ở nguồn (bỏ qua số đếm nhỏ, ngày tháng)."""
     co = set()
@@ -179,7 +222,7 @@ def so_la(loi_ra, nguon):
         g = _gia(m[0])
         if not g or ',' not in m[0] and '.' not in m[0] and max(g) <= 15 and loi_ra[m.end():m.end() + 1] != '%':
             continue
-        if not any(abs(a - b) < 1e-9 or abs(a - round(b, 1)) < 1e-9 or abs(a - round(b)) < 1e-9 or a == int(b) for a in g for b in co):
+        if not any(_khop(a, b) for a in g for b in co):
             ra.append(m[0])
     return ra
 
@@ -188,6 +231,7 @@ def so_la(loi_ra, nguon):
 class _Gom:
     """Thay Zalo khi tra số: giữ lại chữ và chú thích, không gửi gì."""
     name = ''
+    nhanh = True  # báo cáo tính mất mấy phút → báo lỗi ngay để AI đổi cách tra
 
     def __init__(self):
         self.chu = []
@@ -209,7 +253,7 @@ class _Gom:
 class Luot:
     def __init__(self, bot, z, data, chat, hoi):
         self.bot, self.z, self.data, self.chat, self.hoi = bot, z, data, chat, hoi
-        self.khoa = threading.Lock()
+        self.het = False
         self.kq, self.anh, self.nguon, self.the, self.nguoc = {}, [], [], {}, {}
         mk = f'Thang{dt.date.today().month:02d}'
         self.plan = data.plan(mk if mk in data.months() else data.months()[-1])
@@ -230,22 +274,29 @@ class Luot:
             self.nguoc[self.the[ma]] = ma
         return self.the[ma]
 
-    def che_o(self, o):
-        """1 ô bảng."""
-        if o in self.kh:
-            return self._the(o)
-        ma = self.ten.get(query.norm(o)) if len(o) > 3 and not o[:1].isdigit() else None
-        return self._the(ma) if ma and query.norm(o) not in self.nv() else o
+    def che_o(self, dong):
+        """1 dòng bảng: chỉ che tên khi cùng dòng có đúng mã khách đó (có khách tên 'Coffee', 'Bích Trâm' trùng tên ngành hàng, NV)."""
+        ma = {o for o in dong if o in self.kh and len(o) >= 4}
+        ten = {query.norm(self.kh[m]): m for m in ma if self.kh[m]}
+        return [self._the(o) if o in ma else self._the(ten[query.norm(o)]) if o and query.norm(o) in ten else o for o in dong]
 
     def nv(self):
         return {' '.join(w[i:]) for w in (query.norm(n).split() for n in self.plan['nv']) for i in range(len(w))}  # cả tên gọi tắt: 'Bích Trâm' là NV, không phải KH trùng tên
 
     def che(self, s):
         """Câu chữ: mã KH, rồi tên các KH đó, rồi tên KH dài (từ 3 chữ) có trong câu."""
-        s = re.sub(r'\b\d{4,10}\b', lambda m: self._the(m[0]) if m[0] in self.kh else m[0], s)
+        s = re.sub(r'(?<![\d.,/])\d{5,10}(?![\d/]|[.,]\d)|(?i:(?<=kh )|(?<=mã )|(?<=khách )|(?<=kh: ))\d{4}(?![\d/.,])', lambda m: self._the(m[0]) if m[0] in self.kh else m[0], s)  # mã 4 số chỉ nhận khi đi sau 'KH' ('2026' không phải mã)
         for ma, the in list(self.the.items()):
-            if self.kh.get(ma):
+            if len((self.kh.get(ma) or '').split()) > 1:  # tên 1 chữ ('Coffee') dễ trùng tên ngành hàng
                 s = re.sub(re.escape(self.kh[ma]), the, s, flags=re.I)
+        m = re.match(r'(?i)((?:(?:em|cho|anh|xem|tìm|tim|check)\s+)*(?:kh|khách hàng|khách|khach|cửa hàng|ch)\s+(?:tên |ten )?)(.+)$', s)
+        if m and 'KH#' not in s and nghe.tim_kh(m[0][len(m[0]) - len(m[0].lstrip()):] if nghe.la_kh(s) else 'kh ' + m[2]):  # 'kh Cô Em': tên gõ ngắn cũng che, công cụ tra tự đổi lại
+            tho = m[2].strip(' ?.!')
+            ma = self.ten.get(query.norm(tho))
+            if not ma:
+                ma = 'kh ' + tho
+                self.kh.setdefault(ma, tho)
+            return m[1] + self._the(ma)
         w = s.split()
         for k in range(min(8, len(w)), 2, -1):
             i = 0
@@ -260,8 +311,12 @@ class Luot:
     def mo(self, s, ma_thoi=False):
         def f(m):
             ma = self.nguoc.get(m[0])
-            return m[0] if not ma else ma if ma_thoi else f'{self.kh.get(ma) or "KH"} ({ma})'
-        return re.sub(r'KH#\d+', f, s)
+            if not ma:
+                return m[0]
+            if ma.startswith('kh '):
+                return ma if ma_thoi else self.kh[ma]
+            return ma if ma_thoi else f'{self.kh.get(ma) or "KH"} ({ma})'
+        return re.sub(r'KH#\d+', f, re.sub(r'(?i)\b(?:kh|khách) (?=KH#)', '', s) if not ma_thoi else s)
 
     # --- công cụ ---
     def tra_so(self, cau):
@@ -269,20 +324,12 @@ class Luot:
         k0 = (self.data.git('rev-parse', 'HEAD'), dt.date.today(), query.norm(cau))
         if k0 in KHO and time.time() - KHO[k0][0] < 1800:
             return self._viet(*KHO[k0][1:])
-        g, anh, goc = _Gom(), [], (render.shoot, render.render)
-
-        def shoot(docs, out):
-            anh.append(('shoot', docs))
-            return ['x'] * len(docs)
-
-        def ve(title, sub, items, out, most=render.MAX_PAGES):
-            anh.append(('render', (title, sub, items, most)))
-            return ['x']
-        render.shoot, render.render = shoot, ve
+        g, anh = _Gom(), []
+        _TL.anh = anh
         try:
             self.bot.answer(g, self.data, self.chat, cau)
         finally:
-            render.shoot, render.render = goc
+            _TL.anh = None
         for k in [k for k, v in KHO.items() if k[:2] != k0[:2] or time.time() - v[0] > 1800] + list(KHO)[:-40]:
             KHO.pop(k, None)
         KHO[k0] = (time.time(), g.chu, anh)
@@ -292,9 +339,10 @@ class Luot:
         bang = []
         for k, v in anh:
             for h in v if k == 'shoot' else [f'<div>{render._esc(v[0])}</div><div>{render._esc(v[1])}</div>' + '\n'.join(b for b in map(render.block, v[2]) if b)]:
-                bang.append(doc_html(h, self.che_o))
+                bang.append(doc_html(h, self.che_o, self.che))
         chu = '\n'.join(c for c in g_chu if not re.match(r'Trang \d', c))
-        ra = self.che(chu) + ('\n\n' + self.che('\n\n'.join(bang)) if bang else '')
+        ra = self.che(chu) + ('\n\n' + '\n\n'.join(bang) if bang else '')
+        ra = re.sub(r'(?:Địa chỉ|Điện thoại|SĐT)\s*:[^\n]*', '', ra)  # không gửi địa chỉ, số điện thoại khách ra ngoài
         ma = ''
         if anh:
             ma = next((m for m, v in self.kq.items() if v[0] is anh), f'K{len(self.kq) + 1}')  # tra lại cùng câu → cùng mã, không gửi trùng ảnh
@@ -304,10 +352,31 @@ class Luot:
         self.nguon.append(ra)
         return (f'[Mã {ma}]\n' if ma else '[Không có ảnh]\n') + ra
 
+    def kpi_luong(self, nv):
+        chon = []
+        for n in [nv] if isinstance(nv, str) else nv:
+            hit = query.find_nv(query.norm(n), self.plan['nv'])[1]
+            if len(hit) != 1:
+                raise ValueError(f'không rõ nhân viên "{n}"')
+            chon += hit
+        k0 = (self.data.git('rev-parse', 'HEAD'), dt.date.today(), '#luong')
+        if k0 not in KHO:
+            KHO[k0] = (time.time(), luong.tinh(self.data, self.plan), None)
+        k = KHO[k0][1]
+        ra, ma = luong.chu(k, chon), f'K{len(self.kq) + 1}'
+        tit = 'KPI LƯƠNG: AI CẦN CẢI THIỆN GÌ'
+        self.kq[ma] = ([('render', (tit, f"Lũy kế tới {k['ngay']:%d/%m/%Y} • {', '.join(chon) or 'Cả team'} • Data lúc {self.data.when()}", luong.items(k, chon), 2))], tit)
+        self.nguon.append(ra)
+        return f'[Mã {ma}]\n{ra}'
+
     def goi(self, ten, a):
-        with self.khoa:
+        if self.het:
+            raise ValueError('lượt này đã đóng')
+        with KHOA:
             if ten == 'tra_so':
                 return self.tra_so(a.get('cau') or '')
+            if ten == 'kpi_luong':
+                return self.kpi_luong(a.get('nv') or [])
             if ten == 'tinh':
                 v = tinh(str(a.get('bieu_thuc') or ''))
                 s = f'{v:.4f}'.rstrip('0').rstrip('.')
@@ -339,6 +408,11 @@ class Luot:
                         if not self.z.photo(self.chat, p, cap) and not self.z.photo(self.chat, p, cap):
                             self.z.text(self.chat, 'Dạ em xin lỗi Anh, ảnh gửi bị lỗi ạ.' if not dau else doan[0])
                         dau = False
+            except Exception as e:  # noqa: BLE001  ảnh hỏng thì Anh vẫn phải nhận được câu trả lời
+                self.bot.log('ai: ảnh lỗi', type(e).__name__, str(e)[:150])
+                if dau:
+                    self.z.text(self.chat, doan[0])
+                    dau = False
             finally:
                 shutil.rmtree(tmp, ignore_errors=True)
         for d in doan[1:]:
@@ -424,7 +498,7 @@ def _claude(de, he, url, model, log):
         with os.fdopen(os.open(f, os.O_WRONLY | os.O_CREAT, 0o600), 'w') as h:
             json.dump({'mcpServers': {'kpi': {'type': 'http', 'url': url}}}, h)
         cmd = [CLAUDE, '-p', '--output-format', 'json', '--model', model, '--effort', SUC, '--tools', '', '--strict-mcp-config', '--mcp-config', f,
-               '--allowedTools', 'mcp__kpi__tra_so,mcp__kpi__tinh,mcp__kpi__gui_anh', '--system-prompt', he, '--setting-sources', '', '--disable-slash-commands', '--no-session-persistence']
+               '--allowedTools', 'mcp__kpi__tra_so,mcp__kpi__kpi_luong,mcp__kpi__tinh,mcp__kpi__gui_anh', '--system-prompt', he, '--setting-sources', '', '--disable-slash-commands', '--no-session-persistence']
         try:
             r = subprocess.run(cmd, input=de, capture_output=True, text=True, timeout=CHO, cwd=d, env=_moi_truong())
         except subprocess.TimeoutExpired:
@@ -451,35 +525,51 @@ def _he(l):
             + '\n\nNHÃN / NHÓM SẢN PHẨM HAY GỌI\n' + ', '.join(sorted(l.data.tim().ten_sp(p))[:260]))
 
 
+def _timegone(l):
+    d = dt.date.fromisoformat(l.plan['data_max_date'])
+    ns = l.data.ns(l.plan, d)
+    tong, qua = ns['_working_days_in_month'](d.year, d.month), ns['_working_days_in_month'](d.year, d.month, as_of=d)
+    return f'Timegone tới {d:%d/%m}: {qua / tong * 100:.1f}% ({qua}/{tong} ngày bán).'.replace('.', ',', 1) if tong else ''
+
+
 def tra_loi(bot, z, data, chat, hoi):
     """→ True nếu AI đã trả lời; False → bot dùng cách cũ."""
     global nghi_toi
     z.typing(chat)
-    data.refresh()
-    t0, l = time.time(), Luot(bot, z, data, chat, hoi)
+    t0 = time.time()
+    with KHOA:
+        data.refresh()
+        l = Luot(bot, z, data, chat, hoi)
+        tg, sp, dong_bo = _timegone(l), ' '.join(data.tim().ten_sp(l.plan)), data.when()
+        he = _he(l)
     now, c = dt.datetime.now(), CHUYEN.get(chat) or {}
     ds = c.get('ds', []) if t0 - c.get('luc', 0) < 7200 else []
     for h, d, the in ds:  # thẻ KH# của các lượt trước vẫn phải đúng người
         for ma in the:
             l._the(ma)
     cu = ''.join(f'Anh: {l.che(h)}\nEm: {l.che(d)}\n\n' for h, d, _ in ds)
-    l.nguon.append(cu + hoi + LUAT + ' '.join(data.tim().ten_sp(l.plan)))
-    de = (f'Bây giờ là {now:%H:%M} {THU[now.weekday()]} ngày {now:%d/%m/%Y}. Data bán hàng mới nhất: ngày {dt.date.fromisoformat(l.plan["data_max_date"]):%d/%m/%Y}, đồng bộ lúc {data.when()}.\n\n'
+    l.nguon.append(tg + cu + hoi + LUAT + sp)
+    de = (f'Bây giờ là {now:%H:%M} {THU[now.weekday()]} ngày {now:%d/%m/%Y}. Data bán hàng mới nhất: ngày {dt.date.fromisoformat(l.plan["data_max_date"]):%d/%m/%Y}, đồng bộ lúc {dong_bo}. {tg}\n\n'
           + (f'ĐOẠN CHUYỆN TRƯỚC\n{cu}' if cu else '') + f'ANH VỪA NHẮN\n{l.che(hoi)}')
     s, url = _may_chu(l)
     xong = threading.Event()
 
     def dang_go():  # Zalo tự tắt 'đang soạn tin' sau vài giây → nhắc lại tới khi có câu trả lời
+        nhan = False
         while not xong.wait(6):
             z.typing(chat)
+            if not nhan and time.time() - t0 > 50:
+                nhan = z.text(chat, 'Dạ Anh chờ em xíu nha, câu này em đang tra thêm số cho chắc ạ.')
     threading.Thread(target=dang_go, daemon=True).start()
     try:
-        he, ra = _he(l), None
+        ra = None
         for model in dict.fromkeys((MODEL, NHE)):
             ra, err = _claude(de, he, url, model, bot.log)
-            if ra or err == 'quá giờ':
+            if ra:
                 break
-            bot.log('ai: lỗi', model, re.sub(r'sk-ant-\S+', '***', err or ''))
+            bot.log('ai: lỗi', f'{time.time() - t0:.0f}s', model, re.sub(r'sk-ant-\S+', '***', err or ''))
+            if err == 'quá giờ':
+                break
         if not ra:
             if err != 'quá giờ':  # hết lượt / mất đăng nhập → nghỉ một lúc, khỏi bắt Anh chờ vô ích mỗi câu
                 nghi_toi = time.time() + (1800 if re.search(r'limit|usage|credit', err or '', re.I) else 600)
@@ -497,13 +587,16 @@ def tra_loi(bot, z, data, chat, hoi):
                 bot.log('ai: vẫn có số lạ, bỏ', len(dong) - len(giu), 'dòng', la[:8])
                 if not giu or giu[0] != dong[0] or len(giu) < len(dong) / 2:
                     return False
-                ra = '\n'.join(giu)
+                giu = [x for i, x in enumerate(giu) if not (x.rstrip().endswith(':') and not ''.join(giu[i + 1:i + 2]).strip())]  # tiêu đề mất hết dòng bên dưới
+                ra = re.sub(r'\n{3,}', '\n\n', '\n'.join(giu))
         ra = l.mo(re.sub(r'\*\*|^#+ ', '', ra, flags=re.M)).strip()
-        l.gui(ra)
+        with KHOA:
+            l.gui(ra)
         CHUYEN[chat] = {'luc': time.time(), 'ds': [*ds, (hoi, ra, list(l.the))][-NHO_MAX:]}
         bot.log(f'ai: xong {time.time() - t0:.0f}s, tra {len(l.kq)}, ảnh {len(l.anh)}')
         return True
     finally:
+        l.het = True
         xong.set()
         s.shutdown()
         s.server_close()

@@ -338,4 +338,6 @@ class Em:
 
     def text(self, chat, s):
         self.kq = self.kq or ('hieu' if s.strip() != CHUA_HIEU else 'chua')
+        if s.strip() == CHUA_HIEU and getattr(self, 'ai_hong', False):  # không phải Anh nói khó hiểu: em đang trục trặc
+            return self.z.text(chat, 'Dạ em xin lỗi Anh, câu này em hiểu mà đường truyền của em đang trục trặc nên chưa tra kịp. Anh chờ em vài phút rồi nhắn lại giúp em nha.')
         return self.z.text(chat, chu(s))
