@@ -9,7 +9,11 @@ import time
 import traceback
 
 os.environ.setdefault('KPI_BOT_HOME', tempfile.mkdtemp(prefix='kiemthu'))
+import glob  # noqa: E402
 import sys  # noqa: E402
+if not os.environ.get('KPI_CHROME') and sys.platform == 'linux':  # như kpibot_keep.sh trên F-51C
+    os.environ['KPI_CHROME'] = sorted(glob.glob('/root/.cache/ms-playwright/chromium_headless_shell-*/chrome-headless-shell-linux-arm64/chrome-headless-shell'))[-1]
+    os.environ['KPI_CHROME_ARGS'] = '--no-sandbox --disable-dev-shm-usage'
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 import bot  # noqa: E402
 

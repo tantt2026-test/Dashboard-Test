@@ -9,8 +9,8 @@ _LUY_KE = re.compile(_W.format(r'tháng|thang|t\d{1,2}|mtd|lũy kế|luỹ kế|
                                r'|tới giờ|toi gio|đến giờ|den gio|bây giờ|bay gio|hiện tại|hien tai|hiện giờ|hien gio|mới nhất|moi nhat|lâu nay|xưa nay|năm nay'), re.I)
 _NGAY = [(0, r'(?:(?<!tiêu )(?<!tieu )(?:ngày|ngay) )?(?:hôm|hom|bữa|bua) nay|(?<!tiêu )ngày nay|(?<!tieu )ngay nay|(?:trong|trong cái) ngày|trong ngay|(?:sáng|sang|trưa|trua|chiều|chieu|tối|toi) nay|nay'),
          (1, r'(?:(?<!tiêu )(?<!tieu )(?:ngày|ngay) )?(?:hôm|hom|bữa|bua) qua'), (2, r'(?:hôm|hom|bữa|bua) (?:kia|trước|truoc)')]
-_DATE = re.compile(r'(?:(?:hôm|hom|bữa|bua)\s+)?(?:(?<!tiêu )(?<!tieu )(?:ngày|ngay)\s+)?(?<![\d/])(\d{1,2})/(\d{1,2})(?:/(\d{4}|\d{2}))?(?![\d/])', re.I)
-_D = re.compile(r'(?:hôm |hom )?(?:ngày|ngay|hôm|hom)\s+(\d{1,2})(?![\d/])', re.I)
+_DATE = re.compile(r'(?:(?<!\w)(?:hôm|hom|bữa|bua)\s+)?(?:(?<!\w)(?<!tiêu )(?<!tieu )(?:ngày|ngay)\s+)?(?<![\d/])(\d{1,2})/(\d{1,2})(?:/(\d{4}|\d{2}))?(?![\d/])', re.I)
+_D = re.compile(r'(?<!\w)(?:hôm |hom )?(?:ngày|ngay|hôm|hom)\s+(\d{1,2})(?![\d/])', re.I)
 
 
 def luy_ke(text):

@@ -168,7 +168,7 @@ def tro_chuyen(q, now=None):
     b = buoi(now)
     if re.fullmatch(r'(em |bot |chao |hi |hello |alo |xin |anh |a |buoi |sang |trua |chieu |toi |bot oi|em oi|oi|e |good |morning )*(em|bot|chao|hi|hello|alo|xin chao|oi|morning|sang|trua|chieu|toi)', q) and w & {'chao', 'hi', 'hello', 'alo', 'oi', 'morning'}:
         return chon([f'Dạ em chào Anh buổi {b} ạ! Anh cần em xem số nào, Anh cứ nhắn nha.', f'Dạ em nghe đây Anh! Buổi {b} của Anh thế nào rồi ạ? Cần số gì Anh gọi em liền nha.', 'Dạ em đây ạ! Anh muốn xem doanh số, combo hay hội viên để em gửi nha.'])
-    if re.search(r'\b(ngu ngon|di ngu|nghi som)\b', q):
+    if re.search(r'\b(ngu ngon|di ngu|nghi som)\b', q) and not re.search(r'\b(ban|nam|ai|nao|ds|doanh)\b', q):  # 'Nam Ngư ngon nhất' không phải chúc ngủ ngon
         return chon(['Dạ Anh ngủ ngon nha! Mai 7:30 em gửi báo cáo đầu ngày cho Anh như mọi bữa ạ.', 'Dạ chúc Anh ngủ thật sâu, việc canh số cứ để em lo ạ.'])
     if re.search(r'\ban (com|sang|trua|toi|gi)( gi)? chua\b', q):
         return 'Dạ em chỉ ăn số liệu thôi Anh ơi 😄 Anh nhớ ăn uống đúng bữa nha!'

@@ -313,10 +313,6 @@ def resolve(data, text):
     plan = data.plan(mk)
     if not q and not day or q in ('menu', 'help', 'start', '/start', 'hi', 'hello', 'alo', 'chao', 'xin chao', 'danh sach'):
         return None
-    if day and (plan['year'] != day.year or day.isoformat() not in plan['dates']):
-        ds = plan['dates']
-        rng = f"{ds[0][8:]}/{ds[0][5:7]} đến {ds[-1][8:]}/{ds[-1][5:7]}" if ds else 'trống'
-        raise Ask(f"Dạ ngày {day:%d/%m/%Y} chưa có số Anh ạ. Data tháng {plan['month']}/{plan['year']} em đang có: {rng}. Anh nhắn “hôm qua” hoặc ngày khác là em gửi liền nha.")
     reps = [r for r in plan['reports'] if r['group'] in ('kpi', 'sup')]
     dem = query.DEM if query.goi_ten(q, reps) or re.match(r'(bao cao |bc )?(so )?\d{1,2}( |$)', q) else set()
     q, rep = query.find_report(q, reps)
@@ -326,6 +322,8 @@ def resolve(data, text):
     rest = [w for w in query.leftover(q) if w not in dem]
     if rest or (not rep and not nvs):  # không đoán bừa: chữ lạ có thể là tên NV gõ sai → trả nhầm số cả team
         raise Ask(f'em chưa hiểu {"chữ “" + " ".join(rest) + "”" if rest else "ý Anh"}. Anh nhắn "menu" để xem cách hỏi nha.')
+    if day and (plan['year'] != day.year or day.isoformat() not in plan['dates']):  # hiểu câu hỏi rồi mới báo thiếu số: 'hôm nay thứ mấy' không phải hỏi số
+        raise Ask(tim.chua_co(plan, day))
     rep = rep or next(r for r in reps if r['code'] == 'SUMMARY')
     return plan, rep, day.isoformat() if day else plan['default_date'], nvs[0] if nvs else None
 
@@ -492,6 +490,8 @@ def answer(z, data, chat, text, sua=False):
     try:
         mk = f'Thang{dt.date.today().month:02d}'
         if mk in data.months():
+            if not nghe.la_kh(text):
+                text = nghe.sua_ten(text, data.plan(mk)['nv'])
             hoi, d = ngay.tach(text, dt.date.today())
             cau = query.nhieu_bao_cao(query.norm(hoi), [r for r in data.plan(mk)['reports'] if r['group'] in ('kpi', 'sup')])
             for c in cau:
@@ -503,7 +503,7 @@ def answer(z, data, chat, text, sua=False):
         if got and got[1]['code'] == 'SUMMARY' and chi_ten_nv(text, got[0]):
             return tra_loi_tu_do(z, data, chat, text, sua)
     except Ask as e:
-        if re.search('chưa có số|chưa có data|Ngày không hợp lệ', str(e)) and not re.search(r'\b\d{6,}\b', text) and not chi_ten_nv(text, next(iter(data.plans.values()))):
+        if re.search('chưa có số|chưa có data|Ngày không hợp lệ', str(e)) and not ('không hợp lệ' in str(e) and nghe.la_kh(text)) and not re.search(r'\b\d{6,}\b', text) and not chi_ten_nv(text, next(iter(data.plans.values()))):
             return z.text(chat, str(e))
         return tra_loi_tu_do(z, data, chat, text, sua)  # không phải tên báo cáo → hỏi tự do như ô 🔍 trên app
     if not got:

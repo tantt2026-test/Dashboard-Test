@@ -89,6 +89,10 @@ def find_report(q, reports):
                 continue
             words = set(norm(r['name']).split()) - {'thuong', 'ddkd', 'gsbh', 'cv', 'dau', 'thung', 'vung', 'dat', 'chi', 'tieu'}
             hit = [w for w in rest.split() if w in words and w not in STOP]
+            if not set(hit) - DEM:  # 'thưởng ai thấp nhất' không phải 'Thắp lửa xuân'
+                continue
+            if {'phuc', 'long'} <= set(hit):  # 'Long thưởng Phúc Long': chỉ lấy cụm 'phúc long', chừa tên bạn Long
+                hit = ['tra', 'phuc', 'long'] if _cut(rest, 'tra phuc long')[1] else ['phuc', 'long'] if _cut(rest, 'phuc long')[1] else hit
             if hit and (best is None or len(hit) > len(best[1])):
                 best = (r, hit)
         if best:

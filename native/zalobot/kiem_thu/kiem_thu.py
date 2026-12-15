@@ -334,9 +334,10 @@ class Sinh:
         if loai == 'makh':
             k = r.choice(self.doi.j['kh'])
             q = r.choice([k['c'], f'KH {k["c"]}', f'mã kh {k["c"]}', f'xem {k["c"]} đi em', f'{k["c"]} tháng này mua gì rồi', f'khách {k["c"]} hôm nay mua gì'])
-            return q, {'k': 'anh', 'loai': loai, 'co_cap': k['c'], 'so': None}
+            return q, {'k': 'anh', 'loai': loai, 'co_cap': k['c'], 'so': None, 'ngay': self.today if 'hôm nay' in q else None}
         if loai == 'tenkh':
             k = r.choice([k for k in self.doi.j['kh'] if len((k.get('n') or '').split()) >= 3])
+            k = {**k, 'n': ' '.join(k['n'].split())}
             return r.choice([f"kh {k['n']}", f"KH {k['n']}", f"khách {k['n']}", f"tìm kh {k['n']}"]), {'k': ['anh', 'chu'], 'loai': loai, 'co_cap': k['n'], 'co': [k['n']], 'so': None}
         if loai == 'bc_thang':
             code = r.choice([x for x in BC if x in self.codes and x not in ('DISPLAY', 'TURNOVER', 'SUP_TLX', 'SUP_HPC', 'SUP_MEAT', 'SUP_GV', 'SUP_BIA', 'SUP_PL', 'SUP_TB')])
@@ -420,7 +421,7 @@ def cham(e, kq, doi, cau):
         if w and x['day'] != w and x['code'] != 'WEEKLY_PREVIEW' or not w and x['day'] not in (plan['default_date'], plan['data_max_date']):
             loi.append(f'sai ngày: {x["day"]}')
         return loi
-    ten = x['title']
+    ten = ' '.join(x['title'].split())
     if e.get('co_cap'):
         return loi + ([] if e['co_cap'] in x['cap'] or e['co_cap'] in ten else ['sai KH: ' + ten])
     if e['loai'] == 'nv':

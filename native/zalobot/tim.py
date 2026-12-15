@@ -27,6 +27,12 @@ NANG = ('TAB_MCP', 'TAB_SEARCH')  # quá nặng, không dò nội dung
 _AI_CHUA = re.compile(r'\b(ai|nv nao|nhan vien nao|ban nao|em nao|dua nao|nvbh nao)\b.*\b(chua|khong|ko)( co| ra| len| phat sinh)? (ban|don|doanh so|ds|hang|phat sinh)\b')
 
 
+def chua_co(plan, d):
+    ds = sorted(plan['dates'])
+    rng = f'{ds[0][8:]}/{ds[0][5:7]} đến {ds[-1][8:]}/{ds[-1][5:7]}' if ds else 'trống'
+    return f"Dạ ngày {d:%d/%m/%Y} chưa có số Anh ạ. Data tháng {plan['month']}/{plan['year']} em đang có: {rng}. Anh nhắn “hôm qua” hoặc ngày khác là em gửi liền nha."
+
+
 class Tim:
     def __init__(self, data, home, ctx=None, log=print):
         self.data, self.ctx, self.log = data, ctx, log
@@ -128,9 +134,10 @@ class Tim:
         if not set(query.norm(cau).split()) - set('la ai em may gi dau bot ten nao a anh sao toi nay an uong choi nhau com chua di hom'.split()):
             return {'kind': 'chu', 'text': KHONG_HIEU}
         if r['kind'] == 'qa' and hoi:
+            if query.chua_hieu(r.get('left') or ''):
+                return {'kind': 'chu', 'text': KHONG_HIEU}
             if hoi.isoformat() > (plan['data_max_date'] or ''):
-                co = plan['data_max_date'] or day
-                return {'kind': 'chu', 'text': f'Dạ chưa có số ngày {hoi:%d/%m}. Data mới nhất tới ngày {co[8:]}/{co[5:7]}.'}
+                return {'kind': 'chu', 'text': chua_co(plan, hoi)}
             f, den = self._file_ngay(plan, hoi)
             r = ngay.sua_chu(self._run(req, f), hoi, den)
             self.asof = f'{hoi:%d/%m/%Y}'
@@ -178,7 +185,7 @@ class Tim:
             return self._pf(plan, r, today)
         if k == 'list':
             return {'kind': 'chu', 'text': _ds(r)}
-        return self._noi_dung(plan, r)
+        return self._noi_dung(plan, r, cau)
 
     def ten_sp(self, plan):
         """Các cách gọi sản phẩm (không dấu), dài trước."""
@@ -226,6 +233,8 @@ class Tim:
                 return {'kind': 'chu', 'text': f"Dạ Anh ơi, em chưa có data tháng {r['m']}/{y} ạ."}
             plan = self.data.plan(mk)
         want, ds = f"{y}-{r['m']:02d}-{r['d']:02d}", sorted(plan['dates'])
+        if want > (plan['data_max_date'] or '') and plan['year'] == y:  # 'nay' = đúng ngày đó, không lấy số hôm qua thế vào
+            return {'kind': 'chu', 'text': chua_co(plan, dt.date.fromisoformat(want))}
         if plan['year'] != y or not ds:
             return {'kind': 'chu', 'text': f"Dạ Anh ơi, em chưa có data tháng {r['m']}/{y} ạ."}
         used = want if want in ds else ([d for d in ds if d <= want] or ds[:1])[-1]
@@ -236,10 +245,13 @@ class Tim:
         return {'kind': 'anh', 'title': f'👤 {ten} • ngày {lab}', 'items': its,
                 'cap': f'👤 {ten} • ngày {lab}' + ('' if used == want else f"\n(Chưa có số ngày {r['d']:02d}/{r['m']:02d} → lấy ngày gần nhất)")}
 
-    def _noi_dung(self, plan, r):
+    def _noi_dung(self, plan, r, cau):
         """Không phải câu hỏi / KH / NV → dò chữ trong nội dung các báo cáo đã xuất."""
         key = r.get('key') or ''
         words = query.norm(key).split()
+        nghia = [w for w in query.norm(cau).split() if w not in query.STOP | query.DEM]
+        if not nghia or set(nghia) - set(words):  # 'mấy giờ rồi', 'mai đi nhậu không': chỉ trùng chữ vụn, không phải tìm trong báo cáo
+            return {'kind': 'chu', 'text': KHONG_HIEU}
         if words and len(words) <= 4 and len(''.join(words)) >= 3:
             reps = [x for x in plan['reports'] if x['code'] not in NANG] if self._pub_ok() else []
             with ThreadPoolExecutor(8) as ex:
