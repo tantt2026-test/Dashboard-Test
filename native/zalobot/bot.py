@@ -35,6 +35,7 @@ sys.path[:0] = [HERE, os.path.join(REPO, 'native', 'pipeline')]
 
 import loi  # noqa: E402
 import mau  # noqa: E402
+import mtn  # noqa: E402
 import nghe  # noqa: E402
 import ngay  # noqa: E402
 import query  # noqa: E402
@@ -325,6 +326,8 @@ def resolve(data, text):
     rest = [w for w in query.leftover(q) if w not in dem]
     if rest or (not rep and not nvs):  # không đoán bừa: chữ lạ có thể là tên NV gõ sai → trả nhầm số cả team
         raise Ask(f'em chưa hiểu {"chữ “" + " ".join(rest) + "”" if rest else "ý Anh"}. Anh nhắn "menu" để xem cách hỏi nha.')
+    if rep and rep['code'] in DAU_NGAY and not day and plan['month'] == today.month and plan['year'] == today.year:
+        day = today  # 'mục tiêu ngày' không ghi ngày = mục tiêu của hôm nay
     som = rep and rep['code'] in DAU_NGAY and day and day == today and plan['month'] == today.month  # mục tiêu hôm nay: App tính được dù chưa có đơn
     if day and not som and (plan['year'] != day.year or day.isoformat() not in plan['dates']):  # hiểu câu hỏi rồi mới báo thiếu số: 'hôm nay thứ mấy' không phải hỏi số
         raise Ask(tim.chua_co(plan, day))
@@ -388,7 +391,28 @@ def chi_bang(rep, items):
     return items
 
 
+def the_mtn(z, data, chat, plan, rep, d, nv):
+    """Mục tiêu ngày của 1 NV → thẻ dọc theo mẫu (Tân chốt 15/12/2026)."""
+    c = mau.Ctx(data, plan, d, dt.date.today(), 'Mất mạng, chưa lấy được data mới' if data.stale else '')
+    try:
+        mau.set_ss(c, mau.split_total(mau.grab(c.items('TURNOVER'), 'Chỉ Tiêu Doanh Số')[1])[1])
+    except Exception as e:  # noqa: BLE001  thiếu tên SS chỉ mất 1 chữ trên tiêu đề
+        log('mtn: không lấy được tên SS', type(e).__name__)
+    tmp = tempfile.mkdtemp(prefix='kpibot')
+    try:
+        p = render.shoot([mtn.the_nv(c, data.report(plan, rep, d, nv), nv)], tmp)[0]
+        cap = f"{rep['name']}\nNgày {d[8:]}/{d[5:7]}/{d[:4]} • {nv} • Data lúc {data.when()}"
+        if not z.photo(chat, p, cap) and not z.photo(chat, p, cap):
+            z.text(chat, f'Dạ em xin lỗi Anh, ảnh {rep["name"]} gửi bị lỗi. Anh nhắn lại giúp em một lần nữa nha.')
+            return False
+        return True
+    finally:
+        shutil.rmtree(tmp, ignore_errors=True)
+
+
 def send_report(z, data, chat, plan, rep, d, nv):
+    if rep['code'] == 'MUC_TIEU_NGAY' and nv:
+        return the_mtn(z, data, chat, plan, rep, d, nv)
     items = chi_bang(rep, data.report(plan, rep, d, nv))
     dd = f'{d[8:]}/{d[5:7]}/{d[:4]}'
     sub = f"Ngày {dd} • {nv or 'Cả team'} • Data lúc {data.when()}" + (' • CHƯA LẤY ĐƯỢC DATA MỚI (mất mạng)' if data.stale else '')
