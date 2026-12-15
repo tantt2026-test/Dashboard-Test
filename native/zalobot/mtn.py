@@ -17,6 +17,7 @@ table.m td.w{text-align:center;font-size:17px}.no{font-size:13px}
 NHOM = [('SELL OUT', '1. Sell out (tr)'), ('ASO', '2. ASO (KH)'), ('PC', '3. PC'), ('LPPC', '4. LPPC'), ('HV CHƯA PSDS', '5. HV chưa PSDS (KH)'), ('DS MBS', '6. DS MBS (tr)')]
 GHI = ('MTN = mục tiêu ngày: SO, ASO, HV chưa PSDS = 80% CTN · PC = 110% TH cùng thứ tuần trước · LPPC = 5,0 · DS MBS = 75% MTN SO. '
        '%TH tháng màu so tiến độ (LPPC so 4,7).')
+TUY = ('HV ≥30TR', 'LỊCH TẾT')  # App bỏ hẳn cột khi NV không có KH thuộc nhóm này
 THU = ['THỨ 2', 'THỨ 3', 'THỨ 4', 'THỨ 5', 'THỨ 6', 'THỨ 7', 'CN']
 
 
@@ -41,6 +42,8 @@ def bang(items):
 
 def _nhom(nhom, ten):
     k = next((v for n, v in nhom.items() if n.startswith(ten)), None)
+    if not k and ten in TUY:
+        return 0, 0
     if not k:
         raise RuntimeError(f'Bảng Mục tiêu ngày thiếu nhóm {ten}')
     return k
@@ -73,7 +76,9 @@ def the_nv(c, items, nv):
     giao, mt, pb = (r[k:k + n] + ['–'] * 3)[:3]
     luc = 'Hôm nay' if c.d == c.today else f'Ngày {c.d:%d/%m}'
     hn = (f'<b>Không có KH giao {luc.lower()}</b>' if mau.num(giao) == 0 else f'KH giao <b>{render._esc(giao)}</b> · MT DS <b>{render._esc(mt)} tr</b>')
-    than += f'<tr class="e"><td class="n l">8. Lịch Tết</td><td class="w" colspan="5">{luc}: {hn} · Có ĐH / Phân bổ: <b>{render._esc(pb or "–")}</b></td></tr>'
+    if not n:
+        hn, pb = '<b>Không có KH trong danh sách tặng lịch</b>', ''
+    than += f'<tr class="e"><td class="n l">8. Lịch Tết</td><td class="w" colspan="5">{f"{luc}: {hn} · Có ĐH / Phân bổ: <b>{render._esc(pb or '–')}</b>" if n else hn}</td></tr>'
     dau = (f'<tr><th rowspan="2">Chỉ tiêu</th><th colspan="2">NGÀY {c.d:%d/%m}</th><th colspan="3">THÁNG</th></tr>'
            '<tr><th class="y">MTN</th><th>CTN</th><th>THCD</th><th>CTT</th><th>%TH</th></tr>')
     sy = re.match(r'(\d\d:\d\d) (\d\d/\d\d)', c.sync)
