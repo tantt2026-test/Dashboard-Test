@@ -74,6 +74,7 @@ def chu(k, nv=None):
     ra = [f"8 KPI TÍNH LƯƠNG, lũy kế tháng tới {k['ngay']:%d/%m/%Y}. Timegone (tiến độ ngày bán) {mau.vp(k['tg'])} ({k['qua']}/{k['tong']} ngày, còn {con} ngày bán).",
           'Cách chấm: KPI số lượng dưới timegone hoặc thấp hơn team = CẦN CẢI THIỆN. LPPC và LPPC Meat là bình quân, so với mốc tháng (cả team đều dưới mốc) nên chỉ nêu khi thấp hơn team.',
           'CẢ TEAM: ' + '; '.join(f"{ten[c]} {_s(c, v[1])}/{_s(c, v[0])} = {mau.vp(v[2])}" for c, v in k['doi'].items())]
+    ra.append('XẾP KPI CẢ TEAM THEO % THẤP → CAO (đúng thứ tự, KPI đầu là chậm nhất): ' + ' < '.join(f"{ten[c]} {mau.vp(v[2])}" for c, v in sorted(k['doi'].items(), key=lambda t: t[1][2])))
     if k['luong']:
         ra.append('MỨC LƯƠNG KPI (CV lương tháng này): ' + '; '.join(f'{ten[c]}: {v}' for c, v in k['luong'].items() if c in ten))
     for n, x in sorted(k['nv'].items(), key=lambda t: t[1].get('TURNOVER', {}).get('p', 0)):

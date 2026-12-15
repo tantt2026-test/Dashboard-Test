@@ -51,6 +51,8 @@ SỐ LIỆU (quan trọng nhất)
 - Kết quả tra ghi số của ngày nào thì nói đúng ngày đó. "nay / hôm nay" là riêng ngày hôm nay; chưa có đơn thì nói chưa có số, không lấy hôm qua thế vào.
 - Gọi nhân viên là "bạn" hoặc tên, không gọi nhân viên là Anh hay Chị.
 - Nêu nhiều người thì xếp % thấp đến cao, trừ khi Anh hỏi ai cao nhất.
+- Chỉ nói "cao nhất / thấp nhất / duy nhất / cả team" sau khi đã so hết các dòng trong bảng. Đếm số bạn thì đếm đúng theo bảng.
+- Phạm vi: câu không nêu tên ai thì hiểu là CẢ TEAM, kể cả khi câu trước đang nói về một bạn. Chỉ giữ người của câu trước khi Anh nói "bạn đó", "nó", "còn PC ON thì sao", "khách đó" hoặc câu rõ là hỏi tiếp về người đó.
 - Câu phức tạp (so sánh, tìm nguyên nhân, ai cần đẩy): tra nhiều lần rồi tổng hợp. Tra không ra thì đổi cách hỏi, thử tối đa 3 lần rồi nói thật.
 - Doanh số tính bằng triệu đồng (tr). KH#1, KH#2… là tên khách đã che; cứ viết nguyên KH#1 trong câu trả lời, hệ thống tự đổi lại thành tên thật.
 
@@ -259,7 +261,8 @@ class Luot:
         self.plan = data.plan(mk if mk in data.months() else data.months()[-1])
         self.kh, self.ten = {}, {}
         t = data.tim()
-        t.prepare(self.plan, self.plan['default_date'])
+        self.sp = set(t.ten_sp(self.plan)) | {'ca phe', 'nuoc mam', 'nuoc tuong', 'tra', 'mi', 'bia'}
+        t.prepare(self.plan, self.plan['data_max_date'] or self.plan['default_date'])
         with open(t.file, encoding='utf-8') as f:
             for k in json.load(f)['kh']:
                 n = ' '.join((k.get('n') or '').split())
@@ -287,7 +290,7 @@ class Luot:
         """Câu chữ: mã KH, rồi tên các KH đó, rồi tên KH dài (từ 3 chữ) có trong câu."""
         s = re.sub(r'(?<![\d.,/])\d{5,10}(?![\d/]|[.,]\d)|(?i:(?<=kh )|(?<=mã )|(?<=khách )|(?<=kh: ))\d{4}(?![\d/.,])', lambda m: self._the(m[0]) if m[0] in self.kh else m[0], s)  # mã 4 số chỉ nhận khi đi sau 'KH' ('2026' không phải mã)
         for ma, the in list(self.the.items()):
-            if len((self.kh.get(ma) or '').split()) > 1:  # tên 1 chữ ('Coffee') dễ trùng tên ngành hàng
+            if len((self.kh.get(ma) or '').split()) > 1 and query.norm(self.kh[ma]) not in self.sp | self.nv():  # tên 1 chữ ('Coffee') dễ trùng tên ngành hàng
                 s = re.sub(re.escape(self.kh[ma]), the, s, flags=re.I)
         m = re.match(r'(?i)((?:(?:em|cho|anh|xem|tìm|tim|check)\s+)*(?:kh|khách hàng|khách|khach|cửa hàng|ch)\s+(?:tên |ten )?)(.+)$', s)
         if m and 'KH#' not in s and nghe.tim_kh(m[0][len(m[0]) - len(m[0].lstrip()):] if nghe.la_kh(s) else 'kh ' + m[2]):  # 'kh Cô Em': tên gõ ngắn cũng che, công cụ tra tự đổi lại
@@ -301,8 +304,9 @@ class Luot:
         for k in range(min(8, len(w)), 2, -1):
             i = 0
             while i + k <= len(w):
-                ma = self.ten.get(query.norm(' '.join(w[i:i + k])))
-                if ma and query.norm(' '.join(w[i:i + k])) not in self.nv() and 'KH#' not in ' '.join(w[i:i + k]):
+                cum = query.norm(' '.join(w[i:i + k]))
+                ma = self.ten.get(cum) if len(cum.split()) >= 3 else None  # 'Cà phê ·' chỉ là 2 chữ: tên ngành hàng, không phải khách
+                if ma and cum not in self.nv() | self.sp and 'KH#' not in ' '.join(w[i:i + k]):
                     s = s.replace(' '.join(w[i:i + k]), self._the(ma))
                     w = s.split()
                 i += 1
@@ -325,11 +329,12 @@ class Luot:
         if k0 in KHO and time.time() - KHO[k0][0] < 1800:
             return self._viet(*KHO[k0][1:])
         g, anh = _Gom(), []
-        _TL.anh = anh
+        _TL.anh, t = anh, self.data.tim()
+        t.moi = True
         try:
             self.bot.answer(g, self.data, self.chat, cau)
         finally:
-            _TL.anh = None
+            _TL.anh, t.moi = None, False
         for k in [k for k, v in KHO.items() if k[:2] != k0[:2] or time.time() - v[0] > 1800] + list(KHO)[:-40]:
             KHO.pop(k, None)
         KHO[k0] = (time.time(), g.chu, anh)
@@ -363,9 +368,10 @@ class Luot:
         if k0 not in KHO:
             KHO[k0] = (time.time(), luong.tinh(self.data, self.plan), None)
         k = KHO[k0][1]
-        ra, ma = luong.chu(k, chon), f'K{len(self.kq) + 1}'
+        khoa = ('#luong', *chon)
+        ra, ma = luong.chu(k, chon), next((m for m, v in self.kq.items() if v[2:] == (khoa,)), f'K{len(self.kq) + 1}')
         tit = 'KPI LƯƠNG: AI CẦN CẢI THIỆN GÌ'
-        self.kq[ma] = ([('render', (tit, f"Lũy kế tới {k['ngay']:%d/%m/%Y} • {', '.join(chon) or 'Cả team'} • Data lúc {self.data.when()}", luong.items(k, chon), 2))], tit)
+        self.kq[ma] = ([('render', (tit, f"Lũy kế tới {k['ngay']:%d/%m/%Y} • {', '.join(chon) or 'Cả team'} • Data lúc {self.data.when()}", luong.items(k, chon), 2))], tit, khoa)
         self.nguon.append(ra)
         return f'[Mã {ma}]\n{ra}'
 

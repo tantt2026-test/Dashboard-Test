@@ -725,6 +725,8 @@ def san_sang(data):
     try:
         mk = f'Thang{dt.date.today().month:02d}'
         plan = data.plan(mk if mk in data.months() else data.months()[-1])
+        if (plan['data_max_date'] or '') > plan['default_date']:  # đã có đơn hôm nay → bộ não AI dùng số mới nhất
+            data.tim().prepare(plan, plan['data_max_date'])
         data.tim().prepare(plan, plan['default_date'])
     except Exception as e:  # noqa: BLE001
         log('tim: chưa tính sẵn được', type(e).__name__, str(e)[:150])

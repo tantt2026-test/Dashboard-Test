@@ -13,7 +13,12 @@ import kiem_thu as kt  # noqa: E402  (đặt KPI_BOT_HOME tạm)
 import ai  # noqa: E402
 import bot  # noqa: E402
 import luong  # noqa: E402
+import mtn  # noqa: E402
 import query  # noqa: E402
+
+for _m in (ai, luong, mtn):  # KIEMTHU_LECH=1: giả lập ngày mai
+    _m.dt = kt.dt
+dt = kt.dt
 
 
 class Z:
@@ -48,6 +53,7 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument('--tu', type=int, default=0)
     ap.add_argument('--den', type=int, default=999)
+    ap.add_argument('--bo', default='')
     a = ap.parse_args()
     data = bot.Data()
     data.refresh = lambda force=False: None
@@ -100,7 +106,36 @@ def main():
         ('tổng thưởng tháng này anh em được nhiêu rồi', [('có số', lambda s, z: re.search(r'\d', s))]),
         ('em là ai, giỏi gì', [('trả lời', lambda s, z: len(s) > 40)]),
     ]
-    z0, dung, n, i = None, 0, 0, -1
+    ko = ('nói chưa có số', lambda s, z: re.search('chưa có (số|đơn|data)|chưa phát sinh|chưa ghi nhận', s, re.I))
+    if a.bo == '2':
+        Q = [
+            ('e oi ds thom vs tram thag nay ntn', [so(thom['TURNOVER']['p']), so(k['nv']['Nguyễn Thị Bích Trâm']['TURNOVER']['p'])]),
+            ('đứa nào bán nhiều ngành cà phê nhất tháng', [co(max(plan['nv'], key=lambda n: doi.ds_nv('Coffee').get(n, 0)))]),
+            ('liệt kê giúp anh ai dưới timegone doanh số', [co(n) for n, x in k['nv'].items() if x['TURNOVER']['tg'] < 0]),
+            H,
+            ('khách nào của Oanh tháng trước mua mà tháng này chưa mua lại, kể 5 khách', [('tên thật', lambda s, z: 'KH#' not in s and len(re.findall(r'\(\d{4,}\)', s)) >= 3)]),
+            ('khách thứ 2 đó trước giờ hay mua gì', [('trả lời', lambda s, z: len(s) > 60)]),
+            H,
+            ('Thơm', [co('Lê Thị Thơm'), so(thom['TURNOVER']['th'] / 1e6)]),
+            ('viếng thăm hôm nay sao', [('có số', lambda s, z: re.search(r'\d', s))]),
+            ('hội viên đang sao rồi em, nhóm nào đáng lo', [('có số', lambda s, z: re.search(r'\d', s))]),
+            ('anh cần họp team sáng mai, soạn giúp anh 5 ý chính có số', [so(k['doi']['TURNOVER'][2])]),
+            H,
+            ('hiệu suất hôm nay cả team', [('trả lời', lambda s, z: len(s) > 60)]),
+            ('LPPC là gì, tính sao', [('giải thích', lambda s, z: re.search('dòng', s))]),
+            ('gửi HD bảng KPI lương', [anh]),
+        ]
+    if a.bo == 'mai':
+        Q = [
+            ('hôm nay ai bán Omachi nhiều nhất', [ko]),
+            ('vậy hôm qua thì sao', [co(oma), so(oma_v)]),
+            ('sáng nay anh nên nhắc team cái gì', [('có số', lambda s, z: re.search(r'\d', s))]),
+            ('mục tiêu ngày hôm nay của cả team', [anh]),
+            H,
+            ('KPI lương của Lý sao rồi', [so(k['nv']['Huỳnh Tấn Lý']['TURNOVER']['p'])]),
+            ('combo hôm nay', [('trả lời', lambda s, z: len(s) > 30)]),
+        ]
+    dung, n, i = 0, 0, -1
     for x in Q:
         i += 1
         if x == H:

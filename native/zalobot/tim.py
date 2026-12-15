@@ -37,6 +37,7 @@ class Tim:
     def __init__(self, data, home, ctx=None, log=print):
         self.data, self.ctx, self.log = data, ctx, log
         self.home, self.file, self.asof = home, None, ''
+        self.moi = False     # True (bộ não AI): luôn tính tới ngày có đơn mới nhất, không dừng ở hôm qua
         self.ngay = None     # (commit, ngày) của tim-ngay.json
         self.co = {}         # (tháng, ngày) → (commit, asof): data tìm kiếm đã tính
         self.rep = 'reports'  # commit nhánh reports đang dùng: ghim theo mã → sổ ghi và số luôn cùng 1 bản (tên nhánh bị mạng lưu tạm vài phút)
@@ -126,7 +127,7 @@ class Tim:
             if f'Thang{hoi.month:02d}' not in self.data.months() or self.data.plan(f'Thang{hoi.month:02d}')['year'] != hoi.year:
                 return {'kind': 'chu', 'text': f'Dạ chưa có data tháng {hoi.month}/{hoi.year}.'}
             plan = self.data.plan(f'Thang{hoi.month:02d}')
-        day = plan['default_date']  # như app: số tới ngày mặc định (hôm qua)
+        day = (self.moi and plan['data_max_date']) or plan['default_date']  # như app: số tới ngày mặc định (hôm qua)
         self.prepare(plan, day)
         req = {'op': 'ask', 'q': cau, 'qd': f'{cau} {hoi:%d/%m/%Y}' if hoi else cau}
         r = self._run(req)
