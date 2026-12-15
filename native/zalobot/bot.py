@@ -286,6 +286,9 @@ def bo_thang(q, today):
     return q, None
 
 
+DAU_NGAY = ('MUC_TIEU_NGAY',)  # báo cáo mục tiêu: xem được cả ngày chưa có đơn (Tân hỏi 15/12/2026)
+
+
 def resolve(data, text):
     """Câu nhắn → (plan, báo cáo, ngày ISO, NV | None); None = xin menu. Không hiểu → Ask."""
     q = query.norm(text)
@@ -322,7 +325,8 @@ def resolve(data, text):
     rest = [w for w in query.leftover(q) if w not in dem]
     if rest or (not rep and not nvs):  # không đoán bừa: chữ lạ có thể là tên NV gõ sai → trả nhầm số cả team
         raise Ask(f'em chưa hiểu {"chữ “" + " ".join(rest) + "”" if rest else "ý Anh"}. Anh nhắn "menu" để xem cách hỏi nha.')
-    if day and (plan['year'] != day.year or day.isoformat() not in plan['dates']):  # hiểu câu hỏi rồi mới báo thiếu số: 'hôm nay thứ mấy' không phải hỏi số
+    som = rep and rep['code'] in DAU_NGAY and day and day == today and plan['month'] == today.month  # mục tiêu hôm nay: App tính được dù chưa có đơn
+    if day and not som and (plan['year'] != day.year or day.isoformat() not in plan['dates']):  # hiểu câu hỏi rồi mới báo thiếu số: 'hôm nay thứ mấy' không phải hỏi số
         raise Ask(tim.chua_co(plan, day))
     rep = rep or next(r for r in reps if r['code'] == 'SUMMARY')
     return plan, rep, day.isoformat() if day else plan['default_date'], nvs[0] if nvs else None
