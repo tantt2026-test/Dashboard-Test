@@ -372,8 +372,24 @@ def gui_anh(z, chat, title, sub, items, cap0, most=render.MAX_PAGES):
         shutil.rmtree(tmp, ignore_errors=True)
 
 
+CHI_BANG = {'MUC_TIEU_NGAY': 'CHI TIẾT THEO NV'}  # Tân chốt 15/12/2026: Mục tiêu ngày chỉ gửi bảng số theo NV, bỏ thẻ / chữ giải thích / logic
+
+
+def chi_bang(rep, items):
+    """Báo cáo trong CHI_BANG → chỉ giữ bảng nằm ngay sau tiêu đề đã chọn; không tìm thấy thì giữ nguyên cả báo cáo."""
+    tim_ = CHI_BANG.get(rep['code'])
+    if not tim_:
+        return items
+    for i, x in enumerate(items):
+        if x['t'] == 'h' and tim_ in ''.join(str(r.get('x') or '') for r in x.get('r') or []):
+            t = next((y for y in items[i + 1:] if y['t'] == 'tbl'), None)
+            if t:
+                return [t]
+    return items
+
+
 def send_report(z, data, chat, plan, rep, d, nv):
-    items = data.report(plan, rep, d, nv)
+    items = chi_bang(rep, data.report(plan, rep, d, nv))
     dd = f'{d[8:]}/{d[5:7]}/{d[:4]}'
     sub = f"Ngày {dd} • {nv or 'Cả team'} • Data lúc {data.when()}" + (' • CHƯA LẤY ĐƯỢC DATA MỚI (mất mạng)' if data.stale else '')
     return gui_anh(z, chat, rep['name'], sub, items, f"{rep['name']}\n{sub}")
