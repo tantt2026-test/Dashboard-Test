@@ -25,6 +25,11 @@ def la_kh(text):
     return bool(_TU_KHOA.match(text))
 
 
+def tim_kh(text):
+    """Chỉ gõ tên / mã khách ('kh Cô Em', 'KH 2955754'), không phải hỏi về khách ('KH nào chưa mua…')."""
+    return la_kh(text) and len(text.split()) <= 7 and not re.search(r'(?<!\w)(nào|nao|mua|chưa|chua|rớt|rot|bao|của|cua|lớn|lon|sao|trưng|trung|\?)(?!\w)|\?', text, re.I)
+
+
 def chuan(text):
     """Câu nhắn → câu chuẩn. Lệnh (hẹn, lịch, bật / tắt…) giữ nguyên."""
     t = re.sub(r'\s+', ' ', text.replace('’', "'").replace('“', '').replace('”', '').replace('"', '')).strip(' ,.;:!?…')

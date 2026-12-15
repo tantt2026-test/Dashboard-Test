@@ -33,6 +33,7 @@ SYNC = {False: [(6, 30), (13, 30), (17, 40), (18, 30), (21, 45)], True: [(13, 30
 DEPTH = '40'  # số commit giữ lại: đủ để tìm lần đổi data gần nhất (chỉ 1 commit thì mọi file bị coi là vừa đổi)
 sys.path[:0] = [HERE, os.path.join(REPO, 'native', 'pipeline')]
 
+import ai  # noqa: E402
 import loi  # noqa: E402
 import mau  # noqa: E402
 import mtn  # noqa: E402
@@ -575,6 +576,12 @@ NHO = {}  # chat → {'q': câu hỏi trước, 'hieu': em đã hiểu là gì, 
 def tra_loi(z, data, chat, text):
     """Trả lời tin Anh hỏi trực tiếp: như người nói chuyện, nhớ câu trước, xin lỗi khi gửi sai."""
     now, cu = time.time(), NHO.get(chat) or {}
+    if ai.san_sang(HOME) and not sched_la_lenh(text) and not tach_hd(text)[1] and not nghe.tim_kh(text) and query.norm(text) not in ('menu', 'help', 'start', '/start', 'danh sach'):
+        try:
+            if ai.tra_loi(sys.modules[__name__], z, data, chat, text):
+                return
+        except Exception:  # noqa: BLE001  AI trục trặc → trả lời theo cách cũ
+            log('ai: lỗi\n' + traceback.format_exc()[-1200:])
     if now - cu.get('luc', 0) > 1800:
         cu = {}
     if cam_on(text):

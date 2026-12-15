@@ -95,7 +95,8 @@ class Tim:
                 json.dump(d, f, ensure_ascii=False)
             os.replace(self.file + '.tmp', self.file)
             self.co = {x: v for x, v in self.co.items() if v[0] == head and x[0] == k[0] and x[1] >= plan['default_date']}
-            self.co[k] = (head, d.get('asof') or '')
+            moi = plan.get('data_max_date') or day  # số lũy kế của App gồm cả đơn hôm nay dù tính theo ngày mặc định (hôm qua) → ghi đúng ngày có đơn mới nhất
+            self.co[k] = (head, f'{moi[8:]}/{moi[5:7]}/{moi[:4]}')
         self.asof = self.co[k][1]
 
     def _run(self, req, f=None):
