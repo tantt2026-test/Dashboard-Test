@@ -441,7 +441,7 @@ def hoi_vien(c):
                 h += (f'<tr class="{"y" if not r["a"] else "e" if j % 2 else ""}">' + td(j + 1) + td(r['ma']) + td(r['Tên CH'], 'n') + td(r['Thứ VT'])
                       + td('Đại sứ' if 'DAISU' in r['Member type'].upper().replace(' ', '') else 'VIP') + td(vn(r['t']), 'r') + td(vn(r['a']), 'r b')
                       + td(vn(r['nay']) if r['nay'] else '–', 'r b', f'color:{GREEN}') + td(r['vt'][0], 'b', f'color:{r["vt"][1]}') + tp(p, tg, 95)
-                      + td(vn(r['mt']), 'r b', 'color:#c53030') + td(vn(r['d4']), 'r') + td('Đạt' if r['ok'] else 'Chưa', 'b', 'color:' + ('#22863a' if r['ok'] else '#c53030'))
+                      + td(vn(r['mt']) if r['gap'] > 0 else '', 'r b', 'color:#c53030') + td(vn(r['d4']), 'r') + td('Đạt' if r['ok'] else 'Chưa', 'b', 'color:' + ('#22863a' if r['ok'] else '#c53030'))
                       + td(r['Brand Chưa mua'], 'l') + ''.join(map(_o_thung, r['th'])) + '</tr>')
         t, ac = sum(r['t'] for r in sub), sum(r['a'] for r in sub)
         kd = lambda g: sum(r['vt'][2] == g for r in sub)  # noqa: E731
@@ -453,7 +453,7 @@ def hoi_vien(c):
         out.append(page(c, f'DANH SÁCH HỘI VIÊN TUYẾN THỨ {wd + 2} — NGÀY {c.today:%d/%m/%Y}{trang}',
                         f'Data lúc {c.sync} · Actual đến {"hết " if c.d < c.today else ""}{c.d:%d/%m} · Tiến độ {vp(tg)} ({a}/{b}) · DS sau CK, đã bỏ đơn hủy · Đơn vị: đồng', h,
                         'Dòng nền VÀNG = HV CHƯA MUA HÀNG trong tháng. Viếng thăm: ✓ Có ĐH · VT – KO ĐH (kèm lý do) · Đang VT · Chưa VT. TH hôm nay = đơn tạo trong ngày (bỏ hủy), '
-                        f'gồm cả đơn chưa qua viếng thăm; có ĐH mà TH trống = Onetech ghi nhận có đơn nhưng file đơn hàng không thấy đơn trong ngày. Thẻ = toàn team. MT/VT = số còn thiếu đến 100% Target ÷ số lần VT còn lại trong tháng (tính cả hôm nay nếu chưa ghé; hết lần VT = còn nguyên số thiếu; dòng TỔNG = tổng thiếu ÷ tổng số lần VT của khách còn thiếu). NV, HV xếp theo còn thiếu đến 100% (lớn → nhỏ). Màu % TH: tím ≥95% · xanh ≥{vp(tg)} · vàng ≥{vp(tg * .8)} · đỏ thấp hơn.'
+                        f'gồm cả đơn chưa qua viếng thăm; có ĐH mà TH trống = Onetech ghi nhận có đơn nhưng file đơn hàng không thấy đơn trong ngày. Thẻ = toàn team. MT/VT = số còn thiếu đến 100% Target ÷ số lần VT còn lại trong tháng (tính cả hôm nay nếu chưa ghé; hết lần VT = còn nguyên số thiếu; để trống = đã đạt 100%; dòng TỔNG = tổng thiếu ÷ tổng số lần VT của khách còn thiếu). NV, HV xếp theo còn thiếu đến 100% (lớn → nhỏ). Màu % TH: tím ≥95% · xanh ≥{vp(tg)} · vàng ≥{vp(tg * .8)} · đỏ thấp hơn.'
                         + (f' Thùng: 247 tính tới 100% chỉ tiêu tháng, Đệ Nhị tính tới cap trần (khách không có trong file = 1 thùng); Còn bán (sáng) chưa trừ đơn hôm nay; thiếu chưa tới 1 thùng tính là đủ.{" ĐANG DÙNG TẠM FILE CAP TRẦN THÁNG TRƯỚC." if thung["cu"] else ""}' if thung else f' Chưa có 6 cột thùng 247 / Đệ Nhị: {loi}.')))
     return out
 
