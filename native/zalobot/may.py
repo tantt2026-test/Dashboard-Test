@@ -409,7 +409,7 @@ def chay(code, kho, ra_dir, repo, nha, giay=GIAY):
             for s in (signal.SIGTERM, signal.SIGINT):
                 signal.signal(s, signal.SIG_DFL)
             sys.stdout = sys.stderr = sys.__stdout__ = sys.__stderr__ = io.StringIO()
-            os.chdir(ra_dir)
+            os.chdir(repo)  # hàm của App.py đọc 'data/…' theo thư mục repo
             for k in [k for k in os.environ if re.search('token|key|secret|pass|askpass', k, re.I)]:
                 del os.environ[k]
             os.environ['TMPDIR'] = ra_dir

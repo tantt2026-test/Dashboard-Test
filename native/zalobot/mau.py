@@ -276,13 +276,77 @@ def _ma(v):
     return re.sub(r'\.0$', '', str(v).strip())
 
 
-def don_hom_nay(c):
-    """{Mã CH: DS sau CK các đơn tạo hôm nay, bỏ đơn hủy} — cùng cách App.py tính cột Actual."""
+def _don(c):
+    """Đơn gốc của tháng, bỏ đơn hủy, thêm cột `_ng` = ngày tạo đơn."""
     import pandas as pd
     o = _raw(c, 'DanhSachChiTietDonHang', 'Mã CH')
-    day = pd.to_datetime(o['Ngày tạo đơn hàng'], dayfirst=True, errors='coerce').dt.date
-    o = o[(day == c.today) & ~o['Tình trạng đơn hàng'].astype(str).str.contains('hủy|huỷ', case=False)]
+    o = o[~o['Tình trạng đơn hàng'].astype(str).str.contains('hủy|huỷ', case=False)].copy()
+    o['_ng'] = pd.to_datetime(o['Ngày tạo đơn hàng'], dayfirst=True, errors='coerce').dt.date
+    return o
+
+
+def don_hom_nay(c, o):
+    """{Mã CH: DS sau CK các đơn tạo hôm nay, bỏ đơn hủy} — cùng cách App.py tính cột Actual."""
+    import pandas as pd
+    o = o[o['_ng'] == c.today]
     return pd.to_numeric(o['Giá trị sau CK'], errors='coerce').fillna(0).groupby(o['Mã CH'].map(_ma)).sum().to_dict()
+
+
+THUNG = ((166, 'WAKE UP 247 — CT 100% (thùng)', '#c53030', 192000, False), (17, 'ĐỆ NHỊ 900ml — CAP TRẦN (thùng)', '#2c7a7b', 333000, True))  # mã STD, tiêu đề, màu, giá thùng dự phòng, tính theo cap trần?
+
+
+def thung_hv(c, o):
+    """Số thùng còn bán của 2 SP cho từng hội viên (Tân chốt 16/12/2026, theo ảnh mẫu): {mã STD: {'ct': {Mã CH: thùng được bán cả tháng}, 'truoc': {Mã CH: đã bán trước hôm nay}, 'nay': {…}, 'mac': thùng khi khách không có trong file}}.
+    247 = 100% chỉ tiêu tháng; Đệ Nhị = cột Cap của file trần (khách không có dòng → 1 MOQ = 1 thùng, như App). Thùng đã bán = tiền trước CK ÷ giá thùng, không tính hàng KM."""
+    import pandas as pd
+    ns = c.data.ns(c.plan, c.d)
+    cwd = os.getcwd()
+    os.chdir(c.data.root)  # App.py dùng đường dẫn tương đối 'data/…'
+    try:
+        f, cu = ns['_hv_cap_file_path']()
+        if not f:
+            raise KhongCoSo('chưa có file Cap trần')
+        lan = os.path.getmtime(f)
+        ct, cap = ns['hv_cap_rows'](f, lan)[0], ns['_hv_cap_table'](f, lan)
+        std = ns['_item_std_map'](ns['_cap_data2_files'](1900, 1))
+    finally:
+        os.chdir(cwd)
+    rx = {k: r for k, _m, r in ns['HV_KEY_SKUS']}
+    so = lambda n: pd.to_numeric(o[n], errors='coerce').fillna(0.0)  # noqa: E731
+    it, ten = o['Mã sản phẩm'].astype(str).str.strip(), o['Tên sản phẩm'].astype(str)
+    nhan = {(a, b): std.get(a) or next((k for k, *_ in THUNG if re.search(rx[k], b.lower())), None) for a, b in set(zip(it, ten))}
+    x = pd.DataFrame({'ma': o['Mã CH'].map(_ma), 'sp': [nhan[k] for k in zip(it, ten)], 'ng': o['_ng'], 'tien': so('Thành tiền trước CK'), 'chan': so('SL Chẵn'), 'le': so('SL lẻ')})
+    if 'Hàng KM' in o:
+        x = x[~o['Hàng KM'].astype(str).str.strip().str.upper().eq('Y').values]
+    ra = {'cu': cu}
+    for k, _t, _m, gia, tran in THUNG:
+        y = x[x['sp'] == k]
+        g = y[(y['chan'] > 0) & (y['le'] == 0) & (y['tien'] > 0)]
+        gia = (g['tien'] / g['chan']).round(-2).mode().iloc[0] if len(g) else gia  # giá 1 thùng phổ biến nhất trên đơn tháng này
+        gom = lambda z: (z['tien'] / gia).groupby(z['ma']).sum().to_dict()  # noqa: E731,B023
+        ra[k] = {'gia': gia, 'ct': {_ma(m): v / gia for (m, s), v in cap.items() if s == k} if tran else {_ma(m): v[k] / gia for m, v in ct.items() if v.get(k, 0) > 0},
+                 'mac': 1 if tran else 0, 'truoc': gom(y[y['ng'] < c.today]), 'nay': gom(y[y['ng'] == c.today])}
+    return ra
+
+
+def _thung(t, ma):
+    """→ (sáng còn bán, bán hôm nay, còn lại) tính theo thùng nguyên (thiếu chưa tới 1 thùng = đủ); None = không có chỉ tiêu."""
+    ct, nay = t['ct'].get(ma, 0) or t['mac'], t['nay'].get(ma, 0)
+    if not ct:
+        return None, nay, None
+    con = ct - t['truoc'].get(ma, 0)
+    return max(0, int(con + .02)), nay, max(0, int(con - nay + .02))  # .02: lệch làm tròn tiền vài nghìn đồng
+
+
+def _o_thung(v):
+    sang, nay, con = v
+    x = '–' if not nay else f'{nay:.1f}'.replace('.', ',').removesuffix(',0')
+    du, ko = 'color:#2c875a', 'color:#a0aec0;font-weight:400'
+    if sang is None:
+        return td('Không CT', '', ko, 3) if not nay else td('Không CT', '', ko) + td(x, 'b') + td('–', '', ko)
+    if not sang:
+        return td('Đã đủ từ sáng', 'b', du, 3) if not nay else td('Đã đủ', 'b', du) + td(x, 'b') + td('✓ Đủ', 'b', du)
+    return td(vn(sang)) + td(x, 'b' if nay else '', '' if nay else ko) + (td(vn(con), 'b', 'color:#c53030;font-size:18px') if con else td('✓ Đủ', 'b', du))
 
 
 def vieng_tham(c):
@@ -315,7 +379,12 @@ def hoi_vien(c):
     rows = [r for r in rows if r['Thứ VT'].strip() in THU[wd]]
     if not rows:
         raise KhongCoSo(f'Không có Hội viên nào trên tuyến Thứ {wd + 2}.')
-    don, vt = don_hom_nay(c), vieng_tham(c)
+    goc = _don(c)
+    don, vt, loi = don_hom_nay(c, goc), vieng_tham(c), ''
+    try:
+        thung = thung_hv(c, goc)
+    except Exception as e:  # noqa: BLE001  file Cap trần thiếu / đổi mẫu → vẫn gửi bảng như cũ, nói rõ ở ghi chú
+        thung, loi = None, str(e) if isinstance(e, KhongCoSo) else f'đọc file Cap trần bị lỗi ({type(e).__name__})'
     tg, a, b = c.timegone()
     for r in rows:
         r['t'], r['a'], r['d4'] = num(r['Target']), num(r['Actual']), num(r['DS 4 nhãn'])
@@ -324,6 +393,7 @@ def hoi_vien(c):
         r['nay'] = round(don.get(r['ma'], 0))
         r['vt'] = vt.get(r['ma']) or ('Chưa VT', '#718096', '')
         r['ok'] = r['Đạt nhiệm vụ'].strip() == 'Có'
+        r['th'] = [_thung(thung[k[0]], r['ma']) for k in THUNG] if thung else []
     nv = {}
     for r in rows:
         nv.setdefault(r['Tên NVBH'], []).append(r)
@@ -352,32 +422,35 @@ def hoi_vien(c):
         c.nx = (f'📌 Đầu ngày chưa có TH {c.today:%d/%m}. 3 NV còn thiếu nhiều nhất tới 95%:\n'
                 + '\n'.join(f'{i + 1}. {n}: còn thiếu {tr(sum(r["gap"] for r in nv[n]))}, {len(nv[n])} HV' for i, n in enumerate(order[:3])))
     hd = f' style="background:{GREEN}"'
-    th = ('<tr><th>STT</th><th>Mã CH</th><th>Tên CH</th><th>Thứ VT</th><th>Loại</th><th>Target</th><th>Actual MTD</th>'
-          f'<th{hd}>TH hôm nay<br>{c.today:%d/%m}</th><th{hd}>Viếng thăm<br>{c.today:%d/%m}</th><th>% TH</th><th>Còn thiếu đến 95%</th><th>DS 4 nhãn</th><th>Nhiệm vụ</th><th>Brand chưa mua</th></tr>')
+    th = ('<tr><th rowspan=2>STT</th><th rowspan=2>Mã CH</th><th rowspan=2>Tên CH</th><th rowspan=2>Thứ VT</th><th rowspan=2>Loại</th><th rowspan=2>Target</th><th rowspan=2>Actual MTD</th>'
+          f'<th{hd} rowspan=2>TH hôm nay<br>{c.today:%d/%m}</th><th{hd} rowspan=2>Viếng thăm<br>{c.today:%d/%m}</th><th rowspan=2>% TH</th><th rowspan=2>Còn thiếu đến 95%</th><th rowspan=2>DS 4 nhãn</th><th rowspan=2>Nhiệm vụ</th><th rowspan=2>Brand chưa mua</th>'
+          + (''.join(f'<th colspan=3 style="background:{m}">{t}</th>' for _k, t, m, *_ in THUNG) if thung else '') + '</tr><tr>' + ('<th>Còn bán<br>(sáng)</th><th>Bán<br>hôm nay</th><th>Còn lại</th>' * len(THUNG) if thung else '') + '</tr>')
     out = []
     for i, ns in enumerate(pages):
         h, sub = cards + '<table>' + th, []
         for n in ns:
             g = sorted(nv[n], key=lambda r: -r['gap'])
             sub += g
-            h += f'<tr class="g"><td colspan=14>{render._esc(n)} — {len(g)} HV · Target: {vn(sum(r["t"] for r in g))}</td></tr>'
+            h += f'<tr class="g"><td colspan={14 + 3 * len(THUNG) if thung else 14}>{render._esc(n)} — {len(g)} HV · Target: {vn(sum(r["t"] for r in g))}</td></tr>'
             for j, r in enumerate(g):
                 p = r['a'] / r['t'] * 100 if r['t'] else 0
                 h += (f'<tr class="{"y" if not r["a"] else "e" if j % 2 else ""}">' + td(j + 1) + td(r['ma']) + td(r['Tên CH'], 'n') + td(r['Thứ VT'])
                       + td('Đại sứ' if 'DAISU' in r['Member type'].upper().replace(' ', '') else 'VIP') + td(vn(r['t']), 'r') + td(vn(r['a']), 'r b')
                       + td(vn(r['nay']) if r['nay'] else '–', 'r b', f'color:{GREEN}') + td(r['vt'][0], 'b', f'color:{r["vt"][1]}') + tp(p, tg, 95)
                       + td(vn(r['gap']), 'r b', 'color:#c53030') + td(vn(r['d4']), 'r') + td('Đạt' if r['ok'] else 'Chưa', 'b', 'color:' + ('#22863a' if r['ok'] else '#c53030'))
-                      + td(r['Brand Chưa mua'], 'l') + '</tr>')
+                      + td(r['Brand Chưa mua'], 'l') + ''.join(map(_o_thung, r['th'])) + '</tr>')
         t, ac = sum(r['t'] for r in sub), sum(r['a'] for r in sub)
         kd = lambda g: sum(r['vt'][2] == g for r in sub)  # noqa: E731
         h += ('<tr class="t">' + td(f'TỔNG {len(ns)} NV ({len(sub)} HV)', 'l', span=5) + td(vn(t), 'r') + td(vn(ac), 'r') + td(vn(sum(r['nay'] for r in sub)), 'r')
               + td(f'{kd("dh")} ĐH · {kd("ko")} KO') + td(vp(ac / t * 100 if t else 0)) + td(vn(sum(r['gap'] for r in sub)), 'r') + td(vn(sum(r['d4'] for r in sub)), 'r')
-              + td(f'{sum(r["ok"] for r in sub)}/{len(sub)}') + td('') + '</tr></table>')
+              + td(f'{sum(r["ok"] for r in sub)}/{len(sub)}') + td('')
+              + ''.join(td(vn(sum(r['th'][q][w] or 0 for r in sub))) for q in range(len(THUNG) if thung else 0) for w in (0, 1, 2)) + '</tr></table>')
         trang = f' — Trang {i + 1}/{len(pages)}' if len(pages) > 1 else ''
         out.append(page(c, f'DANH SÁCH HỘI VIÊN TUYẾN THỨ {wd + 2} — NGÀY {c.today:%d/%m/%Y}{trang}',
                         f'Data lúc {c.sync} · Actual đến {"hết " if c.d < c.today else ""}{c.d:%d/%m} · Tiến độ {vp(tg)} ({a}/{b}) · DS sau CK, đã bỏ đơn hủy · Đơn vị: đồng', h,
                         'Dòng nền VÀNG = HV CHƯA MUA HÀNG trong tháng. Viếng thăm: ✓ Có ĐH · VT – KO ĐH (kèm lý do) · Đang VT · Chưa VT. TH hôm nay = đơn tạo trong ngày (bỏ hủy), '
-                        f'gồm cả đơn chưa qua viếng thăm; có ĐH mà TH trống = Onetech ghi nhận có đơn nhưng file đơn hàng không thấy đơn trong ngày. Thẻ = toàn team. NV xếp theo tổng còn thiếu đến 95% (lớn → nhỏ). Màu % TH: tím ≥95% · xanh ≥{vp(tg)} · vàng ≥{vp(tg * .8)} · đỏ thấp hơn.'))
+                        f'gồm cả đơn chưa qua viếng thăm; có ĐH mà TH trống = Onetech ghi nhận có đơn nhưng file đơn hàng không thấy đơn trong ngày. Thẻ = toàn team. NV xếp theo tổng còn thiếu đến 95% (lớn → nhỏ). Màu % TH: tím ≥95% · xanh ≥{vp(tg)} · vàng ≥{vp(tg * .8)} · đỏ thấp hơn.'
+                        + (f' Thùng: 247 tính tới 100% chỉ tiêu tháng, Đệ Nhị tính tới cap trần (khách không có trong file = 1 thùng); Còn bán (sáng) chưa trừ đơn hôm nay; thiếu chưa tới 1 thùng tính là đủ.{" ĐANG DÙNG TẠM FILE CAP TRẦN THÁNG TRƯỚC." if thung["cu"] else ""}' if thung else f' Chưa có 6 cột thùng 247 / Đệ Nhị: {loi}.')))
     return out
 
 
