@@ -34420,8 +34420,8 @@ def _sup_note(thuong, muc, ket_qua, luu_y=None):
 
 # ---------- 🎁 TRACKING THƯỞNG T12/2026 — CV 029 (Bia) · 550 (HPC / Meat) · 543 · 551 · 552 (Trưng bày) · 544 (Thắp lửa xuân) ----------
 SUP12_TONG = '🏆 ĐDKD · Tổng hợp thưởng T12'
-SUP12_HPC = '🧴 ĐDKD · Thưởng đầu thùng Hóa mỹ phẩm (CV 550)'
-SUP12_MEAT = '🌭 ĐDKD · Thưởng ASO Thịt chế biến (CV 550 · 557)'
+SUP12_HPC = '🧴 ĐDKD · Thưởng đầu thùng Hóa mỹ phẩm (CV 550 · 562)'
+SUP12_MEAT = '🌭 ĐDKD · Thưởng ASO Thịt chế biến (CV 550 · 557 · 563)'
 SUP12_BIA = '🍺 ĐDKD · Thưởng đầu thùng Bia (CV 029)'
 SUP12_TB = '🖼️ ĐDKD · Thưởng Trưng bày (CV 543 · 551 · 552)'
 SUP12_TLX = '🧧 ĐDKD · Thắp lửa xuân – CH đổi phiếu (CV 544)'
@@ -34450,7 +34450,8 @@ if get_month_cfg().get('sup') == 't12':
 
 
 def sup12_calc_hpc(d, d_all):
-  """CV 550 mục 1: NPP ≥90% & ĐDKD ≥100% chỉ tiêu lương Hóa mỹ phẩm (trừ NET) → 8k / 9k / 10k mỗi thùng
+  """CV 550 mục 1 (CV 562 ngày 15/12: xét theo chỉ tiêu lương ĐIỀU CHỈNH bản 10/12 = file TARGETACTUAL up 12/12):
+  NPP ≥90% & ĐDKD ≥100% chỉ tiêu lương Hóa mỹ phẩm (trừ NET) → 8k / 9k / 10k mỗi thùng
   (100–<105% / 105–<110% / ≥110%), tối đa 2.340.000đ."""
   tg = _sup_targets('Home Care')
   def _hpc(x):
@@ -34478,7 +34479,8 @@ def sup12_calc_hpc(d, d_all):
 
 
 def sup12_calc_meat(d):
-  """CV 550 mục 2 (CV 557 điều chỉnh 04/12: 95% → 90%): ĐDKD ≥90% chỉ tiêu lương Meat & ASO Meat (đơn ≥100.000đ, trừ Snack da heo mắm tỏi):
+  """CV 550 mục 2 (CV 557: 95% → 90%; CV 563 ngày 15/12: xét theo chỉ tiêu lương ĐIỀU CHỈNH bản 10/12 = file TARGETACTUAL up 12/12):
+  ĐDKD ≥90% chỉ tiêu lương Meat & ASO Meat (đơn ≥100.000đ, trừ Snack da heo mắm tỏi):
   40–<60 ASO 10k/ASO · 60–<80 20k/ASO · ≥80 30k/ASO, tối đa 2.340.000đ."""
   tg = _sup_targets('Processed Meats')
   m = d[d['_sub'] == 'Processed Meats'] if not d.empty else d
@@ -34496,7 +34498,7 @@ def sup12_calc_meat(d):
     t, a, k = float(tg.get(n, 0)), float(act.get(n, 0)), int(aso.get(n, 0))
     p = _sup_pct(a, t)
     rate = 0
-    if p >= 90 and t > 0:  # CV 557 (04/12/2026): hạ từ 95% xuống 90% chỉ tiêu lương đầu tháng
+    if p >= 90 and t > 0:  # CV 557: 95% → 90%; CV 563: theo chỉ tiêu lương điều chỉnh bản 10/12
       rate = 30000 if k >= 80 else (20000 if k >= 60 else (10000 if k >= 40 else 0))
     rows.append({'Tên NVBH': n, 'Chỉ tiêu Meat': t, 'Thực đạt Meat': a, '% đạt': p, 'ASO Meat': k,
                  'Thiếu (tối thiểu 40)': max(0, 40 - k),
@@ -34655,7 +34657,7 @@ def render_sup12(_prog, _d, _d_all):
       r['Thưởng'] = tot
       rows.append(r)
     _t = pd.DataFrame(rows)
-    _sup_note('Tổng hợp các chương trình thưởng ĐDKD tháng 12/2026 (CV 029 · 543 · 544 · 550 · 551 · 552 · 553)',
+    _sup_note('Tổng hợp các chương trình thưởng ĐDKD tháng 12/2026 (CV 029 · 543 · 544 · 550 · 551 · 552 · 553 · 562 · 563)',
               'Theo từng công văn — xem từng báo cáo trong tab',
               f'{int((_t["Thưởng"] > 0).sum()) if not _t.empty else 0}/{len(_t)} ĐDKD có thưởng → '
               f'tổng {format_number_vn(_t["Thưởng"].sum() if not _t.empty else 0)}đ',
@@ -34666,8 +34668,8 @@ def render_sup12(_prog, _d, _d_all):
 
   elif _prog == SUP12_HPC:
     _t, info = sup12_calc_hpc(_d, _d_all)
-    _sup_note('Thưởng đầu thùng Hóa mỹ phẩm (trừ NET) — Joins, Homey, Chanté (CV 550 · Mục 1)',
-              'NPP ≥90% và ĐDKD đạt chỉ tiêu lương HPC: Mức 1 (100–<105%) 8.000đ · Mức 2 (105–<110%) 9.000đ · '
+    _sup_note('Thưởng đầu thùng Hóa mỹ phẩm (trừ NET) — Joins, Homey, Chanté (CV 550 · Mục 1 · CV 562 điều chỉnh)',
+              'NPP ≥90% và ĐDKD đạt chỉ tiêu lương HPC điều chỉnh (bản 10/12): Mức 1 (100–<105%) 8.000đ · Mức 2 (105–<110%) 9.000đ · '
               'Mức 3 (≥110%) 10.000đ mỗi thùng — tối đa 2.340.000đ/ĐDKD',
               f'NPP {format_number_vn(info["tg"])}đ / {format_number_vn(info["act"])}đ ({info["pct"]}%'
               f'{" ✅ ≥90%" if info["pct"] >= 90 else " ❌ chưa đủ 90%"}), '
@@ -34679,8 +34681,8 @@ def render_sup12(_prog, _d, _d_all):
 
   elif _prog == SUP12_MEAT:
     _t, _det = sup12_calc_meat(_d)
-    _sup_note('Thưởng ASO ngành Thịt chế biến — trừ Snack da heo Ponnie mắm tỏi 27gr (CV 550 · Mục 2 · CV 557 điều chỉnh)',
-              'ĐDKD đạt ≥90% chỉ tiêu lương Meat (đầu tháng; CV 557 hạ từ 95%): 40–<60 ASO 10.000đ/ASO · 60–<80 ASO 20.000đ/ASO · '
+    _sup_note('Thưởng ASO ngành Thịt chế biến — trừ Snack da heo Ponnie mắm tỏi 27gr (CV 550 · Mục 2 · CV 557 · 563 điều chỉnh)',
+              'ĐDKD đạt ≥90% chỉ tiêu lương Meat điều chỉnh (bản 10/12): 40–<60 ASO 10.000đ/ASO · 60–<80 ASO 20.000đ/ASO · '
               '≥80 ASO 30.000đ/ASO — ASO = CH có đơn Meat ≥100.000đ — tối đa 2.340.000đ/ĐDKD',
               f'team {int(_t["ASO Meat"].sum()) if not _t.empty else 0} ASO, '
               f'{int((_t["Thưởng"] > 0).sum()) if not _t.empty else 0}/{len(_t)} ĐDKD có thưởng → '
