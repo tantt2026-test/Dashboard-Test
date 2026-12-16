@@ -29,7 +29,7 @@ TOKEN_FILE = os.path.expanduser('~/.kpi_zalo_bot_token')
 ALLOWED, PAIR, SCHED, GROUPS = (os.path.join(HOME, f) for f in ('allowed.json', 'pair.json', 'schedule.json', 'groups.json'))
 CTX = ssl.create_default_context(cafile='/etc/ssl/cert.pem' if sys.platform == 'darwin' else None)
 FETCH_EVERY = 180  # giây
-CHO = 20  # phút chờ data đồng bộ
+CHO = 5  # phút chờ data đồng bộ; quá thì gửi luôn bằng data đang có (Tân cần báo cáo đúng giờ) và nói rõ data lúc mấy giờ
 SYNC = {False: [(6, 30), (13, 30), (17, 40), (18, 30), (21, 45)], True: [(13, 30), (18, 30)]}  # giờ Onetech Sync trên F-51C (True: Chủ nhật)
 DEPTH = '40'  # số commit giữ lại: đủ để tìm lần đổi data gần nhất (chỉ 1 commit thì mọi file bị coi là vừa đổi)
 sys.path[:0] = [HERE, os.path.join(REPO, 'native', 'pipeline')]
@@ -782,6 +782,14 @@ def sched_cmd(z, data, chat, text):
     return True
 
 
+def tre_sync(data, s, now):
+    """→ (giờ lượt đồng bộ ngay trước giờ gửi, giờ data đang có) nếu data lượt đó chưa về, ngược lại None."""
+    at = dt.datetime.combine(now.date(), dt.time.fromisoformat(s['time']))
+    slot = max((x for x in (dt.datetime.combine(now.date(), dt.time(h, m)) for h, m in SYNC[now.weekday() == 6]) if x <= at), default=None)
+    co = data.synced()
+    return (slot, co) if slot and co < slot else None
+
+
 def cho_sync(data, s, now):
     """Giờ gửi ngay sau 1 lượt đồng bộ mà data chưa về → chờ thêm (tối đa CHO phút). → True nếu cần chờ."""
     at = dt.datetime.combine(now.date(), dt.time.fromisoformat(s['time']))
@@ -811,6 +819,10 @@ def lam_viec_hen(z, data):
 
 def run_sched(z, data, s):
     data.refresh(force=True)
+    tre = tre_sync(data, s, dt.datetime.now())
+    if tre and any(mau_req(tach_hd(it)[0]) for it in s['items'] if not it.startswith(schedule.AI)):
+        log('gửi bằng data cũ', f'{tre[1]:%H:%M %d/%m}', 'vì chưa có data', f'{tre[0]:%H:%M}')
+        z.text(s['chat'], f'⚠️ Onetech đang trục trặc, data {tre[0]:%H:%M} chưa về. Báo cáo {s["time"]} dưới đây tính theo data lúc {tre[1]:%H:%M} ngày {tre[1]:%d/%m}.')
     thuong = z
     for it in s['items']:
         if it.startswith(schedule.AI):
