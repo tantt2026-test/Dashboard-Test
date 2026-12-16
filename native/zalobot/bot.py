@@ -504,7 +504,22 @@ def mau_cua(text, got):
     return (([k], mode, cao) if mode else None)
 
 
-def send_mau(z, data, chat, kinds, mode, warn='', cao=False):
+def hv_cua(text, plan):
+    """'hội viên hôm nay của Trâm', 'hội viên tuyến thứ 5 của Long', 'tất cả hội viên của Thơm' → (các NV, thứ) để gửi đúng mẫu DS Hội viên; None = câu khác ('hội viên' trống = báo cáo tổng hợp theo NV)."""
+    today = dt.date.today()
+    hoi, d = ngay.tach(text, today)
+    if d not in (None, today):
+        return None
+    q, nvs = query.find_nv(query.norm(hoi), plan['nv'])
+    if not re.search(r'\b(hoi vien|hv)\b', q):
+        return None
+    t = re.search(r'\b(?:thu|t) ?([2-7])\b', q)
+    du = re.sub(r'\b(hoi vien|hv|danh sach|ds|bao cao|bc|gui|cho|anh|em|xem|coi|cua|ban|tuyen|hom nay|nay|tat ca|toan bo|ca team|nha|nhe|di|a|(?:thu|t) ?[2-7])\b', ' ', q).split()
+    ro = nvs or t or d or re.search(r'\b(nay|tuyen|danh sach|ds|tat ca|toan bo)\b', q)
+    return None if du or not ro else (nvs, t[1] if t else 'tat_ca' if re.search(r'\b(tat ca|toan bo)\b', q) else '')
+
+
+def send_mau(z, data, chat, kinds, mode, warn='', cao=False, hv=()):
     """mode 'qua': số đến hết hôm qua (bộ sáng); 'nay': số trong ngày. DS Hội viên luôn theo tuyến hôm nay."""
     today = dt.date.today()
     want = today - dt.timedelta(days=1) if mode == 'qua' else today
@@ -528,7 +543,7 @@ def send_mau(z, data, chat, kinds, mode, warn='', cao=False):
         c.nx = ''
         tmp = tempfile.mkdtemp(prefix='kpibot')
         try:
-            pages = render.shoot(mau.MAKE[k](c), tmp)
+            pages = render.shoot(mau.MAKE[k](c, *hv) if k == 'HV' else mau.MAKE[k](c), tmp)
             for i, p in enumerate(pages):
                 cap = f'{mau.KINDS[k]} • {"tuyến " + format(today, "%d/%m") if k == "HV" else "ngày " + format(c.d, "%d/%m")}' + (f' • {i + 1}/{len(pages)}' if len(pages) > 1 else '')
                 if i == 0 and c.nx:
@@ -579,6 +594,10 @@ def answer(z, data, chat, text, sua=False):
                 answer(z, data, chat, c + (f' {d:%d/%m/%Y}' if d else ''))
             if cau:
                 return
+        m = hv_cua(text, next(iter(data.plans.values())) if mk not in data.months() else data.plan(mk))
+        if m:
+            send_mau(z, data, chat, ['HV'], 'nay', hv=m)
+            return
         hoi, d = ngay.tach(text, dt.date.today())  # 'nay doanh số Long' → đúng ngày hôm nay
         got = resolve(data, f'{hoi} {d:%d/%m/%Y}' if d and 'so sánh' not in hoi else text)
         if got and got[1]['code'] == 'SUMMARY' and chi_ten_nv(text, got[0]):

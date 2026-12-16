@@ -368,17 +368,20 @@ def vieng_tham(c):
     return out
 
 
-def hoi_vien(c):
-    wd = c.today.weekday()
-    if wd not in THU:
+def hoi_vien(c, nv_chon=(), thu=''):
+    """Mẫu DS Hội viên. nv_chon: chỉ các NV này (họ tên đầy đủ); thu: '' = tuyến hôm nay, '2'..'7' = tuyến thứ đó, 'tat_ca' = mọi hội viên. c.rows = các dòng đã tính (cho lời nhắn)."""
+    hn = THU.get(c.today.weekday(), set())  # thứ VT của tuyến hôm nay
+    het, wd = thu == 'tat_ca', int(thu) - 2 if thu.isdigit() else c.today.weekday()
+    if wd not in THU and not het:
         raise KhongCoSo('Chủ nhật không có tuyến nên không có danh sách Hội viên.')
     heads, rows = grab(c.items('MBS_BRAND'), 'Outlet Code', 'Tên CH', 'Tên NVBH', 'Thứ VT', 'Member type', 'Actual', 'Target', 'DS 4 nhãn', 'Đạt nhiệm vụ', 'Brand Chưa mua')
     if not c.ss:
         set_ss(c, split_total(grab(c.items('TURNOVER'), 'Chỉ Tiêu Doanh Số', 'Doanh Số MTD')[1])[1])
     rows = [dict(zip(heads, r)) for r in rows]
-    rows = [r for r in rows if r['Thứ VT'].strip() in THU[wd]]
+    tuyen, ai = '' if het else f' tuyến Thứ {wd + 2}', f' của {", ".join(nv_chon)}' if nv_chon else ''
+    rows = [r for r in rows if (het or r['Thứ VT'].strip() in THU[wd]) and (not nv_chon or r['Tên NVBH'] in nv_chon)]
     if not rows:
-        raise KhongCoSo(f'Không có Hội viên nào trên tuyến Thứ {wd + 2}.')
+        raise KhongCoSo(f'Không có Hội viên nào{tuyen}{ai}.')
     goc = _don(c)
     don, vt, loi = don_hom_nay(c, goc), vieng_tham(c), ''
     try:
@@ -393,7 +396,8 @@ def hoi_vien(c):
         r['gap'] = max(0, r['t'] - r['a'])  # còn thiếu đến 100% target (Tân chốt 16/12/2026)
         r['ma'] = _ma(r['Outlet Code'])
         r['nay'] = round(don.get(r['ma'], 0))
-        r['vt'] = vt.get(r['ma']) or ('Chưa VT', '#718096', '')
+        r['hn'] = r['Thứ VT'].strip() in hn
+        r['vt'] = vt.get(r['ma']) or (('Chưa VT', '#718096', '') if r['hn'] else ('–', '#718096', 'kt'))  # kt: hôm nay không có tuyến
         r['ok'] = r['Đạt nhiệm vụ'].strip() == 'Có'
         r['lan'] = int(lan.get(r['ma']) or 0) + (r['vt'][2] == '' and c.today.month == c.d.month)  # chưa ghé → hôm nay vẫn là 1 lần
         r['mt'] = round(r['gap'] / (r['lan'] or 1))  # hết lần VT → còn nguyên số thiếu, như App
@@ -411,14 +415,17 @@ def hoi_vien(c):
         k += len(nv[n])
     pages.append(cur)
     cnt = lambda g: sum(r['vt'][2] == g for r in rows)  # noqa: E731
-    cards = [(f'Tổng HV tuyến Thứ {wd + 2}', len(rows)), ('VT có ĐH', cnt('dh')), ('VT không ĐH', cnt('ko')), ('Chưa VT', cnt('')),
+    c.rows, c.order = rows, order
+    cards = [(f'Tổng HV{tuyen}', len(rows)), ('VT có ĐH', cnt('dh')), ('VT không ĐH', cnt('ko')), ('Chưa VT', cnt('')),
              ('DS hôm nay (file ĐH)', vn(sum(r['nay'] for r in rows))), ('Còn thiếu đến 100%', vn(sum(r['gap'] for r in rows)))]
     if cnt('dang'):
         cards.insert(3, ('Đang VT', cnt('dang')))
     cards = '<div class="cs">' + ''.join(f'<div class="c">{x}<b>{y}</b></div>' for x, y in cards) + '</div>'
     co_don = sum(r['nay'] for r in rows) or cnt('dh') or cnt('ko')
     c.ngay_nx = f'{c.today:%d/%m}'
-    if co_don:
+    if nv_chon:
+        c.nx = ('📌 KH còn thiếu nhiều nhất tới 100%:\n' + '\n'.join(f"• {r['Tên CH']} ({r['ma']}): còn {tr(r['gap'])}, MT/VT {tr(r['mt'])}" for r in sorted(rows, key=lambda r: -r['gap'])[:3] if r['gap'])) if any(r['gap'] for r in rows) else ''
+    elif co_don:
         nhan_xet(c, [('', [((sum(r['nay'] for r in g) / (sum(r['t'] for r in g) or 1), -sum(r['gap'] for r in g)), n,
                                           f'TH {tr(sum(r["nay"] for r in g))} = {vp(sum(r["nay"] for r in g) / (sum(r["t"] for r in g) or 1) * 100)} target, {sum(r["nay"] > 0 for r in g)}/{len(g)} HV có đơn, {sum(r["vt"][2] == "" for r in g)} chưa VT')
                                          for n, g in nv.items()], 'xếp theo TH hôm nay ÷ target HV trên tuyến')])
@@ -450,10 +457,10 @@ def hoi_vien(c):
               + td(f'{sum(r["ok"] for r in sub)}/{len(sub)}') + td('')
               + ''.join(td(vn(sum(r['th'][q][w] or 0 for r in sub))) for q in range(len(THUNG) if thung else 0) for w in (0, 1, 2)) + '</tr></table>')
         trang = f' — Trang {i + 1}/{len(pages)}' if len(pages) > 1 else ''
-        out.append(page(c, f'DANH SÁCH HỘI VIÊN TUYẾN THỨ {wd + 2} — NGÀY {c.today:%d/%m/%Y}{trang}',
+        out.append(page(c, f'DANH SÁCH HỘI VIÊN{tuyen.upper()}{ai.upper()} — NGÀY {c.today:%d/%m/%Y}{trang}',
                         f'Data lúc {c.sync} · Actual đến {"hết " if c.d < c.today else ""}{c.d:%d/%m} · Tiến độ {vp(tg)} ({a}/{b}) · DS sau CK, đã bỏ đơn hủy · Đơn vị: đồng', h,
                         'Dòng nền VÀNG = HV CHƯA MUA HÀNG trong tháng. Viếng thăm: ✓ Có ĐH · VT – KO ĐH (kèm lý do) · Đang VT · Chưa VT. TH hôm nay = đơn tạo trong ngày (bỏ hủy), '
-                        f'gồm cả đơn chưa qua viếng thăm; có ĐH mà TH trống = Onetech ghi nhận có đơn nhưng file đơn hàng không thấy đơn trong ngày. Thẻ = toàn team. MT/VT = số còn thiếu đến 100% Target ÷ số lần VT còn lại trong tháng (tính cả hôm nay nếu chưa ghé; hết lần VT = còn nguyên số thiếu; để trống = đã đạt 100%; dòng TỔNG = tổng thiếu ÷ tổng số lần VT của khách còn thiếu). NV, HV xếp theo còn thiếu đến 100% (lớn → nhỏ). Màu % TH: tím ≥95% · xanh ≥{vp(tg)} · vàng ≥{vp(tg * .8)} · đỏ thấp hơn.'
+                        f'gồm cả đơn chưa qua viếng thăm; có ĐH mà TH trống = Onetech ghi nhận có đơn nhưng file đơn hàng không thấy đơn trong ngày. {"Thẻ = cả danh sách" if nv_chon else "Thẻ = toàn team"}. MT/VT = số còn thiếu đến 100% Target ÷ số lần VT còn lại trong tháng (tính cả hôm nay nếu chưa ghé; hết lần VT = còn nguyên số thiếu; để trống = đã đạt 100%; dòng TỔNG = tổng thiếu ÷ tổng số lần VT của khách còn thiếu). NV, HV xếp theo còn thiếu đến 100% (lớn → nhỏ). Màu % TH: tím ≥95% · xanh ≥{vp(tg)} · vàng ≥{vp(tg * .8)} · đỏ thấp hơn.'
                         + (f' Thùng: 247 tính tới 100% chỉ tiêu tháng, Đệ Nhị tính tới cap trần (khách không có trong file = 1 thùng); Còn bán (sáng) chưa trừ đơn hôm nay; thiếu chưa tới 1 thùng tính là đủ.{" ĐANG DÙNG TẠM FILE CAP TRẦN THÁNG TRƯỚC." if thung["cu"] else ""}' if thung else f' Chưa có 6 cột thùng 247 / Đệ Nhị: {loi}.')))
     return out
 
