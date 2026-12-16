@@ -84,7 +84,7 @@ def main():
         ('Cho anh biết ai đang có kết quả ASO Trận Xanh tệ nhất', [co(xau[1]), so(xau[0])]),
         ('còn trận vàng?', [co(kpi('ASO_FOCUS_2', min)[1]), so(kpi('ASO_FOCUS_2', min)[0])]),
         H,
-        ('Gợi ý cho Anh theo Danh Sách 15 Nhân Viên, mỗi bạn cần cải thiện KPI nào em?', [*[co(n) for n in plan['nv']], ('không nói ngành hàng', lambda s, z: not re.search('Seasoning|Home Care|Refreshment', s))]),
+        ('Gợi ý cho Anh theo Danh Sách 15 Nhân Viên, mỗi bạn cần cải thiện KPI nào em?', [anh, ('không nói ngành hàng', lambda s, z: not re.search('Seasoning|Home Care|Refreshment', s))]),
         H,
         (f'ngày {lab} ai bán Omachi nhiều nhất', [co(oma), so(oma_v)]),
         (f'{qua:%d/%m} đứa nào bán cà phê ngon nhất', [co(cf), so(cf_v)]),
@@ -111,7 +111,7 @@ def main():
         Q = [
             ('e oi ds thom vs tram thag nay ntn', [so(thom['TURNOVER']['p']), so(k['nv']['Nguyễn Thị Bích Trâm']['TURNOVER']['p'])]),
             ('đứa nào bán nhiều ngành cà phê nhất tháng', [co(max(plan['nv'], key=lambda n: doi.ds_nv('Coffee').get(n, 0)))]),
-            ('liệt kê giúp anh ai dưới timegone doanh số', [co(n) for n, x in k['nv'].items() if x['TURNOVER']['tg'] < 0]),
+            ('liệt kê giúp anh ai dưới timegone doanh số', [anh]),
             H,
             ('khách nào của Oanh tháng trước mua mà tháng này chưa mua lại, kể 5 khách', [('tên thật', lambda s, z: 'KH#' not in s and len(re.findall(r'\(\d{4,}\)', s)) >= 3)]),
             ('khách thứ 2 đó trước giờ hay mua gì', [('trả lời', lambda s, z: len(s) > 60)]),
@@ -125,6 +125,28 @@ def main():
             ('LPPC là gì, tính sao', [('giải thích', lambda s, z: re.search('dòng', s))]),
             ('gửi HD bảng KPI lương', [anh]),
         ]
+    if a.bo == '3':  # hội viên × nhãn, lọc nhiều điều kiện: đáp án cộng lại từ data gốc, không qua hvnhan / loc
+        kho, ct = doi.j, {}
+        for x in kho['kh']:
+            if x.get('hv'):
+                for sp, c, _h, d in x.get('cap') or []:
+                    ct[x['c'], sp] = (c, d, x['nv'])
+        hs = lambda sp, f: [k for k, v in ct.items() if k[1] == sp and v[0] > 0 and f(v)]  # noqa: E731
+        dem = lambda n: (f'{n} KH', lambda s, z: re.search(rf'(?<![\d.,]){n}(?![\d.,]\d)', s))  # noqa: E731
+        g = lambda x, b, i=-1: sum(v[i] for q, v in (x.get('g') or {}).items() if kho['qa']['grp'][int(q)][1] == b)  # noqa: E731
+        oma = sum(1 for x in kho['kh'] if g(x, 'Omachi') > 0 and g(x, 'Kokomi') <= 0)
+        rot = sum(1 for x in kho['kh'] if x['nv'] == 'Danh Hồng Oanh' and g(x, 'Nam Ngư', -2) > 0 and g(x, 'Nam Ngư') <= 0)
+        ngung = ('không né', lambda s, z: not re.search('chưa lọc được|App chưa có|chưa có chỉ tiêu|gửi file', s))
+        Q = [
+            ('Hội viên đã mua nhưng chủ đủ 100% theo Chỉ Tiêu của nhãn hàng Tăng lực 247 nha em', [dem(len(hs(166, lambda v: 0 < v[1] < v[0]))), anh, ngung]),
+            ('còn Vinacafe thì sao', [dem(len(hs(80, lambda v: 0 < v[1] < v[0]))), anh, ngung]),
+            H,
+            ('hội viên nào của Thơm chưa mua 247', [dem(len(hs(166, lambda v: v[1] <= 0 and v[2] == 'Lê Thị Thơm'))), anh]),
+            ('HV còn phải nhập thêm 247 từ 20 thùng trở lên', [dem(len(hs(166, lambda v: v[0] - v[1] >= 3840))), anh]),
+            H,
+            ('có bao nhiêu khách tháng này mua Omachi mà chưa mua Kokomi', [dem(oma)]),
+            ('khách của Oanh tháng trước có mua Nam Ngư mà tháng này chưa, liệt kê giúp anh', [dem(rot), anh]),
+        ]
     if a.bo == 'mai':
         Q = [
             ('hôm nay ai bán Omachi nhiều nhất', [ko]),
@@ -135,6 +157,13 @@ def main():
             ('KPI lương của Lý sao rồi', [so(k['nv']['Huỳnh Tấn Lý']['TURNOVER']['p'])]),
             ('combo hôm nay', [('trả lời', lambda s, z: len(s) > 30)]),
         ]
+    tra, goc = {'n': 0}, ai.Luot.goi
+
+    def goi(l, ten, v):
+        x = goc(l, ten, v)
+        tra['n'] += ten != 'tinh' and '[Mã ' in x
+        return x
+    ai.Luot.goi = goi
     dung, n, i = 0, 0, -1
     for x in Q:
         i += 1
@@ -146,6 +175,7 @@ def main():
             continue
         q, dk = x
         z, t, cu = Z(), time.time(), ai.CHUYEN.get('me')
+        tra['n'] = 0
         try:
             bot.tra_loi(z, data, 'me', q)
         except Exception as e:  # noqa: BLE001
@@ -156,6 +186,10 @@ def main():
             loi.insert(0, 'KHÔNG PHẢI AI TRẢ LỜI')
         if re.search(r'KH#\d|\*\*|(?<!\w)(bro|mày|tao)(?!\w)', s) or not re.match('Dạ', s):
             loi.append('cách nói / lộ thẻ KH')
+        if ai.CHUYEN.get('me') is not cu and tra['n'] and not z.anh:
+            loi.append('có số mà không kèm ảnh')
+        if len(s) > 560 and not re.search('soạn|gợi ý|giải thích|tính sao', q, re.I):
+            loi.append(f'dài {len(s)} ký tự')
         n += 1
         dung += not loi
         print(('✓' if not loi else '✗'), f'[{i}] {q}  ({time.time() - t:.0f}s, {z.anh} ảnh)', ('\n   → ' + '; '.join(loi)) if loi else '', '\n      ' + s.replace('\n', '\n      ')[:1500 if loi else 700], flush=True)

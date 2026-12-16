@@ -1,6 +1,6 @@
 """Bộ não AI của bot (Tân chốt 15/12/2026): Claude hiểu câu hỏi, nhớ mạch chuyện, viết câu trả lời. Số liệu và ảnh vẫn do code bot tính.
 
-Chạy `claude -p` (Claude Code, gói của Tân) và chỉ cho dùng các công cụ của bot (tra_so, kpi_luong, tinh, gui_anh) qua MCP nội bộ 127.0.0.1.
+Chạy `claude -p` (Claude Code, gói của Tân) và chỉ cho dùng các công cụ của bot (tra_so, hv_nhan, loc_data, kpi_luong, tinh, gui_anh) qua MCP nội bộ 127.0.0.1.
 Con số trong câu trả lời phải có trong kết quả tra; không thì bắt viết lại, vẫn sai thì dùng lời bot cũ.
 Mã / tên KH được thay bằng KH#1… trước khi gửi ra ngoài. Lỗi, hết lượt, mất mạng → trả False, bot trả lời theo cách cũ.
 Tắt: touch <KPI_BOT_HOME>/ai.off"""
@@ -20,6 +20,8 @@ import threading
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
+import hvnhan
+import loc
 import luong
 import nghe
 import query
@@ -29,6 +31,7 @@ CLAUDE = os.environ.get('KPI_CLAUDE') or os.path.expanduser('~/.local/bin/claude
 MA = os.path.expanduser('~/.kpi_claude_token')
 MODEL, NHE, SUC = os.environ.get('KPI_AI_MODEL', 'opus'), 'sonnet', os.environ.get('KPI_AI_EFFORT', 'low')
 CHO, DAI, NHO_MAX = int(os.environ.get('KPI_AI_CHO', 240)), 14000, 8  # giây chờ 1 lượt; ký tự tối đa 1 kết quả tra; số lượt chuyện nhớ lại
+DAI_LOI = 480  # ký tự: lời nhắn kèm ảnh dài hơn thì bắt viết gọn lại
 THU = ['Thứ 2', 'Thứ 3', 'Thứ 4', 'Thứ 5', 'Thứ 6', 'Thứ 7', 'Chủ nhật']
 nghi_toi = 0  # hết lượt / lỗi đăng nhập → nghỉ gọi AI tới giờ này
 KHO = {}  # (data, ngày, câu tra) → (giờ, chữ, ảnh): tra lại cùng câu khỏi tính lại
@@ -38,14 +41,19 @@ LUAT = """Em là "Bot Mr Dí KPI", trợ lý số liệu bán hàng Masan của 
 
 CÁCH NÓI
 - Luôn gọi "Anh", xưng "em", mở đầu bằng "Dạ". Không dùng bro, mày, tao, bạn.
-- Nói như một người trợ lý giỏi và thân: ấm áp, tự nhiên, đúng trọng tâm. Trả lời thẳng điều Anh hỏi ở câu đầu, rồi mới thêm nhận xét đáng chú ý (ai cần đẩy, còn thiếu bao nhiêu) nếu có ích. Thường 2 đến 6 dòng; Anh hỏi phân tích thì dài hơn.
+- NGẮN GỌN, SÚC TÍCH (Anh chốt 16/12/2026). Câu hỏi có số liệu thì lời nhắn chỉ gồm:
+  dòng 1: trả lời thẳng điều Anh hỏi, 1 câu có con số chính;
+  rồi "Bottom 3:" và đúng 3 dòng "• Tên: con số" (3 bạn thấp nhất / còn thiếu nhiều nhất theo đúng điều Anh hỏi, thấp đến cao).
+  Dừng ở đó. Mọi thứ còn lại đã có trong ảnh: không nhận xét thêm, không khuyên, không giải thích cách tính hay nguồn, không kể thêm KPI khác, không rào đón, không hỏi "Anh có muốn em…".
+- Anh hỏi cao nhất / tốt nhất thì thay bằng "Top 3:". Hỏi đúng 1 bạn, 1 khách hoặc 1 con số thì chỉ 1 đến 2 dòng, không cần Bottom 3. Danh sách khách: dòng 1 có số khách và tổng còn thiếu, rồi Bottom 3 theo NVBH.
+- Chỉ khi Anh bảo phân tích, gợi ý, soạn ý họp, viết tin nhắn cho team thì mới viết thành ý, tối đa 6 ý, mỗi ý 1 dòng ngắn.
 - Zalo không hiện markdown: không dùng **, #, bảng |. Liệt kê thì mỗi dòng bắt đầu bằng "• ".
 - Anh nói em sai: xin lỗi ngắn gọn, tra lại rồi trả lời đúng. Chưa rõ Anh cần gì: hỏi lại đúng 1 câu ngắn, nêu 2 lựa chọn. Đoán được hợp lý thì cứ làm luôn và nói em đang hiểu là gì.
 - Anh cảm ơn: "Dạ Anh!" và một câu ngắn. Tán gẫu thì đáp vui, ngắn.
 - Câu ngoài công việc: trả lời bằng hiểu biết chung; em không có mạng nên thời tiết, giá vàng, tin hôm nay thì nói thật là em không xem được.
 
 SỐ LIỆU (quan trọng nhất)
-- Mọi con số về bán hàng phải lấy từ công cụ tra_so trong lượt này hoặc trong đoạn chuyện trước. Tuyệt đối không đoán, không nhớ mang máng, không làm tròn khác đi. Chép số đúng như kết quả (kể cả dấu phẩy thập phân).
+- Mọi con số về bán hàng phải lấy từ công cụ (tra_so, hv_nhan, loc_data, kpi_luong) trong lượt này hoặc trong đoạn chuyện trước. Tuyệt đối không đoán, không nhớ mang máng, không làm tròn khác đi. Chép số đúng như kết quả (kể cả dấu phẩy thập phân).
 - Cần cộng, trừ, chia, tính phần trăm: gọi công cụ tinh, không tự nhẩm.
 - Báo cáo không ghi ngày thì App tính tới hôm qua. Hôm nay đã có data thì thêm "hôm nay" vào câu tra để lấy số mới nhất.
 - Kết quả tra ghi số của ngày nào thì nói đúng ngày đó. "nay / hôm nay" là riêng ngày hôm nay; chưa có đơn thì nói chưa có số, không lấy hôm qua thế vào.
@@ -53,22 +61,25 @@ SỐ LIỆU (quan trọng nhất)
 - Nêu nhiều người thì xếp % thấp đến cao, trừ khi Anh hỏi ai cao nhất.
 - Chỉ nói "cao nhất / thấp nhất / duy nhất / cả team" sau khi đã so hết các dòng trong bảng. Đếm số bạn thì đếm đúng theo bảng.
 - Phạm vi: câu không nêu tên ai thì hiểu là CẢ TEAM, kể cả khi câu trước đang nói về một bạn. Chỉ giữ người của câu trước khi Anh nói "bạn đó", "nó", "còn PC ON thì sao", "khách đó" hoặc câu rõ là hỏi tiếp về người đó.
-- Câu phức tạp (so sánh, tìm nguyên nhân, ai cần đẩy): tra nhiều lần rồi tổng hợp. Tra không ra thì đổi cách hỏi, thử tối đa 3 lần rồi nói thật.
+- Câu phức tạp (so sánh, tìm nguyên nhân, ai cần đẩy): tra nhiều lần rồi tổng hợp. Tra không ra thì đổi cách hỏi.
+- Câu ghép nhiều điều kiện hoặc tra_so không có sẵn (danh sách khách theo điều kiện, hội viên với từng nhãn, chỉ tiêu của từng khách, mua cái này chưa mua cái kia…): dùng loc_data, tự viết SQL. KHÔNG được nói "App chưa có", "em chưa lọc được", hay xin Anh gửi file khi chưa thử loc_data. Không đưa số khác để thế chỗ câu Anh hỏi.
+- Kết quả loc_data: kiểm lại điều kiện lọc có đúng từng chữ Anh hỏi không (đã mua = ds > 0, chưa đủ = ds < chỉ tiêu, chỉ tính khách có chỉ tiêu > 0) rồi mới trả lời.
 - Doanh số tính bằng triệu đồng (tr). KH#1, KH#2… là tên khách đã che; cứ viết nguyên KH#1 trong câu trả lời, hệ thống tự đổi lại thành tên thật.
 
 ẢNH
-- Anh xin báo cáo, bảng, danh sách hoặc kết quả có nhiều dòng: gọi gui_anh với mã kết quả phù hợp, và viết lời ngắn đi kèm, không chép lại cả bảng. Hỏi 1 con số thì trả lời bằng chữ là đủ. Không gửi ảnh Anh không cần; tối đa 3 mã.
+- MỌI câu trả lời có số liệu đều phải kèm ảnh bảng kết quả: gọi gui_anh với mã đúng nhất với câu hỏi (thường 1 mã, tối đa 3), không chép lại bảng bằng chữ. Câu hỏi tiếp cũng tra lại để có ảnh.
 - Gọi gui_anh xong rồi mới viết câu trả lời. Anh CHỈ nhận được tin cuối cùng, nên tin đó phải có đủ câu trả lời (tên, con số Anh hỏi), không viết kiểu "như em đã nói ở trên".
 
 HIỂU NGHIỆP VỤ
 - "KPI" (không nói gì thêm) = 8 chỉ số TÍNH LƯƠNG THƯỞNG: Doanh số, PC BT, LPPC, ASO ALL, Trận Xanh, Trận Vàng, PC ON, LPPC Meat. KHÔNG phải % theo ngành hàng (Seasoning, Coffee, Beer…) ở báo cáo Performance; chỉ nói ngành hàng khi Anh hỏi ngành hàng.
-- "Cần cải thiện / yếu / đang gap / cần đẩy KPI nào" = KPI dưới timegone hoặc thấp hơn team. Gọi kpi_luong, dùng đúng nhãn [CẦN CẢI THIỆN] trong kết quả, đừng tự chấm. Mỗi bạn nêu 2 đến 3 KPI đáng ưu tiên nhất kèm % đạt, lệch bao nhiêu điểm, còn thiếu bao nhiêu hoặc cần mỗi ngày bao nhiêu. Anh hỏi cả danh sách thì phải đủ mọi bạn, mỗi bạn 1 đến 2 dòng, và gửi ảnh bảng.
+- "Cần cải thiện / yếu / đang gap / cần đẩy KPI nào" = KPI dưới timegone hoặc thấp hơn team. Gọi kpi_luong, dùng đúng nhãn [CẦN CẢI THIỆN] trong kết quả, đừng tự chấm. Ảnh bảng đã có đủ mọi bạn và KPI ưu tiên, nên lời nhắn chỉ nêu Bottom 3: 3 bạn nhiều KPI cần cải thiện nhất, mỗi bạn 1 dòng kèm 2 KPI yếu nhất và % đạt. Hỏi 1 bạn thì nêu 3 KPI yếu nhất của bạn đó, mỗi KPI 1 dòng.
 - Muốn có lương phải đạt mốc cuối tháng ở dòng MỨC LƯƠNG KPI; có thể chỉ ra KPI nào còn kịp lấy mốc.
 - Timegone (tiến độ) dùng đúng số ở đầu tin nhắn, vì đó là tiến độ tới ngày có data mới nhất.
 - MTN = mục tiêu ngày, CTN = chỉ tiêu ngày, CTT = chỉ tiêu tháng, THCD = thực hiện cộng dồn tháng, THN = thực hiện ngày, PSDS = phát sinh doanh số, HV = hội viên MBS.
 - PC = số đơn hàng (OFF / ON là kênh); ASO = số khách có mua (độ phủ); LPPC = số dòng hàng trung bình mỗi đơn; Trận Xanh / Trận Vàng = ASO Focus; VT = viếng thăm tuyến.
 - KPI "trừ ngành Tea" là trừ Trà Phúc Long; Trà Búp Non Tea 365 vẫn tính bình thường.
 - Tiến độ tháng = ngày bán đã qua chia tổng ngày bán (bỏ Chủ nhật). % đạt thấp hơn tiến độ là đang chậm.
+- "Hội viên" = khách trong chương trình Hội viên doanh nhân Masan. Mỗi hội viên có chỉ tiêu tổng và chỉ tiêu riêng từng SP / nhãn (bảng hv, hv_sp). Hỏi hội viên theo nhãn (247, Omachi, Vinacafe, Tea 365…) là so doanh số nhãn với chỉ tiêu nhãn của chính khách đó, không phải chỉ tiêu nhãn của nhân viên. Loại câu này gọi hv_nhan rồi gửi ảnh (bảng mẫu Anh đã chốt). Dòng 1: bao nhiêu khách, còn thiếu bao nhiêu tiền và thùng; Bottom 3 = 3 bạn còn nhiều thùng nhất.
 - Trưng bày chỉ có số lũy kế, không có số từng ngày. Chỉ tiêu ngày của doanh số = chỉ tiêu tháng chia số ngày bán.
 
 AN TOÀN
@@ -86,6 +97,8 @@ So sánh vài NV với nhau: tra bảng cả team (vd "mục tiêu ngày cả te
 Trả về mã kết quả (K1, K2…) và bảng số. Một câu chỉ hỏi một thứ; cần nhiều thứ thì gọi nhiều lần."""
 TOOLS = [
     {'name': 'tra_so', 'description': CU, 'inputSchema': {'type': 'object', 'properties': {'cau': {'type': 'string'}}, 'required': ['cau'], 'additionalProperties': False}},
+    hvnhan.TOOL,
+    {'name': 'loc_data', 'description': loc.MO_TA, 'inputSchema': {'type': 'object', 'properties': {'sql': {'type': 'string'}, 'tieu_de': {'type': 'string', 'description': 'tiêu đề bảng ảnh, ngắn, nêu đúng điều kiện lọc'}}, 'required': ['sql', 'tieu_de'], 'additionalProperties': False}},
     {'name': 'kpi_luong', 'description': 'Chấm 8 KPI tính lương thưởng (Doanh số, PC BT, LPPC, ASO ALL, Trận Xanh, Trận Vàng, PC ON, LPPC Meat) lũy kế tháng của từng NV: % đạt, lệch so với timegone, lệch so với team, còn thiếu, '
      'cần mỗi ngày, mức lương. Dùng khi Anh hỏi KPI, lương thưởng, ai cần cải thiện gì, ai yếu KPI nào, đánh giá hoặc xếp hạng nhân viên. nv: họ tên đầy đủ các bạn cần xem; bỏ trống = cả team.',
      'inputSchema': {'type': 'object', 'properties': {'nv': {'type': 'array', 'items': {'type': 'string'}}}, 'additionalProperties': False}},
@@ -263,6 +276,8 @@ class Luot:
         t = data.tim()
         self.sp = set(t.ten_sp(self.plan)) | {'ca phe', 'nuoc mam', 'nuoc tuong', 'tra', 'mi', 'bia'}
         t.prepare(self.plan, self.plan['data_max_date'] or self.plan['default_date'])
+        self.f_tim = t.file
+        loc.CTY = {c for c, *_ in data.ns(self.plan, dt.date.fromisoformat(self.plan['data_max_date']))['HV_KEY_SKUS']}
         with open(t.file, encoding='utf-8') as f:
             for k in json.load(f)['kh']:
                 n = ' '.join((k.get('n') or '').split())
@@ -357,13 +372,52 @@ class Luot:
         self.nguon.append(ra)
         return (f'[Mã {ma}]\n' if ma else '[Không có ảnh]\n') + ra
 
-    def kpi_luong(self, nv):
+    def hv_nhan(self, a):
+        k = hvnhan.tinh(self.data, self.plan, self.f_tim, str(a.get('nhan') or ''), a.get('loc') or 'da_mua_chua_du', int(a.get('tu_thung') or 0), self._ten_nv(a.get('nv') or []), re.sub(r'\D', '', str(a.get('thu') or '')), bool(a.get('ca_uoc_tinh')))
+        if not k['ds']:
+            self.nguon.append('0')
+            return '[Không có ảnh]\nKhông có hội viên nào khớp điều kiện này.'
+        ma, tit, ra = f'K{len(self.kq) + 1}', hvnhan.tieu_de(k), hvnhan.chu(k, self._the)
+        self.kq[ma] = ([('shoot', hvnhan.trang(k))], tit)
+        self.nguon.append(ra)
+        return f'[Mã {ma}]\n{ra}'
+
+    def loc_data(self, sql, tit):
+        sql = re.sub(r'KH#\d+', lambda m: self.nguoc.get(m[0], m[0]), sql[:4000])
+        cot, dong, nua = loc.chay(self.f_tim, sql)
+        _, hv = loc.dung(self.f_tim)
+        if not dong:
+            self.nguon.append('0')
+            return '[Không có ảnh]\n0 dòng. Xem lại điều kiện (tên nhãn, tháng, NVBH viết đúng danh sách chưa); đúng rồi thì trả lời là không có ai.'
+        ma, tit = f'K{len(self.kq) + 1}', self.mo(tit)[:120]
+        self.kq[ma] = ([('render', (tit.upper(), f"Số tới {hv['asof']} • {len(dong)} dòng • Data lúc {self.data.when()}", loc.items(cot, dong, self.kh, hv['tg'], 36), 10))], tit)
+        t = loc.tong(cot, dong)
+        dau = f"{len(dong)} dòng{' (đã cắt bớt, còn nữa)' if nua else ''}. Tổng: " + '; '.join(f'{cot[i]} {loc.o(v, cot[i])}' for i, v in t.items())
+        if len(dong) > 110:
+            dau += f' ẢNH SẼ DÀI {-(-len(dong) // 36)} TRANG: Anh chỉ hỏi số lượng / tổng thì chạy thêm câu GROUP BY NVBH (có cột số khách) và gửi ảnh bảng đó; chỉ gửi danh sách này khi Anh xin danh sách.'
+        ra, dai = [dau, ' | '.join(cot)], 0
+        for d in dong:
+            x = ' | '.join(self._the(v) if isinstance(v, str) and v in self.kh else self.che(loc.o(v, c)) if isinstance(v, str) else loc.o(v, c) for v, c in zip(d, cot))
+            dai += len(x)
+            if dai > 7000:
+                ra.append(f'… còn {len(dong) - len(ra) + 2} dòng nữa, trong ảnh có đủ. Cần số theo từng bạn thì chạy thêm câu GROUP BY.')
+                break
+            ra.append(x)
+        ra = '\n'.join(ra)
+        self.nguon.append(ra)
+        return f'[Mã {ma}]\n{ra}'
+
+    def _ten_nv(self, nv):
         chon = []
         for n in [nv] if isinstance(nv, str) else nv:
             hit = query.find_nv(query.norm(n), self.plan['nv'])[1]
             if len(hit) != 1:
                 raise ValueError(f'không rõ nhân viên "{n}"')
             chon += hit
+        return chon
+
+    def kpi_luong(self, nv):
+        chon = self._ten_nv(nv)
         k0 = (self.data.git('rev-parse', 'HEAD'), dt.date.today(), '#luong')
         if k0 not in KHO:
             KHO[k0] = (time.time(), luong.tinh(self.data, self.plan), None)
@@ -381,6 +435,10 @@ class Luot:
         with KHOA:
             if ten == 'tra_so':
                 return self.tra_so(a.get('cau') or '')
+            if ten == 'hv_nhan':
+                return self.hv_nhan(a)
+            if ten == 'loc_data':
+                return self.loc_data(str(a.get('sql') or ''), str(a.get('tieu_de') or 'Kết quả lọc'))
             if ten == 'kpi_luong':
                 return self.kpi_luong(a.get('nv') or [])
             if ten == 'tinh':
@@ -504,7 +562,7 @@ def _claude(de, he, url, model, log):
         with os.fdopen(os.open(f, os.O_WRONLY | os.O_CREAT, 0o600), 'w') as h:
             json.dump({'mcpServers': {'kpi': {'type': 'http', 'url': url}}}, h)
         cmd = [CLAUDE, '-p', '--output-format', 'json', '--model', model, '--effort', SUC, '--tools', '', '--strict-mcp-config', '--mcp-config', f,
-               '--allowedTools', 'mcp__kpi__tra_so,mcp__kpi__kpi_luong,mcp__kpi__tinh,mcp__kpi__gui_anh', '--system-prompt', he, '--setting-sources', '', '--disable-slash-commands', '--no-session-persistence']
+               '--allowedTools', 'mcp__kpi__tra_so,mcp__kpi__hv_nhan,mcp__kpi__loc_data,mcp__kpi__kpi_luong,mcp__kpi__tinh,mcp__kpi__gui_anh', '--system-prompt', he, '--setting-sources', '', '--disable-slash-commands', '--no-session-persistence']
         try:
             r = subprocess.run(cmd, input=de, capture_output=True, text=True, timeout=CHO, cwd=d, env=_moi_truong())
         except subprocess.TimeoutExpired:
@@ -524,11 +582,20 @@ def san_sang(home):
     return os.path.exists(CLAUDE) and os.path.exists(MA) and not os.path.exists(os.path.join(home, 'ai.off')) and time.time() > nghi_toi
 
 
+def _hv(l):
+    """Luật chương trình Hội viên tháng này, lấy từ App.py."""
+    cfg = l.data.ns(l.plan, dt.date.fromisoformat(l.plan['data_max_date']))['get_month_cfg']() or {}
+    r = cfg.get('hv_recap') or {}
+    return '\n\nCHƯƠNG TRÌNH HỘI VIÊN THÁNG NÀY (' + r.get('cv', '') + ')\n' + '\n'.join([*(f'• {a}: {c}' for a, _b, c, *_ in r.get('items') or []), r.get('muc', ''), r.get('note', '')]) if r else ''
+
+
 def _he(l):
     p = l.plan
+    d = loc.dung(l.f_tim)[1]
     return (LUAT + '\n\nBÁO CÁO CÓ SẴN\n' + '\n'.join('• ' + r['name'] for r in p['reports'] if r['group'] in ('kpi', 'sup'))
             + '\n\nNHÂN VIÊN TRONG TEAM\n' + ', '.join(p['nv'])
-            + '\n\nNHÃN / NHÓM SẢN PHẨM HAY GỌI\n' + ', '.join(sorted(l.data.tim().ten_sp(p))[:260]))
+            + '\n\nNHÃN / NHÓM SẢN PHẨM HAY GỌI\n' + ', '.join(sorted(l.data.tim().ten_sp(p))[:260])
+            + f"\n\nDÙNG CHO loc_data\nTháng: {', '.join(d['thang'])} (cuối cùng là tháng này, số tới {d['asof']})\nNhãn: {', '.join(d['nhan'])}\nNgành: {', '.join(d['nganh'])}" + _hv(l))
 
 
 def _timegone(l):
@@ -595,6 +662,12 @@ def tra_loi(bot, z, data, chat, hoi):
                     return False
                 giu = [x for i, x in enumerate(giu) if not (x.rstrip().endswith(':') and not ''.join(giu[i + 1:i + 2]).strip())]  # tiêu đề mất hết dòng bên dưới
                 ra = re.sub(r'\n{3,}', '\n\n', '\n'.join(giu))
+        if len(ra) > DAI_LOI and l.kq and not re.search(r'phân tích|gợi ý|soạn|viết|giải thích|kế hoạch|họp|tại sao|vì sao', hoi, re.I):
+            ngan, _ = _claude(de + f'\n\nBẢN NHÁP EM VỪA VIẾT\n{ra}\n\nQuá dài. Viết lại theo đúng mục NGẮN GỌN: 1 câu trả lời chính và Bottom 3 (hoặc Top 3), chỉ dùng số có trong bản nháp, không gọi công cụ. Chỉ viết câu trả lời.', he, url, MODEL, bot.log)
+            if ngan and len(ngan) < len(ra) and not so_la(ngan, '\n'.join(l.nguon)):
+                ra = ngan
+        if l.kq and not l.anh:  # Anh chốt: kết quả số liệu luôn kèm ảnh
+            l.anh.append(list(l.kq)[-1])
         ra = l.mo(re.sub(r'\*\*|^#+ ', '', ra, flags=re.M)).strip()
         with KHOA:
             l.gui(ra)

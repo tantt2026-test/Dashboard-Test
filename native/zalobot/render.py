@@ -168,7 +168,7 @@ def nhe(png):
     except ImportError:
         return  # thiếu Pillow: vẫn gửi ảnh gốc
     im = Image.open(png).convert('RGB')
-    for mau, co in ((256, 1), (128, 1), (64, 1), (64, .85), (64, .7), (64, .55)):
+    for mau, co in ((256, 1), (128, 1), (64, 1), (40, 1), (28, 1), (64, .85), (64, .7), (64, .55)):
         a = im if co == 1 else im.resize((int(im.width * co), int(im.height * co)), Image.LANCZOS)
         b = io.BytesIO()
         a.quantize(mau, method=Image.Quantize.MEDIANCUT, dither=Image.Dither.NONE).save(b, 'PNG', optimize=True)
