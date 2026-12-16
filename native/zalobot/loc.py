@@ -104,7 +104,7 @@ def _dung(file):
     return c, {'thang': ml, 'nhan': brs, 'nganh': sorted({g[2] for g in grp if g[2]}), 'asof': s['asof'], 'tg': s['tg']}
 
 
-def chay(file, sql):
+def chay(file, sql, most=MAX):
     """→ (tên cột, các dòng, còn dòng nữa không)"""
     c, _ = dung(file)
     if not re.match(r'\s*(select|with)\b', sql, re.I):
@@ -114,13 +114,13 @@ def chay(file, sql):
         c.set_progress_handler(lambda: time.time() > het, 20000)
         try:
             cur = c.execute(sql.strip().rstrip(';'))
-            r = cur.fetchmany(MAX + 1)
+            r = cur.fetchmany(most + 1)
             cot = [d[0] for d in cur.description]
         except sqlite3.Error as e:
             raise ValueError(f'SQL lỗi: {e}') from None
         finally:
             c.set_progress_handler(None, 0)
-    return cot, r[:MAX], len(r) > MAX
+    return cot, r[:most], len(r) > most
 
 
 def _vn(v, le=0):
@@ -148,24 +148,36 @@ def tong(cot, dong):
     return ra
 
 
-def items(cot, dong, ten_kh, tg, n=60):
-    """Bảng ảnh cùng khuôn màu với các bảng khác của bot; có cột mã khách → thêm cột tên."""
+_tong = tong
+
+
+def items(cot, dong, ten_kh, tg, n=60, tong=True, cuoi=False):
+    """Bảng ảnh cùng khuôn màu với các bảng khác của bot; có cột mã khách → thêm cột tên. cuoi: dòng cuối đã là dòng tổng; tg None: không tô màu %."""
+    chan, dong = (dong[-1], dong[:-1]) if cuoi else (None, dong)
     T = {'bg': '#1b365d', 'fg': '#ffffff', 'b': 1, 'al': 'c'}
     i_kh = next((i for i, _ in enumerate(cot) if dong and all(isinstance(d[i], str) and d[i] in ten_kh for d in dong)), None)
 
+    le = {i for i, n_ in enumerate(cot) if '%' not in n_ for v in [[d[i] for d in dong if isinstance(d[i], (int, float))]]
+          if v and max(map(abs, v)) < 100_000 and any(abs(x - round(x)) >= .05 for x in v)}  # cột có số lẻ → cả cột 1 số lẻ cho đều
+
+    def so(v, i):
+        return _vn(v, 1) if i in le and isinstance(v, (int, float)) else o(v, cot[i])
+
     def ve(d, i):
-        v, x = d[i], {'x': o(d[i], cot[i]), 'al': 'l' if isinstance(d[i], str) and i != i_kh else 'c'}
-        if '%' in cot[i] and isinstance(v, (int, float)) and re.search('đạt|th|ct|chỉ tiêu', cot[i], re.I):
+        v, x = d[i], {'x': so(d[i], i), 'al': 'l' if isinstance(d[i], str) and i != i_kh else 'c'}
+        if tg is not None and '%' in cot[i] and isinstance(v, (int, float)) and re.search('đạt|th|ct|chỉ tiêu', cot[i], re.I):
             bg, fg = ('#e9d8fd', '#553c9a') if v >= 100 else ('#c6f6d5', '#22543d') if v >= tg else ('#fed7d7', '#742a2a')
             x.update(bg=bg, fg=fg, b=1)
         return [x] + ([{'x': ten_kh[v], 'al': 'l'}] if i == i_kh else [])
     h = [[{'x': 'STT', **T}] + [{'x': t, **T} for i, n_ in enumerate(cot) for t in ([n_, 'Tên KH'] if i == i_kh else [n_])]]
     b = [[{'x': str(k + 1), 'al': 'c'}] + [c for i in range(len(cot)) for c in ve(d, i)] for k, d in enumerate(dong)]
-    t = tong(cot, dong)
+    if chan:
+        b.append([{'x': '', **T}] + [c for i in range(len(cot)) for c in [{'x': so(chan[i], i) if chan[i] is not None else '', **T}] + ([{'x': '', **T}] if i == i_kh else [])])
+    t = _tong(cot, dong) if tong else {}
     if len(dong) > 1 and t:
         r, dau = [{'x': '', **T}], True
         for i in range(len(cot)):
-            r.append({'x': o(t[i], cot[i]) if i in t else 'TỔNG' if dau else '', **T})
+            r.append({'x': so(t[i], i) if i in t else 'TỔNG' if dau else '', **T})
             dau = False
             if i == i_kh:
                 r.append({'x': '', **T})

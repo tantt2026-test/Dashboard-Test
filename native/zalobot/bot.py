@@ -8,6 +8,7 @@ Mã bot: ~/.kpi_zalo_bot_token — không ghi vào log, không đưa vào tham s
 import contextlib
 import datetime as dt
 import json
+import mimetypes
 import os
 import re
 import shutil
@@ -98,9 +99,10 @@ class Zalo:
         b = uuid.uuid4().hex
         with open(path, 'rb') as f:
             img = f.read()
+        ten = 'bao-cao' + (os.path.splitext(path)[1].lower() or '.png')
         parts = b''.join(f'--{b}\r\nContent-Disposition: form-data; name="{k}"\r\n\r\n{v}\r\n'.encode() for k, v in fields if v)
-        parts += (f'--{b}\r\nContent-Disposition: form-data; name="{field}"; filename="bao-cao.png"\r\n'
-                  'Content-Type: image/png\r\n\r\n').encode() + img + f'\r\n--{b}--\r\n'.encode()
+        parts += (f'--{b}\r\nContent-Disposition: form-data; name="{field}"; filename="{ten}"\r\n'
+                  f'Content-Type: {mimetypes.guess_type(ten)[0] or "application/octet-stream"}\r\n\r\n').encode() + img + f'\r\n--{b}--\r\n'.encode()
         return self._sent(self.call(fn, data=parts, ctype=f'multipart/form-data; boundary={b}', timeout=90), field)
 
     def photo(self, chat, path, caption):
@@ -152,7 +154,7 @@ class HD:
     Zalo không hiện chú thích của file → phần nhận xét gửi thành tin chữ, sau file."""
 
     def __init__(self, z):
-        self.z, self.text, self.typing = z, z.text, z.typing
+        self.z, self.text, self.typing, self.file = z, z.text, z.typing, z.file
 
     def photo(self, chat, path, caption):
         dau, _, sau = caption.partition('\n')
@@ -601,18 +603,65 @@ def sched_la_lenh(text):
 NHO = {}  # chat → {'q': câu hỏi trước, 'hieu': em đã hiểu là gì, 'luc': giờ, 'sai': Anh vừa chê sai}
 
 
-def tra_loi(z, data, chat, text):
+def lenh_hen_moi(data, text):
+    """'hẹn 8h sáng mai nhắc Anh gọi khách X': không đúng cú pháp lệnh hẹn cũ → để bộ não AI cài."""
+    q = query.norm(text)
+    if re.fullmatch(r'(xem )?lich( gui)?|(xoa|thu) lich( \d+| het| tat ca)?|(bat|tat)( anh)? hd|hen|dat lich|cai lich', q):
+        return False
+    m = re.match(r'(hen|dat lich|cai lich) ', q)
+    if not m:
+        return True
+    try:
+        for it in schedule.parse(text.split(None, 1 if q.startswith('hen') else 2)[-1])[2]:
+            if not mau_ten(it) and not resolve(data, tach_hd(it)[0]):
+                return True
+    except (ValueError, Ask):
+        return True
+    return False
+
+
+TEP_DIR = os.path.join(HOME, 'tep')
+
+
+def tai_tep(msg):
+    """Ảnh / file Anh gửi → [{'p', 'ten', 'loai'}]. Chỉ tải link https của Zalo đưa, tối đa 20MB; giữ 1 ngày rồi xoá."""
+    url, ten, loai = (msg['photo_url'], 'ảnh.jpg', 'anh') if msg.get('photo_url') else (msg.get('file_url'), msg.get('file_name') or 'file', 'file')
+    if not url:
+        return []
+    os.makedirs(TEP_DIR, mode=0o700, exist_ok=True)
+    for f in os.listdir(TEP_DIR):
+        f = os.path.join(TEP_DIR, f)
+        if time.time() - os.path.getmtime(f) > 86400:
+            os.remove(f)
+    duoi = re.sub(r'[^a-z0-9.]', '', os.path.splitext(ten)[1].lower())
+    if loai == 'file' and duoi in ('.png', '.jpg', '.jpeg', '.webp'):
+        loai = 'anh'
+    if not url.startswith('https://') or loai == 'file' and duoi not in ('.xlsx', '.xls', '.xlsb', '.csv', '.pdf', '.txt', '.docx', '.pptx'):
+        raise ValueError('loại file')
+    with urllib.request.urlopen(urllib.request.Request(url, headers={'User-Agent': 'Mozilla/5.0'}), timeout=60, context=CTX) as r:
+        b = r.read(20_000_001) if r.url.startswith('https://') else b''
+    if not b or len(b) > 20_000_000:
+        raise ValueError('quá lớn')
+    p = os.path.join(TEP_DIR, uuid.uuid4().hex + (duoi or '.jpg'))
+    with os.fdopen(os.open(p, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600), 'wb') as f:
+        f.write(b)
+    return [{'p': p, 'ten': re.sub(r'\s+', ' ', ten)[:80], 'loai': loai}]
+
+
+def tra_loi(z, data, chat, text, tep=()):
     """Trả lời tin Anh hỏi trực tiếp: như người nói chuyện, nhớ câu trước, xin lỗi khi gửi sai."""
     now, cu, ai_hong = time.time(), NHO.get(chat) or {}, False
-    if ai.san_sang(HOME) and not sched_la_lenh(text) and query.norm(text) not in ('menu', 'help', 'start', '/start', 'danh sach'):  # Tân chốt 15/12/2026: mọi câu hỏi đều do Claude trả lời, trừ lệnh lịch và menu
+    if ai.san_sang(HOME) and (tep or not sched_la_lenh(text) or lenh_hen_moi(data, text)) and query.norm(text) not in ('menu', 'help', 'start', '/start', 'danh sach'):  # Tân chốt 15/12/2026: mọi câu hỏi đều do Claude trả lời, trừ lệnh lịch và menu
         try:
             hoi, hd = tach_hd(text)
-            if ai.tra_loi(sys.modules[__name__], HD(z) if hd else z, data, chat, hoi):
+            if ai.tra_loi(sys.modules[__name__], HD(z) if hd else z, data, chat, hoi, tep):
                 return
             ai_hong = True
         except Exception:  # noqa: BLE001  AI trục trặc → trả lời theo cách cũ
             ai_hong = True
             log('ai: lỗi\n' + traceback.format_exc()[-1200:])
+    if tep:
+        return z.text(chat, 'Dạ em xin lỗi Anh, em đang bị nghẽn nên chưa đọc được ảnh / file này. Chút nữa Anh gửi lại giúp em nha.')
     if now - cu.get('luc', 0) > 1800:
         cu = {}
     if cam_on(text):
@@ -651,7 +700,8 @@ HELP_SCHED = ('⏰ CÀI GIỜ TỰ GỬI\nNhắn: hẹn <giờ> <thứ> <báo c�
 
 
 def _line(s):
-    return f"#{s['id']} • {s['time']} • {schedule.days_text(s['days'])}\n   " + ', '.join(mau_ten(it) or n for it, n in zip(s['items'], s.get('names') or s['items']))
+    lan = f"{s['ngay'][8:]}/{s['ngay'][5:7]} (1 lần)" if s.get('ngay') else schedule.days_text(s['days'])
+    return f"#{s['id']} • {s['time']} • {lan}\n   " + ', '.join(mau_ten(it) or n for it, n in zip(s['items'], s.get('names') or s['items']))
 
 
 def sched_cmd(z, data, chat, text):
@@ -724,10 +774,29 @@ def cho_sync(data, s, now):
     return data.synced() < slot
 
 
+CHO_AI = []  # việc hẹn giờ của bộ não AI: làm sau khi nhả khoá (AI tra số ở luồng khác)
+
+
+def lam_viec_hen(z, data):
+    while CHO_AI:
+        chat, viec, gio = CHO_AI.pop(0)
+        ok = False
+        try:
+            ok = ai.san_sang(HOME) and ai.tra_loi(sys.modules[__name__], z, data, chat, viec, lich=True)
+        except Exception:  # noqa: BLE001
+            log('việc hẹn lỗi\n' + traceback.format_exc()[-1200:])
+        if not ok:
+            z.text(chat, f'Dạ em xin lỗi Anh, việc hẹn {gio} "{viec[:150]}" em chưa làm được. Anh nhắn lại câu này giúp em nha.')
+        log('việc hẹn', gio, 'xong' if ok else 'chưa được')
+
+
 def run_sched(z, data, s):
     data.refresh(force=True)
     thuong = z
     for it in s['items']:
+        if it.startswith(schedule.AI):
+            CHO_AI.append((s['chat'], it[len(schedule.AI):], s['time']))
+            continue
         it, hd = tach_hd(it)
         z = HD(thuong) if hd else thuong
         m = mau_req(it)
@@ -772,6 +841,7 @@ def run_due(z, data):
     if not go and not missed:
         time.sleep(20)  # còn chờ data đồng bộ về, vòng sau kiểm lại
         return
+    sch = [s for s in sch if not (s.get('ngay') and (s.get('last') or s['ngay'] < now.date().isoformat()))]  # việc hẹn 1 lần: xong thì bỏ
     _save(SCHED, sch)  # đánh dấu trước khi gửi → bot có chết giữa chừng cũng không gửi lặp
     allowed = _load(ALLOWED, []) + _load(GROUPS, [])
     for s in missed:
@@ -839,7 +909,7 @@ def group_cmd(z, uid, gid, text):
 
 def on_message(z, data, msg):
     chat, frm = msg.get('chat') or {}, msg.get('from') or {}
-    uid, text = frm.get('id'), (msg.get('text') or '').strip()
+    uid, text = frm.get('id'), (msg.get('text') or msg.get('caption') or '').strip()
     if frm.get('is_bot') or not uid:
         return
     if chat.get('chat_type') == 'GROUP':
@@ -861,10 +931,18 @@ def on_message(z, data, msg):
         return
     t = time.time()
     try:
-        if not text:
-            z.text(chat['id'], 'Dạ em nghe đây Anh! Em chỉ đọc được tin chữ thôi, Anh cần xem số nào nhắn em nha.')
+        tep = []
+        if msg.get('photo_url') or msg.get('file_url'):
+            z.typing(chat['id'])
+            try:
+                tep = tai_tep(msg)
+            except Exception as e:  # noqa: BLE001
+                log('tải file lỗi', type(e).__name__, str(e)[:80] if isinstance(e, ValueError) else '')
+                return z.text(chat['id'], 'Dạ em chưa mở được file này. Em đọc được ảnh, Excel, CSV, PDF, Word, tối đa 20MB, Anh gửi lại giúp em nha.')
+        if not text and not tep:
+            z.text(chat['id'], 'Dạ em nghe đây Anh! Em đọc được tin chữ, ảnh và file (Excel, PDF), chưa nghe được tin thoại. Anh cần xem số nào nhắn em nha.')
         else:
-            tra_loi(z, data, chat['id'], text)
+            tra_loi(z, data, chat['id'], text or '(Anh chỉ gửi ảnh / file, chưa nhắn gì thêm)', tep)
         log(f'trả lời xong {time.time() - t:.1f}s')
     except Exception:  # noqa: BLE001
         log('lỗi trả lời\n' + traceback.format_exc()[-1500:])
@@ -878,6 +956,7 @@ def main():
         try:
             with ai.KHOA:
                 run_due(z, data)
+            lam_viec_hen(z, data)
             if data.restart:
                 log('code mới → khởi động lại')
                 return
@@ -909,6 +988,7 @@ def main():
             seen = (seen + [m.get('message_id')])[-200:]
             try:
                 on_message(z, data, m)
+                lam_viec_hen(z, data)
             except Exception:  # noqa: BLE001
                 log('lỗi\n' + traceback.format_exc()[-1500:])
 

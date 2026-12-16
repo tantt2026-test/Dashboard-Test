@@ -130,6 +130,8 @@ def block(it):
         ch = [block(c) for c in it.get('ch') or []]
         head = f'<b>{_esc(it.get("title"))}</b>' if it.get('title') else ''
         return f'<div class="box">{head}{"".join(ch)}</div>' if any(ch) else ''
+    if t == 'html':  # khối AI tự vẽ, may._sach đã gỡ script / link
+        return str(it.get('x') or '')
     if t == 'msg':
         return f'<div class="box">{_esc(it.get("x"))}</div>'
     return ''  # bộ lọc, biểu đồ, ô tìm kiếm: chỉ có trong app
@@ -138,9 +140,11 @@ def block(it):
 MEASURE = ("<script>var w=document.getElementById('w');document.title=JSON.stringify({w:Math.ceil(w.getBoundingClientRect().width),"
            "h:[].map.call(document.querySelectorAll('#w>.b'),function(e){return Math.ceil(e.getBoundingClientRect().height)})})</script>")
 
+CSP = """<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'">"""  # trang có khối AI tự vẽ: không tải gì từ ngoài
+
 
 def _doc(blocks):
-    return (f'<!doctype html><meta charset="utf-8"><style>{CSS}</style><div id="w">'
+    return (f'<!doctype html><meta charset="utf-8">{CSP}<style>{CSS}</style><div id="w">'
             + ''.join(f'<div class="b">{b}</div>' for b in blocks) + '</div>'
             + MEASURE)
 

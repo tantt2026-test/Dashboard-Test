@@ -4,6 +4,7 @@ import re
 
 LATE = 90     # phút: bot vừa bật lại, trễ quá mức này thì bỏ lượt (gửi muộn dễ hiểu nhầm số)
 MAX = 30
+AI = 'AI: '  # mục lịch là câu nhờ bộ não AI làm, không phải tên báo cáo
 DAYS = ['T2', 'T3', 'T4', 'T5', 'T6', 'T7', 'CN']
 _TIME = re.compile(r'^(\d{1,2})(?::|h|g)(\d{2})?(?:p|ph)?$', re.I)
 _DAY = r'(?:t[2-7]|cn)'
@@ -67,7 +68,7 @@ def due(sch, now):
     """→ (lịch tới giờ, lịch lỡ quá LATE phút). Cả hai được đánh dấu đã xử lý hôm nay (không gửi lặp)."""
     go, missed, today = [], [], now.date().isoformat()
     for s in sch:
-        if now.weekday() not in s['days'] or s.get('last') == today:
+        if now.weekday() not in s['days'] or s.get('last') == today or s.get('ngay') and s['ngay'] != today:
             continue
         at = dt.datetime.combine(now.date(), dt.time.fromisoformat(s['time']))
         if now >= at:
@@ -79,7 +80,7 @@ def due(sch, now):
 def wait(sch, now, most=30):
     """Giây chờ tin nhắn tối đa, để không gửi trễ khi sắp tới giờ."""
     for s in sch:
-        if now.weekday() in s['days'] and s.get('last') != now.date().isoformat():
+        if now.weekday() in s['days'] and s.get('last') != now.date().isoformat() and s.get('ngay', now.date().isoformat()) == now.date().isoformat():
             d = (dt.datetime.combine(now.date(), dt.time.fromisoformat(s['time'])) - now).total_seconds()
             if 0 < d < most:
                 most = d
