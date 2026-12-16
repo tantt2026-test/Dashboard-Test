@@ -73,6 +73,7 @@ SỐ LIỆU (quan trọng nhất)
 HIỂU NGHIỆP VỤ
 - "KPI" (không nói gì thêm) = 8 chỉ số TÍNH LƯƠNG THƯỞNG: Doanh số, PC BT, LPPC, ASO ALL, Trận Xanh, Trận Vàng, PC ON, LPPC Meat. KHÔNG phải % theo ngành hàng (Seasoning, Coffee, Beer…) ở báo cáo Performance; chỉ nói ngành hàng khi Anh hỏi ngành hàng.
 - "Cần cải thiện / yếu / đang gap / cần đẩy KPI nào" = KPI dưới timegone hoặc thấp hơn team. Gọi kpi_luong, dùng đúng nhãn [CẦN CẢI THIỆN] trong kết quả, đừng tự chấm. Ảnh bảng đã có đủ mọi bạn và KPI ưu tiên, nên lời nhắn chỉ nêu Bottom 3: 3 bạn nhiều KPI cần cải thiện nhất, mỗi bạn 1 dòng kèm 2 KPI yếu nhất và % đạt. Hỏi 1 bạn thì nêu 3 KPI yếu nhất của bạn đó, mỗi KPI 1 dòng.
+- Hỏi đúng 1 KPI (ASO ALL, PC ON, LPPC, Trận Xanh…): tra_so tên KPI đó và gửi ảnh báo cáo của chính KPI đó. Bảng 8 KPI (kpi_luong) chỉ gửi khi Anh hỏi chung về KPI / lương.
 - Muốn có lương phải đạt mốc cuối tháng ở dòng MỨC LƯƠNG KPI; có thể chỉ ra KPI nào còn kịp lấy mốc.
 - Timegone (tiến độ) dùng đúng số ở đầu tin nhắn, vì đó là tiến độ tới ngày có data mới nhất.
 - MTN = mục tiêu ngày, CTN = chỉ tiêu ngày, CTT = chỉ tiêu tháng, THCD = thực hiện cộng dồn tháng, THN = thực hiện ngày, PSDS = phát sinh doanh số, HV = hội viên MBS.
@@ -249,7 +250,7 @@ class _Gom:
     nhanh = True  # báo cáo tính mất mấy phút → báo lỗi ngay để AI đổi cách tra
 
     def __init__(self):
-        self.chu = []
+        self.chu, self.them = [], []
 
     def text(self, _c, s):
         self.chu.append(s)
@@ -352,14 +353,17 @@ class Luot:
             _TL.anh, t.moi = None, False
         for k in [k for k, v in KHO.items() if k[:2] != k0[:2] or time.time() - v[0] > 1800] + list(KHO)[:-40]:
             KHO.pop(k, None)
-        KHO[k0] = (time.time(), g.chu, anh)
-        return self._viet(g.chu, anh)
+        KHO[k0] = (time.time(), g.chu, anh, g.them)
+        return self._viet(g.chu, anh, g.them)
 
-    def _viet(self, g_chu, anh):
+    def _viet(self, g_chu, anh, them=()):
         bang = []
         for k, v in anh:
             for h in v if k == 'shoot' else [f'<div>{render._esc(v[0])}</div><div>{render._esc(v[1])}</div>' + '\n'.join(b for b in map(render.block, v[2]) if b)]:
                 bang.append(doc_html(h, self.che_o, self.che))
+        for its in them:
+            x = doc_html('\n'.join(b for b in map(render.block, its) if b), self.che_o, self.che)
+            bang.append('CHI TIẾT KHÁC CỦA BÁO CÁO (không có trong ảnh)\n' + x[:6000].rsplit('\n', 1)[0])
         chu = '\n'.join(c for c in g_chu if not re.match(r'Trang \d', c))
         ra = self.che(chu) + ('\n\n' + '\n\n'.join(bang) if bang else '')
         ra = re.sub(r'(?:Địa chỉ|Điện thoại|SĐT)\s*:[^\n]*', '', ra)  # không gửi địa chỉ, số điện thoại khách ra ngoài

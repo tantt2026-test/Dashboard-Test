@@ -376,6 +376,20 @@ def gui_anh(z, chat, title, sub, items, cap0, most=render.MAX_PAGES):
         shutil.rmtree(tmp, ignore_errors=True)
 
 
+def gui_trang(z, chat, trang, cap0, ten):
+    tmp = tempfile.mkdtemp(prefix='kpibot')
+    try:
+        pages = render.shoot(trang, tmp)
+        for i, p in enumerate(pages):
+            cap = cap0 if i == 0 else f'Trang {i + 1}/{len(pages)}'
+            if not z.photo(chat, p, cap) and not z.photo(chat, p, cap):
+                z.text(chat, f'Dạ em xin lỗi Anh, ảnh {ten} gửi bị lỗi. Anh nhắn lại giúp em một lần nữa nha.')
+                return False
+        return True
+    finally:
+        shutil.rmtree(tmp, ignore_errors=True)
+
+
 NANG = ('PERFORMANCE', 'WEEKLY_PREVIEW')  # cả team: 7 phút / 2 phút trên F-51C (đo 15/12/2026)
 CHI_BANG = {'MUC_TIEU_NGAY': 'CHI TIẾT THEO NV'}  # Tân chốt 15/12/2026: Mục tiêu ngày chỉ gửi bảng số theo NV, bỏ thẻ / chữ giải thích / logic
 
@@ -422,7 +436,19 @@ def send_report(z, data, chat, plan, rep, d, nv):
             raise ValueError('báo cáo này đang tính lại, mất nhiều phút. Dùng kpi_luong (KPI từng NV), hoặc tra "hiệu suất của <tên NV> hôm nay", "viếng thăm hôm nay"')
         if not items:
             z.text(chat, 'Dạ báo cáo này em phải tính lại từ data mới, mất vài phút. Anh chờ em xíu, xong em gửi Anh liền nha.')
-    items = chi_bang(rep, items or data.report(plan, rep, d, nv))
+    items = items or data.report(plan, rep, d, nv)
+    c = mau.Ctx(data, plan, d, dt.date.today(), 'Mất mạng, chưa lấy được data mới' if data.stale else '')
+    try:
+        trang = mau.chung(c, rep, items)
+    except Exception:  # noqa: BLE001  App.py đổi bảng → vẫn gửi được theo cách cũ
+        log('khuôn chung lỗi', rep['code'], traceback.format_exc()[-800:])
+        trang = []
+    if trang:
+        if hasattr(z, 'them'):  # bộ não AI đọc thêm phần chi tiết không có trong ảnh
+            z.them.append(items)
+        ten = re.sub(r'^\d+\. *', '', rep['name'])
+        return gui_trang(z, chat, trang, f"{ten}\n{nv or 'Cả team'} • ngày {d[8:]}/{d[5:7]}" + (f'\n\n{c.nx}' if c.nx else ''), ten)
+    items = chi_bang(rep, items)
     dd = f'{d[8:]}/{d[5:7]}/{d[:4]}'
     sub = f"Ngày {dd} • {nv or 'Cả team'} • Data lúc {data.when()}" + (' • CHƯA LẤY ĐƯỢC DATA MỚI (mất mạng)' if data.stale else '')
     return gui_anh(z, chat, rep['name'], sub, items, f"{rep['name']}\n{sub}")

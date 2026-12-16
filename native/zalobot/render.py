@@ -14,6 +14,8 @@ PAGE_H = 2400     # px CSS / ảnh, dài hơn → tách ảnh
 MAX_PAGES = 3
 MAX_ROWS = 40     # bảng dài hơn (chi tiết đơn hàng…) chỉ hiện đầu bảng + dòng tổng
 HEAD_ROWS = 15
+SS = 'SS TRƯƠNG THANH TÂN'  # mau.set_ss ghi lại theo tên trong báo cáo
+_HINH = re.compile('[\U0001F000-\U0001FAFF\u2600-\u27BF\uFE0F]')  # biểu tượng ở đầu tiêu đề
 SCALE = 2
 RONG = 2560       # ảnh 2K: bề ngang tối thiểu (px)
 NANG = 680_000    # byte. Zalo bóp nhỏ + làm nhoè ảnh nặng (1,5MB bị mờ; 690KB còn nguyên nét), không phụ thuộc số px
@@ -21,8 +23,8 @@ NANG = 680_000    # byte. Zalo bóp nhỏ + làm nhoè ảnh nặng (1,5MB bị 
 CSS = """
 *{box-sizing:border-box}html,body{margin:0;background:#fff}
 #w{display:inline-block;min-width:900px;padding:20px;font-family:-apple-system,'Helvetica Neue',Arial,sans-serif;color:#1a202c;font-size:17px}
-.b{padding:6px 0}.hd{background:#1a365d;color:#fff;border-radius:10px;padding:14px 18px;font-size:22px;font-weight:700}
-.hd small{display:block;font-size:15px;font-weight:500;opacity:.85;margin-top:4px}
+.b{padding:6px 0}.hd{background:linear-gradient(90deg,#0b2a5b,#1b4e9b);color:#fff;border-radius:8px;text-align:center;padding:12px;font-size:15px;width:0;min-width:100%}.hd b{display:block;font-size:22px;margin-top:3px}
+.ti{text-align:center;color:#0b4ea2;font-weight:800;font-size:23px;margin-top:12px;width:0;min-width:100%}.su{text-align:center;color:#4a5568;font-size:14px;margin-top:4px;width:0;min-width:100%}
 table{border-collapse:collapse;width:100%}td,th{border:1px solid #bcd3e6;padding:7px 10px;white-space:nowrap;font-size:17px;text-align:center}
 th{background:#1a365d;color:#fff}tr.z td{background:#f0f7fd}tr.tg td{background:#1a365d;color:#fff;font-weight:700}
 .pb{position:relative;height:14px;min-width:150px;border-radius:7px;overflow:hidden}.pb i{position:absolute;left:0;top:0;bottom:0;border-radius:7px}.pb u{position:absolute;top:0;bottom:0;width:3px}
@@ -201,7 +203,7 @@ def shoot(docs, out_dir):
 
 def render(title, sub, items, out_dir, most=MAX_PAGES):
     """→ [đường dẫn PNG]"""
-    blocks = [f'<div class="hd">{_esc(title)}<small>{_esc(sub)}</small></div>'] + [b for b in map(block, items) if b]
+    blocks = [f'<div class="hd">SƯ ĐOÀN HCM4 - TRUNG ĐOÀN 10<b>TRACKING KPI ĐDKD - TEAM {_esc(SS)}</b></div><div class="ti">{_esc(re.sub(_HINH, "", title).strip())}</div><div class="su">{_esc(sub)}</div>'] + [b for b in map(block, items) if b]
     with tempfile.TemporaryDirectory() as tmp:
         f = os.path.join(tmp, 'a.html')
         with open(f, 'w', encoding='utf-8') as h:

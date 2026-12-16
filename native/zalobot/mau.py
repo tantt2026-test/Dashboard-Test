@@ -7,6 +7,7 @@ import os
 import re
 
 import render
+import xep
 
 KINDS = {'TO': 'Turnover', 'ASO': 'ASO Focus Trận Xanh & Trận Vàng', 'COMBO': 'ĐH Combo', 'HV': 'DS Hội Viên'}
 THU = {0: {'2', '25'}, 1: {'3', '36'}, 2: {'4', '47'}, 3: {'5', '25'}, 4: {'6', '36'}, 5: {'7', '47'}}  # như App.py compute_hv_day_metrics
@@ -123,7 +124,7 @@ class Ctx:
 
 
 def page(c, title, sub, body, note):
-    ss = c.ss.upper() or 'SS'
+    ss = c.ss.upper() or render.SS
     return (f'<!doctype html><meta charset="utf-8"><style>{CSS}</style><div id="w"><div class="b">'
             f'<div class="hd">SƯ ĐOÀN HCM4 - TRUNG ĐOÀN 10<b>TRACKING KPI ĐDKD - TEAM {render._esc(ss)}</b></div>'
             f'<div class="ti">{render._esc(title)}</div><div class="su">{render._esc(sub)}</div>'
@@ -133,6 +134,8 @@ def page(c, title, sub, body, note):
 
 def set_ss(c, tot):
     c.ss = re.sub(r'\s*total\s*$', '', tot[1], flags=re.I).strip()
+    if c.ss:
+        render.SS = c.ss.upper()
 
 
 def color_note(tg):
@@ -376,6 +379,131 @@ def hoi_vien(c):
                         'Dòng nền VÀNG = HV CHƯA MUA HÀNG trong tháng. Viếng thăm: ✓ Có ĐH · VT – KO ĐH (kèm lý do) · Đang VT · Chưa VT. TH hôm nay = đơn tạo trong ngày (bỏ hủy), '
                         f'gồm cả đơn chưa qua viếng thăm; có ĐH mà TH trống = Onetech ghi nhận có đơn nhưng file đơn hàng không thấy đơn trong ngày. Thẻ = toàn team. NV xếp theo tổng còn thiếu đến 95% (lớn → nhỏ). Màu % TH: tím ≥95% · xanh ≥{vp(tg)} · vàng ≥{vp(tg * .8)} · đỏ thấp hơn.'))
     return out
+
+
+# ---------- mọi báo cáo khác: chỉ lấy bảng theo NV, cùng 1 khuôn (Tân chốt 16/12/2026, theo ảnh KPI lương 2, 3, 4, 7, 8) ----------
+KPI8 = {'TURNOVER': ('TURNOVER — TỔNG DOANH SỐ BÁN RA', 'đồng'), 'PC_BT': ('PC BT — SỐ ĐƠN HÀNG ≥1 LINE (KÊNH OFF)', 'đơn'), 'LPPC': ('LPPC — BÌNH QUÂN LINE/PC (TRỪ MEAT & BEER)', 'line/PC'),
+        'ASO_ALL': ('ASO_ALL — BAO PHỦ TỔNG SP MASAN (OFF & ON)', 'KH'), 'ASO_FOCUS': ('ASO FOCUS TRẬN XANH', 'KH'), 'ASO_FOCUS_2': ('ASO FOCUS TRẬN VÀNG', 'KH'),
+        'PC_ON': ('PC_ON — ĐƠN HÀNG ≥1 LINE MOQ (KÊNH ON)', 'đơn'), 'LPPC_MEAT': ('LPPC_MEAT — BÌNH QUÂN LINE/PC (PROCESSED MEATS)', 'line/PC')}
+CHON = {'SUMMARY': 2, 'PERFORMANCE': 2, 'MBS_BRAND': 2, 'WEEKLY_PREVIEW': 9}  # số bảng theo NV gửi đi; còn lại 1 bảng
+TRONG_NGAY = ('SUMMARY', 'VISIT', 'PERFORMANCE', 'MUC_TIEU_NGAY')
+NHOM_MAU = (BLUE, '#2c7a7b', GOLD, '#6b46c1', '#c53030', GREEN)
+
+
+def _o(c):
+    return ' '.join(str((c or {}).get('x') if (c or {}).get('x') is not None else '').split())
+
+
+def so_vn(s, le=None):
+    """Số trong ô App.py → kiểu Việt: '48.1%' → '48,1%', '2903' → '2.903', '46.314.895.7' → '46.314.896', '1.92' → '1,92'. le: số chữ số lẻ bắt buộc."""
+    m = re.fullmatch(r'([+-]?)(\d[\d.,]*)(\s?%)?', s)
+    if not m:
+        return s
+    d, v, pt = m[1], m[2], m[3] or ''
+    if re.fullmatch(r'\d{1,3}(\.\d{3})+\.\d{1,2}', v):  # nghìn kiểu Việt dính số lẻ kiểu Anh
+        a, _, b = v.rpartition('.')
+        return d + vn(round(float(a.replace('.', '') + '.' + b)))
+    if re.fullmatch(r'\d{1,3}([.,]\d{3})+', v) and not pt:
+        return d + v.replace(',', '.')
+    if not re.fullmatch(r'\d+([.,]\d+)?', v):
+        return s
+    x = float(v.replace(',', '.'))
+    n = len(re.split('[.,]', v)[1]) if re.search('[.,]', v) else 0
+    n = min(n, 1) if pt else n if le is None else le
+    return d + f'{x:,.{n}f}'.replace(',', '_').replace('.', ',').replace('_', '.') + pt.strip()
+
+
+def bang_nv(items):
+    """Các bảng theo NV (có cột Tên NVBH, không phải danh sách KH / đơn) kèm tiêu đề đứng ngay trước."""
+    ra, dau = [], ''
+
+    def di(its):
+        nonlocal dau
+        for x in its:
+            if x['t'] == 'h':
+                dau = ''.join(str(r.get('x') or '') for r in x.get('r') or [])
+            elif x['t'] == 'tbl' and x.get('b'):
+                h = [_o(c) for r in x['h'] for c in r]
+                if any(n.upper().startswith('TÊN NV') for n in h) and not any(re.match('Mã KH|Mã CH|Tên KH|Tên CH|Outlet', n, re.I) for n in h) and sum(_o(r[0]).isdigit() for r in x['b']) == len([r for r in x['b'] if _o(r[0]).isdigit()]) > 0:
+                    ra.append((dau, x))
+                    dau = ''
+            if x.get('ch') and x['t'] != 'exp':
+                di(x['ch'])
+    di(items)
+    return ra
+
+
+def chung(c, rep, items):
+    """→ [HTML từng ảnh] theo khuôn chung; [] nếu báo cáo không có bảng theo NV."""
+    xep.xep(items)  # % thấp → cao
+    code, bang = rep['code'], bang_nv(items)
+    bang = [b for b in bang if 'CHI TIẾT THEO NV' in b[0]] or bang if code == 'MUC_TIEU_NGAY' else bang[:CHON.get(code, 1)]
+    if not bang:
+        return []
+    lp, luong = code in ('LPPC', 'LPPC_MEAT'), code in KPI8
+    tg, a, b = c.timegone()
+    T, ngay = f'T{c.d.month}', f'{c.d:%d/%m}'
+    doi = {'Chỉ Tiêu KPI': 'Chỉ tiêu' if lp else 'CT', 'Chỉ Tiêu': 'CT', 'Chỉ Tiêu Doanh Số': 'CT doanh số', 'Thực Hiện Ngày': f'TH ngày {ngay}', 'Thực Hiện': f'TH ngày {ngay}', 'TH Ngày': 'TH ngày', 'MTD': 'LPPC MTD' if lp else 'MTD',
+           '% MTD': '% so CT' if lp else '% MTD', 'Doanh Số MTD': 'DS MTD', 'Bình quân ngày': 'BQ ngày cần', 'BQ Ngày': 'BQ ngày'}
+    so = re.match(r'(\d+)\. *', rep['name'])
+    ten = re.sub(r'^\d+\. *|[^\w\s()≥<>/&.,:+·–-]', '', rep['name']).strip()
+    if luong:
+        tit = f"KPI LƯƠNG {list(KPI8).index(code) + 1}/8 · {KPI8[code][0]}"
+        m = re.search(r'\(([^()]*)\)\s*$', rep['name'])
+        tit += f' — {m[1].upper()}' if m and code.startswith('ASO_FOCUS') else ''
+    else:
+        tit = ten.upper() + (f' — NGÀY {c.d:%d/%m/%Y}' if code in TRONG_NGAY else f' — {T}/{c.d.year}')
+    htm, bang = [], [('' if d.upper().startswith('BÁO CÁO') else d, t) for d, t in bang]
+    c.nx = ''
+    for dau, t in bang:
+        hang, h = t['h'], '<table>'
+        hai, k = len(hang) > 1, 0
+        for i, r in enumerate(hang):
+            h += '<tr>'
+            for q in r:
+                x, st = _o(q), ''
+                if hai and i == 0 and (q.get('cs') or 1) > 1:
+                    st, k, x = f' style="background:{NHOM_MAU[k % len(NHOM_MAU)]}"', k + 1, x.upper()
+                h += '<th' + ''.join(f' {n}={int(q[s])}' for s, n in (('cs', 'colspan'), ('rs', 'rowspan')) if q.get(s)) + f'{st}>{render._esc(doi.get(x, x))}</th>'
+            h += '</tr>'
+        duoi = iter(hang[-1]) if hai else None  # tên cột thật của từng ô trong bảng (tiêu đề 2 tầng: ô gộp cột lấy tên ở tầng dưới)
+        cuoi = [_o(next(duoi, None)) if (q.get('cs') or 1) > 1 else _o(q) for q in hang[0] for _ in range(int(q.get('cs') or 1))]
+        tong = [r for r in t['b'] if not _o(r[0]).isdigit()]
+        than = [r for r in t['b'] if _o(r[0]).isdigit()]
+        ss = next((re.sub(r'\s*total.*$', '', _o(r[1]), flags=re.I).strip() for r in tong if re.match('SS ', _o(r[1]))), '')
+        if ss:
+            c.ss = ss
+            render.SS = ss.upper()
+        if luong:
+            p = next((i for i, n in enumerate(cuoi) if n == '% MTD'), None)
+            than.sort(key=lambda r: pct(_o(r[p])))
+            c.nx = 'Bottom 3 (% MTD):\n' + '\n'.join(f'• {_o(r[1])}: {so_vn(_o(r[p]))}' for r in than[:3]) if len(than) > 3 else ''
+        for i, r in enumerate(than + tong[-1:]):
+            last = i >= len(than)
+            h += f'<tr class="{"t" if last else "e" if i % 2 else ""}">' + td('' if last else i + 1) + td(('TỔNG SS ' + (c.ss or 'Tân').split()[-1].upper()) if last else _o(r[1]), 'n')
+            for j, q in enumerate(r[2:], 2):
+                x = _o(q)
+                if x.endswith('%'):
+                    y = so_vn(x)
+                    if last:
+                        h += td(y, 'b')
+                    elif luong:
+                        h += tp(pct(x), 100 if lp else tg, txt=y)
+                    else:
+                        bg, fg = q.get('bg'), q.get('fg')
+                        h += td(y, 'b', f'background:{render._c(bg)};color:{render._c(fg)}' if render._c(bg) and render._c(fg) else '')
+                else:
+                    h += td(so_vn(x, 2 if lp and j > 2 or _o(hang[-1][j - len(r)] if len(hang[-1]) >= len(r) - j else None).startswith('LPPC') and '%' not in x and re.search('[.,]', x) else None), 'r') if re.fullmatch(r'[+-]?[\d.,]+', x) else td(x)
+            h += '</tr>'
+        htm.append((re.sub(r'[^\w\s()≥<>/&.,:+·–—%÷\[\]-]', '', dau).strip() if len(bang) > 1 else '', h + '</table>'))
+    ngd = f'Số ngày {ngay}' if code in TRONG_NGAY else f'Lũy kế {T} {c.den().lower()}'
+    sub = (f'Nguồn: {"KPI " + so[1] if so else "Tracking thưởng"} trên App · {ngd} · Tiến độ {vp(tg)} ({a}/{b}) · Data lúc {c.sync}'
+           + (f' · Đơn vị: {KPI8[code][1]}' if luong else '') + (f' · % so chỉ tiêu {so_vn(_o(bang[0][1]["b"][0][2]))}' if lp else ''))
+    ghi = (f'Màu %: tím ≥100% · xanh ≥ {"chỉ tiêu" if lp else "tiến độ"} · vàng ≥80% {"chỉ tiêu" if lp else "tiến độ"} · đỏ thấp hơn ({"LPPC so chỉ tiêu" if lp else f"so tiến độ {vp(tg)}"}). NV xếp % thấp → cao.'
+           if luong else 'Màu % theo App.')
+    moi = 3 if code == 'WEEKLY_PREVIEW' else 1
+    cum = [htm[i:i + moi] for i in range(0, len(htm), moi)]
+    return [page(c, tit + (f' — {i + 1}/{len(cum)}' if len(cum) > 1 else ''), sub, ''.join((f'<div class="ti" style="font-size:17px;margin-bottom:8px">{render._esc(d)}</div>' if d else '') + h for d, h in g), ghi) for i, g in enumerate(cum)]
 
 
 MAKE = {'TO': turnover, 'ASO': aso, 'COMBO': combo, 'HV': hoi_vien}
