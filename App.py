@@ -17071,7 +17071,7 @@ KH_EVAL_ICON = {'Rủi ro': '🔴', 'Cơ hội': '🟢', 'Đã đạt': '✅', '
 def kh_eval(t, a, tg, ref=0.0, ref_lbl='tháng trước', levels=((100, '100%'),)):
   """Quy tắc cố định Rủi ro / Cơ hội 1 KH. t = chỉ tiêu, a = thực hiện, tg = % timegone,
   ref = DS tham chiếu cả tháng (BQ T6–T9 / tháng trước), levels = các mốc (%, nhãn) tăng dần.
-  Rủi ro: chưa phát sinh · % TH thấp hơn tiến độ ≥15 điểm · mua chậm < 70% nhịp DS tham chiếu.
+  Rủi ro: chưa phát sinh · % TH thấp hơn tiến độ ≥15% · mua chậm < 70% nhịp DS tham chiếu.
   Cơ hội: vượt tiến độ hoặc còn ≤10% CT là lên mốc kế tiếp. Đã đạt: qua mốc cao nhất."""
   if t <= 0:
     return 'Bình thường', 'Không có chỉ tiêu'
@@ -17083,7 +17083,7 @@ def kh_eval(t, a, tg, ref=0.0, ref_lbl='tháng trước', levels=((100, '100%'),
   nxt = next((lv for lv in levels if p < lv[0]), levels[-1])
   gap = max(t * nxt[0] / 100 - a, 0.0)
   if p < tg - 15:
-    return 'Rủi ro', f'Dưới tiến độ {tg - p:.0f} điểm · thiếu {_hv_tr(t * tg / 100 - a)} tr để kịp tiến độ'
+    return 'Rủi ro', f'TH {p:.0f}% / tiến độ {tg:.0f}% (chậm {round(tg) - round(p)}%) · thiếu {_hv_tr(t * tg / 100 - a)} tr để kịp tiến độ'
   if ref > 0 and a < ref * tg / 100 * 0.7:
     return 'Rủi ro', f'Mua chậm: mới {_hv_tr(a)} tr, {ref_lbl} {_hv_tr(ref)} tr/tháng'
   if p >= tg:
@@ -17091,7 +17091,7 @@ def kh_eval(t, a, tg, ref=0.0, ref_lbl='tháng trước', levels=((100, '100%'),
   if gap <= t * 0.10:
     return 'Cơ hội', f'Gần mốc {nxt[1]} · còn {_hv_tr(gap)} tr'
   if p < tg:
-    return 'Bình thường', f'Dưới tiến độ {tg - p:.0f} điểm · còn {_hv_tr(gap)} tr lên mốc {nxt[1]}'
+    return 'Bình thường', f'TH {p:.0f}% / tiến độ {tg:.0f}% (chậm {round(tg) - round(p)}%) · còn {_hv_tr(gap)} tr lên mốc {nxt[1]}'
   return 'Bình thường', f'Đúng tiến độ · còn {_hv_tr(gap)} tr lên mốc {nxt[1]}'
 
 
@@ -17249,7 +17249,7 @@ def render_hv_contrib(d, tg):
     rk = x[x['_ev'] == 'Rủi ro'].groupby('Nhóm target')['_t'].sum().sort_values(ascending=False)
     if len(rk):
       lines.append(f'🔴 Rủi ro lớn nhất ở nhóm <b>{_kh_esc(rk.index[0])}</b>: CT {_hv_tr(rk.iloc[0])} tr của KH rủi ro '
-                   f'({_kh_pct(rk.iloc[0], tot_t)} target HV) — chưa mua / dưới tiến độ ≥15 điểm / mua chậm so BQ T6–T9.')
+                   f'({_kh_pct(rk.iloc[0], tot_t)} target HV) — chưa mua / % TH thấp hơn tiến độ ≥15% / mua chậm so BQ T6–T9.')
     ck = x[x['_ev'] == 'Cơ hội'].groupby('Nhóm target')['_gapn'].sum().sort_values(ascending=False)
     if len(ck):
       lines.append(f'🟢 Cơ hội lớn nhất ở nhóm <b>{_kh_esc(ck.index[0])}</b>: '
@@ -17266,7 +17266,7 @@ def render_hv_contrib(d, tg):
   st.markdown(_kh_box(_kh_sum_lines(top, tot_t, tg, f'Top {KH_TOP_N} KH')), unsafe_allow_html=True)
   st.caption('Tỷ trọng = Target HV của KH ÷ Tổng Target HV (theo bộ lọc) · Tỷ trọng DS HV = Actual ÷ Tổng Actual · '
              f'GAP tiến độ = max(Target × {tg:.1f}% − Actual, 0) · Mốc: M1 95% / M2 100% / M3 105%. '
-             'Đánh giá: 🔴 Rủi ro = chưa phát sinh DS, hoặc % TH thấp hơn tiến độ ≥15 điểm, hoặc Actual < 70% nhịp '
+             'Đánh giá: 🔴 Rủi ro = chưa phát sinh DS, hoặc % TH thấp hơn tiến độ từ 15% trở lên, hoặc Actual < 70% nhịp '
              'BQ T6–T9 theo tiến độ · 🟢 Cơ hội = vượt tiến độ hoặc còn ≤10% Target là lên mốc kế tiếp · '
              '✅ Đã đạt = ≥105% · ⚪ còn lại.')
 
@@ -17482,7 +17482,7 @@ def render_turnover_top_kh(df, mcp_df, report_date, filter_nv=None):
              'month) · NV phụ trách theo MCP (CH ngoài MCP → NV bán nhiều nhất) · TH = DS MTD trước CK, trừ Trà Phúc Long '
              '(cùng nguồn bảng Turnover) · Tỷ trọng = CT KH ÷ Σ CT các KH của NV · DS tháng trước = SO M-1 trong file · '
              f'GAP tiến độ = max(CT × {tg:.1f}% − TH, 0) · Mốc 95% / 100%. Đánh giá: 🔴 Rủi ro = chưa phát sinh DS, hoặc '
-             '% TH thấp hơn tiến độ ≥15 điểm, hoặc TH < 70% nhịp DS tháng trước theo tiến độ · 🟢 Cơ hội = vượt tiến độ '
+             '% TH thấp hơn tiến độ từ 15% trở lên, hoặc TH < 70% nhịp DS tháng trước theo tiến độ · 🟢 Cơ hội = vượt tiến độ '
              'hoặc còn ≤10% CT là lên mốc kế tiếp · ✅ Đã đạt = ≥100% · ⚪ còn lại. Đơn vị: triệu đồng.')
 
 
