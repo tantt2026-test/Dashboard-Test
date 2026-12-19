@@ -17331,6 +17331,17 @@ def build_turnover_top_kh(df, mcp_df, report_date, filter_nv=None):
 TO_SHARE_BANDS = (('0% – <30%', 0, 30), ('30% – <50%', 30, 50), ('50% – <75%', 50, 75), ('≥ 75%', 75, float('inf')))
 
 
+# Thang màu Tỷ trọng (user 19/12/2026): càng lớn càng đỏ — 10 mức theo bảng màu user gửi (nhạt → đậm)
+KH_SHARE_SCALE = ((1, '#FFE6E6'), (2, '#FFCCCC'), (3, '#FFB2B2'), (5, '#FF9999'), (7, '#FF8080'),
+                  (10, '#FF1D1D'), (15, '#FF1919'), (25, '#CC0000'), (40, '#990000'), (float('inf'), '#660000'))
+
+
+def _kh_share_cell(v):
+  v = float(v or 0)
+  i, bg = next((k, c) for k, (lim, c) in enumerate(KH_SHARE_SCALE) if v < lim)
+  return (f'{v:.1f}%'.replace('.', ','), 'center', bg, True, '#ffffff' if i >= 5 else '#660000')
+
+
 def _kh_nv_cards_html(tops, tg):
   """Bộ Metric Card mỗi NV (Top 20 KH): % TH, TH/CT, tỷ trọng CT NV, 🔴/🟢/✅ — xếp % thấp → cao (user 19/12/2026)."""
   h = ['<style>.tok-grid{display:grid;width:100%;gap:10px;margin:6px 0 12px;'
@@ -17450,7 +17461,7 @@ def render_turnover_top_kh(df, mcp_df, report_date, filter_nv=None):
     rows.append([(str(i), 'center', None, False), (_kh_esc(r['Tên NVBH']), 'left', None, False),
                  (_kh_esc(r['_ma']), 'center', None, False), (_kh_esc(r['_ten']), 'left', None, False),
                  (_hv_tr(r['_m1']), 'right', None, False), (_hv_tr(t), 'right', None, False),
-                 (f'{r["_share"]:.1f}%'.replace('.', ','), 'center', None, True),
+                 _kh_share_cell(r['_share']),
                  (f'{r["_cum"]:.1f}%'.replace('.', ','), 'center', None, False), (_hv_tr(a), 'right', None, False),
                  (f'{p:.0f}%', 'center', _hv_pct_bg(p, tg), True),
                  (_hv_tr(max(t * tg / 100 - a, 0.0)), 'right', None, True),
