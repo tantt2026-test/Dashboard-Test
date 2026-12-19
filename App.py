@@ -17055,6 +17055,341 @@ def _hv_title(txt):
           f'font-size:clamp(16px,2.95vw,29px);line-height:1.2;padding:0;">{txt}</h3>')
 
 
+# ---------- PHÂN TÍCH KH TRỌNG SỐ LỚN — Top 20 KH · tỷ trọng · tiến độ · Rủi ro / Cơ hội (user chốt 19/12/2026) ----------
+KH_TOP_N = 20
+KH_EVAL_BG = {'Rủi ro': ('#fed7d7', '#c53030'), 'Cơ hội': ('#c6f6d5', '#22543d'),
+              'Đã đạt': ('#bee3f8', '#2a4365'), 'Bình thường': ('#edf2f7', '#2d3748')}
+KH_EVAL_ICON = {'Rủi ro': '🔴', 'Cơ hội': '🟢', 'Đã đạt': '✅', 'Bình thường': '⚪'}
+
+
+def kh_eval(t, a, tg, ref=0.0, ref_lbl='tháng trước', levels=((100, '100%'),)):
+  """Quy tắc cố định Rủi ro / Cơ hội 1 KH. t = chỉ tiêu, a = thực hiện, tg = % timegone,
+  ref = DS tham chiếu cả tháng (BQ T6–T9 / tháng trước), levels = các mốc (%, nhãn) tăng dần.
+  Rủi ro: chưa phát sinh · % TH thấp hơn tiến độ ≥15 điểm · mua chậm < 70% nhịp DS tham chiếu.
+  Cơ hội: vượt tiến độ hoặc còn ≤10% CT là lên mốc kế tiếp. Đã đạt: qua mốc cao nhất."""
+  if t <= 0:
+    return 'Bình thường', 'Không có chỉ tiêu'
+  p = a / t * 100
+  if p >= levels[-1][0]:
+    return 'Đã đạt', f'Đã đạt mốc {levels[-1][1]} ({p:.0f}%)'
+  if a <= 0:
+    return 'Rủi ro', 'Chưa phát sinh DS tháng này'
+  nxt = next((lv for lv in levels if p < lv[0]), levels[-1])
+  gap = max(t * nxt[0] / 100 - a, 0.0)
+  if p < tg - 15:
+    return 'Rủi ro', f'Dưới tiến độ {tg - p:.0f} điểm · thiếu {_hv_tr(t * tg / 100 - a)} tr để kịp tiến độ'
+  if ref > 0 and a < ref * tg / 100 * 0.7:
+    return 'Rủi ro', f'Mua chậm: mới {_hv_tr(a)} tr, {ref_lbl} {_hv_tr(ref)} tr/tháng'
+  if p >= tg:
+    return 'Cơ hội', f'Vượt tiến độ · còn {_hv_tr(gap)} tr lên mốc {nxt[1]}'
+  if gap <= t * 0.10:
+    return 'Cơ hội', f'Gần mốc {nxt[1]} · còn {_hv_tr(gap)} tr'
+  if p < tg:
+    return 'Bình thường', f'Dưới tiến độ {tg - p:.0f} điểm · còn {_hv_tr(gap)} tr lên mốc {nxt[1]}'
+  return 'Bình thường', f'Đúng tiến độ · còn {_hv_tr(gap)} tr lên mốc {nxt[1]}'
+
+
+def _kh_pct(v, tot):
+  return (f'{v / tot * 100:.1f}%'.replace('.', ',')) if tot > 0 else '–'
+
+
+def _kh_f1(v):
+  return f'{v:.1f}'.replace('.', ',')
+
+
+def _kh_esc(v):
+  import html as _h
+  return _h.escape(str(v), quote=False)
+
+
+def _kh_eval_cell(ev):
+  bg, fg = KH_EVAL_BG.get(ev, (None, None))
+  return (f'{KH_EVAL_ICON.get(ev, "")} {ev}', 'center', bg, True, fg)
+
+
+def _kh_top_rows(x, tot_t, tg, name_col, code_col, ten_col, extra=None):
+  """Dòng bảng Top KH: x đã sắp theo _t giảm dần, có _t, _a, _ev, _note. extra(r) → ô chèn sau Tên KH."""
+  rows, cum = [], 0.0
+  for i, (_, r) in enumerate(x.iterrows(), 1):
+    t, a = float(r['_t']), float(r['_a'])
+    cum += t
+    p = a / t * 100 if t > 0 else 0.0
+    rows.append([(str(i), 'center', None, False), (str(r.get(name_col, '') or ''), 'left', None, False),
+                 (str(r.get(code_col, '') or ''), 'center', None, False),
+                 (str(r.get(ten_col, '') or ''), 'left', None, False)]
+                + (extra(r) if extra else [])
+                + [(_hv_tr(t), 'right', None, False), (_kh_pct(t, tot_t), 'center', None, True),
+                   (_kh_pct(cum, tot_t), 'center', None, False), (_hv_tr(a), 'right', None, False),
+                   (f'{p:.0f}%', 'center', _hv_pct_bg(p, tg), True),
+                   (_hv_tr(max(t * tg / 100 - a, 0.0)), 'right', None, True),
+                   _kh_eval_cell(r['_ev']), (str(r['_note']), 'left', None, False)])
+  return rows
+
+
+def _kh_box(lines, color='#034ea2'):
+  return (f'<div style="border:1.5px solid {color};border-radius:8px;padding:8px 12px;margin:6px 0 10px;'
+          f'background:#f7fbff;font-size:13px;line-height:1.55;color:#1a202c;">'
+          + '<br>'.join(lines) + '</div>')
+
+
+def _kh_sum_lines(top, tot_t, tg, who='Top 20 KH'):
+  """2–3 câu tóm tắt nhóm Top KH."""
+  t, a = float(top['_t'].sum()), float(top['_a'].sum())
+  p = a / t * 100 if t > 0 else 0.0
+  rr = top[top['_ev'] == 'Rủi ro']
+  ch = top[top['_ev'] == 'Cơ hội']
+  dd = top[top['_ev'] == 'Đã đạt']
+  L = [f'<b>{who}</b> chiếm <b>{_kh_pct(t, tot_t)}</b> chỉ tiêu ({_hv_tr(t)} / {_hv_tr(tot_t)} tr) · '
+       f'TH {_hv_tr(a)} tr = <b>{_kh_f1(p)}%</b> so tiến độ {_kh_f1(tg)}% '
+       + ('✅ đúng tiến độ' if p >= tg else f'⚠️ thiếu {_hv_tr(max(t * tg / 100 - a, 0))} tr để kịp tiến độ')]
+  if len(rr):
+    names = _kh_esc(', '.join(str(n) for n in rr.sort_values('_t', ascending=False)['_ten'].head(3)))
+    L.append(f'🔴 <b>Rủi ro {len(rr)} KH</b> · CT {_hv_tr(rr["_t"].sum())} tr ({_kh_pct(rr["_t"].sum(), t)} nhóm) · '
+             f'lớn nhất: {names}')
+  if len(ch):
+    names = _kh_esc(', '.join(str(n) for n in ch.sort_values('_t', ascending=False)['_ten'].head(3)))
+    L.append(f'🟢 <b>Cơ hội {len(ch)} KH</b> · còn {_hv_tr(ch["_gapn"].sum())} tr là lên mốc kế tiếp · '
+             f'ưu tiên: {names}' + (f' · ✅ đã đạt {len(dd)} KH' if len(dd) else ''))
+  elif len(dd):
+    L.append(f'✅ Đã đạt {len(dd)} KH')
+  return L
+
+
+def _kh_apply_eval(x, tg, ref_col=None, ref_lbl='tháng trước', levels=((100, '100%'),)):
+  x = x.copy()
+  ev = [kh_eval(float(t), float(a), tg, float(r) if ref_col else 0.0, ref_lbl, levels)
+        for t, a, r in zip(x['_t'], x['_a'], x[ref_col] if ref_col else [0] * len(x))]
+  x['_ev'] = [e for e, _ in ev]
+  x['_note'] = [n for _, n in ev]
+
+  def _gn(t, a):
+    if t <= 0:
+      return 0.0
+    p = a / t * 100
+    nxt = next((lv for lv in levels if p < lv[0]), None)
+    return max(t * nxt[0] / 100 - a, 0.0) if nxt else 0.0
+  x['_gapn'] = [_gn(float(t), float(a)) for t, a in zip(x['_t'], x['_a'])]
+  return x
+
+
+_KH_TOP_HEAD_TAIL = ['Chỉ tiêu', 'Tỷ trọng', 'Cộng dồn', 'TH', '% TH', 'GAP tiến độ', 'Đánh giá', 'Rủi ro / Cơ hội']
+KH_TOP_FZ_W = [36, 130, 82, 150]
+
+
+def _kh_head(cols):
+  return ('<tr>' + ''.join(_hv_th(c).replace('style="', f'style="{_hv_sticky(j, KH_TOP_FZ_W)}z-index:3;', 1)
+                           if j < len(KH_TOP_FZ_W) else _hv_th(c) for j, c in enumerate(cols)) + '</tr>')
+
+
+def _kh_tot(x, tot_t, tg, n_lead, label='TỔNG TOP 20'):
+  t, a = float(x['_t'].sum()), float(x['_a'].sum())
+  p = a / t * 100 if t > 0 else 0.0
+  return ([('', 'center', None, True), (label, 'left', None, True)] + [('', 'center', None, True)] * n_lead
+          + [(_hv_tr(t), 'right', None, True), (_kh_pct(t, tot_t), 'center', None, True), ('', 'center', None, True),
+             (_hv_tr(a), 'right', None, True), (f'{p:.1f}%'.replace('.', ','), 'center', None, True),
+             (_hv_tr(max(t * tg / 100 - a, 0.0)), 'right', None, True),
+             (f'🔴 {int((x["_ev"] == "Rủi ro").sum())} · 🟢 {int((x["_ev"] == "Cơ hội").sum())}', 'center', None, True),
+             ('', 'left', None, True)])
+
+
+# --- Hội viên: 5 nhóm target + Top 20 KH ---
+HV_LEVELS = ((95, 'M1 95%'), (100, 'M2 100%'), (105, 'M3 105%'))
+
+
+def render_hv_contrib(d, tg):
+  """Phân tích contribute DS Hội viên theo 5 nhóm target + Top 20 KH (user 19/12/2026)."""
+  if d is None or d.empty:
+    return
+  x = d.copy()
+  x['_ten'] = x.get('Tên CH', '')
+  x = _kh_apply_eval(x, tg, '_rr', 'BQ T6–T9', HV_LEVELS)
+  tot_t, tot_a = float(x['_t'].sum()), float(x['_a'].sum())
+  st.markdown(_hv_title('PHÂN TÍCH CONTRIBUTE DOANH SỐ HỘI VIÊN – NHÓM KH · RỦI RO / CƠ HỘI'), unsafe_allow_html=True)
+  _hc = ['Nhóm target', 'Số KH', 'Target', 'Tỷ trọng Target', 'Actual', 'Tỷ trọng DS HV', '% TH', 'GAP tiến độ',
+         '🔴 Rủi ro', 'CT rủi ro', '🟢 Cơ hội', 'GAP lên mốc', '✅ Đã đạt']
+  head = '<tr>' + _hv_th(_hc[0], fz=_hv_sticky(0, HV_SUM_FZ_W)) + ''.join(_hv_th(c) for c in _hc[1:]) + '</tr>'
+  rows, lines = [], []
+
+  def _cells(name, s, color=None):
+    t, a = float(s['_t'].sum()), float(s['_a'].sum())
+    p = a / t * 100 if t > 0 else 0.0
+    rr, ch = s[s['_ev'] == 'Rủi ro'], s[s['_ev'] == 'Cơ hội']
+    first = (name, 'center', color, True, '#ffffff') if color else (name, 'center', None, True)
+    return [first, (str(len(s)), 'center', None, True), (_hv_tr(t), 'right', None, False),
+            (_kh_pct(t, tot_t), 'center', None, True), (_hv_tr(a), 'right', None, False),
+            (_kh_pct(a, tot_a), 'center', None, True),
+            (f'{p:.1f}%'.replace('.', ','), 'center', None if not color else _hv_pct_bg(p, tg), True),
+            (_hv_tr(max(t * tg / 100 - a, 0.0)), 'right', None, False),
+            (str(len(rr)) if len(rr) else '–', 'center', '#fed7d7' if len(rr) else None, True),
+            (_hv_tr(rr['_t'].sum()), 'right', None, False),
+            (str(len(ch)) if len(ch) else '–', 'center', '#c6f6d5' if len(ch) else None, True),
+            (_hv_tr(ch['_gapn'].sum()), 'right', None, False),
+            (str(int((s['_ev'] == 'Đã đạt').sum())) or '–', 'center', None, False)]
+  for name, _, _, color in HV_BANDS:
+    s = x[x['Nhóm target'] == name]
+    rows.append(_cells(name, s, color))
+  tot = [c[:4] for c in _cells('TỔNG SS', x)]
+  st.markdown(_hv_table(head, rows, tot, HV_SUM_FZ_W), unsafe_allow_html=True)
+  # nhận định theo nhóm: nhóm chiếm DS lớn nhất + nhóm có nhiều CT rủi ro nhất
+  bt = x.groupby('Nhóm target').agg(t=('_t', 'sum'), a=('_a', 'sum'), n=('_t', 'size'))
+  if not bt.empty and tot_t > 0:
+    big = bt.sort_values('t', ascending=False)
+    b1 = big.index[0]
+    top2 = big.head(2)
+    lines.append(f'📌 Nhóm <b>{_kh_esc(b1)}</b> chiếm tỷ trọng lớn nhất: <b>{_kh_pct(big.loc[b1, "t"], tot_t)}</b> target '
+                 f'· {int(big.loc[b1, "n"])} KH · % TH {_kh_f1(big.loc[b1, "a"] / big.loc[b1, "t"] * 100)}% '
+                 f'(tiến độ {_kh_f1(tg)}%). 2 nhóm lớn nhất ({_kh_esc(" + ".join(top2.index))}) = '
+                 f'{_kh_pct(top2["t"].sum(), tot_t)} target HV.')
+    rk = x[x['_ev'] == 'Rủi ro'].groupby('Nhóm target')['_t'].sum().sort_values(ascending=False)
+    if len(rk):
+      lines.append(f'🔴 Rủi ro lớn nhất ở nhóm <b>{_kh_esc(rk.index[0])}</b>: CT {_hv_tr(rk.iloc[0])} tr của KH rủi ro '
+                   f'({_kh_pct(rk.iloc[0], tot_t)} target HV) — chưa mua / dưới tiến độ ≥15 điểm / mua chậm so BQ T6–T9.')
+    ck = x[x['_ev'] == 'Cơ hội'].groupby('Nhóm target')['_gapn'].sum().sort_values(ascending=False)
+    if len(ck):
+      lines.append(f'🟢 Cơ hội lớn nhất ở nhóm <b>{_kh_esc(ck.index[0])}</b>: '
+                   f'{int(((x["_ev"] == "Cơ hội") & (x["Nhóm target"] == ck.index[0])).sum())} KH vượt / gần mốc, '
+                   f'còn {_hv_tr(ck.iloc[0])} tr là lên mốc kế tiếp (M1 95% / M2 100% / M3 105%).')
+  st.markdown(_kh_box(lines), unsafe_allow_html=True)
+  top = x.sort_values('_t', ascending=False).head(KH_TOP_N)
+  st.markdown(_hv_title(f'TOP {KH_TOP_N} KH HỘI VIÊN CONTRIBUTE LỚN NHẤT (theo Target HV)'), unsafe_allow_html=True)
+  cols = ['STT', 'NVBH', 'Mã CH', 'Tên CH', 'Nhóm target', 'RR T6–T9'] + _KH_TOP_HEAD_TAIL
+  rows = _kh_top_rows(top, tot_t, tg, 'Tên NVBH', 'Outlet Code', 'Tên CH',
+                      extra=lambda r: [(str(r['Nhóm target']), 'center', None, False),
+                                       (_hv_tr(r['_rr']), 'right', None, False)])
+  st.markdown(_hv_table(_kh_head(cols), rows, _kh_tot(top, tot_t, tg, 4), KH_TOP_FZ_W), unsafe_allow_html=True)
+  st.markdown(_kh_box(_kh_sum_lines(top, tot_t, tg, f'Top {KH_TOP_N} KH')), unsafe_allow_html=True)
+  st.caption('Tỷ trọng = Target HV của KH ÷ Tổng Target HV (theo bộ lọc) · Tỷ trọng DS HV = Actual ÷ Tổng Actual · '
+             f'GAP tiến độ = max(Target × {tg:.1f}% − Actual, 0) · Mốc: M1 95% / M2 100% / M3 105%. '
+             'Đánh giá: 🔴 Rủi ro = chưa phát sinh DS, hoặc % TH thấp hơn tiến độ ≥15 điểm, hoặc Actual < 70% nhịp '
+             'BQ T6–T9 theo tiến độ · 🟢 Cơ hội = vượt tiến độ hoặc còn ≤10% Target là lên mốc kế tiếp · '
+             '✅ Đã đạt = ≥105% · ⚪ còn lại.')
+
+
+@st.cache_data(show_spinner=False)
+def _kh_outlet_info(path, mtime):
+  """TARGETACTUAL BY OUTLET → bảng Mã CH, Tên CH, Chỉ tiêu tháng, DS tháng trước (đơn vị đồng = file × 1000)."""
+  raw = _read_xl_safe(path, header=None)
+  hdr = 0
+  for i in range(min(15, len(raw))):
+    rs = ' '.join(str(x) for x in raw.iloc[i].tolist()).lower()
+    if 'outlet' in rs and 'code' in rs and 'target' in rs:
+      hdr = i
+      break
+  t = raw.iloc[hdr + 1:].copy()
+  t.columns = [str(c).strip() for c in raw.iloc[hdr].tolist()]
+  c_ma = find_col(t, ['Outlet code', 'Outlet Code', 'OUTLET_CODE'])
+  c_tg = find_col(t, ['Target current month'])
+  if not c_ma or not c_tg:
+    return pd.DataFrame(columns=['_ma', '_ten', '_t', '_m1'])
+  c_ten, c_m1 = find_col(t, ['Outlet name', 'Outlet Name']), find_col(t, ['SO M-1'])
+  o = pd.DataFrame({
+      '_ma': t[c_ma].astype(str).str.strip().str.replace(r'\.0$', '', regex=True),
+      '_ten': t[c_ten].astype(str).str.strip() if c_ten else '',
+      '_t': pd.to_numeric(t[c_tg], errors='coerce').fillna(0.0) * 1000.0,
+      '_m1': (pd.to_numeric(t[c_m1], errors='coerce').fillna(0.0) * 1000.0) if c_m1 else 0.0})
+  return o.groupby('_ma', as_index=False).agg(_ten=('_ten', 'first'), _t=('_t', 'max'), _m1=('_m1', 'max'))
+
+
+TO_LEVELS = ((95, '95%'), (100, '100%'))
+
+
+def build_turnover_top_kh(df, mcp_df, report_date, filter_nv=None):
+  """Top 20 KH theo Chỉ tiêu (TARGETACTUAL BY OUTLET) của từng NV + DS MTD (cùng nguồn bảng Turnover)."""
+  p = os.path.join(get_data_dir(), 'TARGETACTUAL BY OUTLET.xlsx')
+  if not os.path.isfile(p) or df is None or df.empty or 'date' not in df.columns:
+    return pd.DataFrame(), 0.0
+  info = _kh_outlet_info(p, os.path.getmtime(p))
+  _, _, _, tg = get_timegone_stats(report_date)
+  d = df[(df['date'] >= date(report_date.year, report_date.month, 1)) & (df['date'] <= _rd_day(report_date))]
+  d = kpi_drop_phuclong(d)
+  c_v = find_col(d, ['Thành tiền trước CK', 'Thành tiền trước chiết khấu']) or 'Thành tiền trước CK'
+  c_ma = find_col(d, ['Mã CH', 'Outlet Code', 'Mã KH'])
+  if not c_ma or c_v not in d.columns:
+    return pd.DataFrame(), tg
+  d = d.assign(_ma=d[c_ma].astype(str).str.strip().str.replace(r'\.0$', '', regex=True),
+               _nv=d['Tên NVBH'].astype(str).str.strip(), _v=pd.to_numeric(d[c_v], errors='coerce').fillna(0.0))
+  act = d.groupby('_ma')['_v'].sum()
+  # NV phụ trách: MCP; CH không có trên MCP → NV bán nhiều nhất trong tháng
+  _g, _mg, _nvl, _nvm, ma_to_nv, _f = _vip_base_maps(mcp_df, None, channel='ALL')
+  nv_ord = d.groupby(['_ma', '_nv'])['_v'].sum().reset_index().sort_values('_v').drop_duplicates('_ma', keep='last')
+  nv_ord = dict(zip(nv_ord['_ma'], nv_ord['_nv']))
+  x = info.copy()
+  extra = sorted(set(act.index) - set(x['_ma']))
+  if extra:
+    x = pd.concat([x, pd.DataFrame({'_ma': extra, '_ten': '', '_t': 0.0, '_m1': 0.0})], ignore_index=True)
+  x['Tên NVBH'] = [str(ma_to_nv.get(m) or nv_ord.get(m) or '').strip() for m in x['_ma']]
+  x = x[x['Tên NVBH'].ne('') & x['Tên NVBH'].str.lower().ne('nan')]
+  if nv_selected(filter_nv):
+    x = filter_df_by_nv(x, 'Tên NVBH', filter_nv)
+  x['_a'] = x['_ma'].map(act).fillna(0.0)
+  ten_ord = d.groupby('_ma')['Tên CH'].first() if 'Tên CH' in d.columns else pd.Series(dtype=str)
+  x['_ten'] = [t if t and t.lower() != 'nan' else str(ten_ord.get(m, '')) for m, t in zip(x['_ma'], x['_ten'])]
+  x = x[(x['_t'] > 0) | (x['_a'] > 0)]
+  return _kh_apply_eval(x, tg, '_m1', 'tháng trước', TO_LEVELS), tg
+
+
+def render_turnover_top_kh(df, mcp_df, report_date, filter_nv=None):
+  x, tg = build_turnover_top_kh(df, mcp_df, report_date, filter_nv)
+  if x is None or x.empty:
+    st.caption('Chưa có file TARGETACTUAL BY OUTLET tháng này → chưa phân tích được Top KH.')
+    return
+  st.markdown(_hv_title(f'PHÂN TÍCH TOP {KH_TOP_N} KH TRỌNG SỐ LỚN THEO TỪNG NV – TIẾN ĐỘ · RỦI RO / CƠ HỘI'),
+              unsafe_allow_html=True)
+  tops, srows = [], []
+  for nv, g in x.groupby('Tên NVBH'):
+    top = g.sort_values(['_t', '_a'], ascending=False).head(KH_TOP_N)
+    tops.append((nv, g, top))
+  _hc = ['Tên NVBH', 'Số KH có CT', 'CT NV (Σ KH)', f'CT Top {KH_TOP_N}', 'Tỷ trọng', 'DS NV MTD', f'TH Top {KH_TOP_N}',
+         'Tỷ trọng DS', f'% TH Top {KH_TOP_N}', 'GAP tiến độ', '🔴 Rủi ro', 'CT rủi ro', '🟢 Cơ hội', 'GAP lên mốc', '✅ Đã đạt']
+  head = '<tr>' + _hv_th(_hc[0], fz=_hv_sticky(0, HV_NV_FZ_W)) + ''.join(_hv_th(c) for c in _hc[1:]) + '</tr>'
+
+  def _cells(name, g, top, bold=False):
+    gt, ga = float(g['_t'].sum()), float(g['_a'].sum())
+    t, a = float(top['_t'].sum()), float(top['_a'].sum())
+    p = a / t * 100 if t > 0 else 0.0
+    rr, ch = top[top['_ev'] == 'Rủi ro'], top[top['_ev'] == 'Cơ hội']
+    return [(name, 'left', None, True), (str(int((g['_t'] > 0).sum())), 'center', None, False),
+            (_hv_tr(gt), 'right', None, False), (_hv_tr(t), 'right', None, False),
+            (_kh_pct(t, gt), 'center', None, True), (_hv_tr(ga), 'right', None, False),
+            (_hv_tr(a), 'right', None, False), (_kh_pct(a, ga), 'center', None, True),
+            (f'{p:.1f}%'.replace('.', ','), 'center', None if bold else _hv_pct_bg(p, tg), True),
+            (_hv_tr(max(t * tg / 100 - a, 0.0)), 'right', None, False),
+            (str(len(rr)) if len(rr) else '–', 'center', None if bold else ('#fed7d7' if len(rr) else None), True),
+            (_hv_tr(rr['_t'].sum()), 'right', None, False),
+            (str(len(ch)) if len(ch) else '–', 'center', None if bold else ('#c6f6d5' if len(ch) else None), True),
+            (_hv_tr(ch['_gapn'].sum()), 'right', None, False),
+            (str(int((top['_ev'] == 'Đã đạt').sum())) or '–', 'center', None, False)]
+
+  def _pt(top):
+    t = float(top['_t'].sum())
+    return float(top['_a'].sum()) / t * 100 if t > 0 else 0.0
+  tops.sort(key=lambda z: _pt(z[2]))  # % TH thấp → cao (user chốt)
+  rows = [_cells(nv, g, top) for nv, g, top in tops]
+  all_top = pd.concat([z[2] for z in tops]) if tops else x.head(0)
+  tot = [c[:4] for c in _cells('TỔNG CỘNG', x, all_top, bold=True)]
+  st.markdown(_hv_table(head, rows, tot, HV_NV_FZ_W), unsafe_allow_html=True)
+  L = _kh_sum_lines(all_top, float(x['_t'].sum()), tg, f'Top {KH_TOP_N} KH của {len(tops)} NV')
+  if tops:
+    low = [f'{nv} ({_pt(top):.0f}%)' for nv, _, top in tops[:3]]
+    L.append('⚠️ Top KH dưới tiến độ nhiều nhất: ' + ', '.join(low))
+  st.markdown(_kh_box(L), unsafe_allow_html=True)
+  cols = ['STT', 'NVBH', 'Mã CH', 'Tên CH', 'DS tháng trước'] + _KH_TOP_HEAD_TAIL
+  for nv, g, top in tops:
+    gt = float(g['_t'].sum())
+    st.markdown(_hv_title(f'{nv} · TOP {len(top)} KH · {_kh_pct(float(top["_t"].sum()), gt)} chỉ tiêu NV · '
+                          f'% TH {_pt(top):.1f}%'.replace('.', ',')), unsafe_allow_html=True)
+    rows = _kh_top_rows(top, gt, tg, 'Tên NVBH', '_ma', '_ten',
+                        extra=lambda r: [(_hv_tr(r['_m1']), 'right', None, False)])
+    st.markdown(_hv_table(_kh_head(cols), rows, _kh_tot(top, gt, tg, 3, f'TỔNG TOP {len(top)}'), KH_TOP_FZ_W),
+                unsafe_allow_html=True)
+  st.caption(f'Top {KH_TOP_N} KH mỗi NV xếp theo Chỉ tiêu tháng của KH (file TARGETACTUAL BY OUTLET, cột Target current '
+             'month) · NV phụ trách theo MCP (CH ngoài MCP → NV bán nhiều nhất) · TH = DS MTD trước CK, trừ Trà Phúc Long '
+             '(cùng nguồn bảng Turnover) · Tỷ trọng = CT KH ÷ Σ CT các KH của NV · DS tháng trước = SO M-1 trong file · '
+             f'GAP tiến độ = max(CT × {tg:.1f}% − TH, 0) · Mốc 95% / 100%. Đánh giá: 🔴 Rủi ro = chưa phát sinh DS, hoặc '
+             '% TH thấp hơn tiến độ ≥15 điểm, hoặc TH < 70% nhịp DS tháng trước theo tiến độ · 🟢 Cơ hội = vượt tiến độ '
+             'hoặc còn ≤10% CT là lên mốc kế tiếp · ✅ Đã đạt = ≥100% · ⚪ còn lại. Đơn vị: triệu đồng.')
+
+
 def render_hv_tracking(df_brand, filter_nv, mcp_df, report_date, f_thu_vt=None):
   """Tab nhỏ 'Tracking Hội Viên' trong Báo Cáo Hội Viên (T12)."""
   res = build_mbs_brand_report(df_brand, filter_nv, mcp_df=mcp_df)
@@ -17101,6 +17436,10 @@ def render_hv_tracking(df_brand, filter_nv, mcp_df, report_date, f_thu_vt=None):
              f' Check NV: Đạt / Rớt Nhiệm vụ 2 của Hội viên (cột Đạt nhiệm vụ).'
              f' MT/VT (từ bảng 3) = GAP mức chọn (M1 95% / M2 100% / M3 105%) ÷ Số lần VT còn lại trong tháng (các ngày sau {report_date.strftime("%d/%m")},'
              ' theo Thứ VT + tuần chẵn/lẻ của KH trên MCP); hết lần VT → MT/VT = cả GAP; dòng TỔNG = Tổng GAP ÷ Tổng số lần VT còn lại.')
+  try:
+    render_hv_contrib(d, tg)
+  except Exception as _e_kc:
+    st.caption(f'Không dựng được phần phân tích contribute: {_e_kc}')
   _csv = d.assign(**{'GAP 95%': d['_can95'], 'GAP 100%': d['_can100'], 'GAP 105%': d['_can105'], 'GAP tiến độ': d['_gap'], 'RR T6-T9': d['_rr']})
   _csv = _csv.drop(columns=[c for c in _csv.columns if str(c).startswith('_')])
   st.download_button('📥 Tải CSV Tracking Hội Viên', _csv.to_csv(index=False).encode('utf-8-sig'),
@@ -29299,6 +29638,12 @@ if _nav == '📊 BÁO CÁO KPI':
         )
     except Exception as _e_vip:
       st.caption(f'Không tải được bảng DS theo nhóm VIP: {_e_vip}')
+
+    # ---- Top 20 KH trọng số lớn theo từng NV · Rủi ro / Cơ hội (user 19/12/2026) ----
+    try:
+      render_turnover_top_kh(df, mcp, report_date, filter_nv)
+    except Exception as _e_tk:
+      st.caption(f'Không dựng được phần Top KH: {_e_tk}')
 
     # ---- Chi tiết ĐH + SP + Slicer (TURNOVER: có lọc L1) ----
     try:
