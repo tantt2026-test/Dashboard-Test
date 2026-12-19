@@ -16893,7 +16893,10 @@ def render_hv_band_detail_html(d, band, color, tg, nv_ct=None, lvl='M1 95%'):
   cols = (['STT', 'NVBH', 'Mã CH', 'Tên CH', 'Check NV', 'Thứ VT', 'Member type', 'RR T6–T9', 'Target']
           + (['Contribution'] if share else [])
           + ['Actual', '% TH', 'GAP 95%', 'GAP 100%', 'GAP 105%', 'Số lần VT còn lại', f'MT/VT {lvl}',
-             'Brand chưa mua', 'Nhóm'])
+             'Brand chưa mua', 'Nhóm', 'Đánh giá', 'Rủi ro / Cơ hội'])
+  # Đánh giá Rủi ro / Cơ hội từng KH — cùng quy tắc bảng Top 20 (user 19/12/2026)
+  _evs = [kh_eval(float(tt), float(aa), tg, float(rr or 0), 'BQ T6–T9', HV_LEVELS)
+          for tt, aa, rr in zip(x['_t'], x['_a'], x['_rr'])]
   t, a = float(x['_t'].sum()), float(x['_a'].sum())
   p = a / t * 100 if t > 0 else 0.0
   _ps = f'{p:.1f}%'.replace('.', ',')
@@ -16930,6 +16933,7 @@ def render_hv_band_detail_html(d, band, color, tg, nv_ct=None, lvl='M1 95%'):
         ('–' if n_vt is None or pd.isna(n_vt) else str(int(n_vt)), 'center', None, False),
         (_hv_mtvt(gap, n_vt), 'right', '#fefcbf' if gap > 0 else None, True),
         (str(r.get('Brand Chưa mua', '') or ''), 'left', None, False), (r['Nhóm KH'], 'center', None, True),
+        _kh_eval_cell(_evs[i - 1][0]), (_kh_esc(_evs[i - 1][1]), 'left', None, False),
     ])
   n_tot = int(pd.to_numeric(x['_vt'], errors='coerce').fillna(0).sum()) if '_vt' in x else 0
   tot = ([('', 'center', None, False)] * 6 + [(f'TỔNG {band}', 'center', None, True),
@@ -16939,7 +16943,9 @@ def render_hv_band_detail_html(d, band, color, tg, nv_ct=None, lvl='M1 95%'):
          (f'{p:.0f}%', 'center', None, True), (_hv_tr(x['_can95'].sum()), 'right', None, True),
          (_hv_tr(x['_can100'].sum()), 'right', None, True), (_hv_tr(x['_can105'].sum()), 'right', None, True),
          (str(n_tot), 'center', None, True), (_hv_mtvt(float(x[gcol].sum()), n_tot), 'right', None, True),
-         ('', 'center', None, False), ('', 'center', None, False)])
+         ('', 'center', None, False), ('', 'center', None, False),
+         (f'🔴 {sum(e == "Rủi ro" for e, _ in _evs)} · 🟢 {sum(e == "Cơ hội" for e, _ in _evs)}', 'center', None, True),
+         ('', 'left', None, False)])
   return pre + _hv_table(head, rows, tot, fz_w)
 
 
@@ -17118,7 +17124,7 @@ def _kh_top_rows(x, tot_t, tg, name_col, code_col, ten_col, extra=None):
                  (str(r.get(code_col, '') or ''), 'center', None, False),
                  (str(r.get(ten_col, '') or ''), 'left', None, False)]
                 + (extra(r) if extra else [])
-                + [(_hv_tr(t), 'right', None, False), (_kh_pct(t, tot_t), 'center', None, True),
+                + [(_hv_tr(t), 'right', None, False), _kh_share_cell(t / tot_t * 100 if tot_t > 0 else 0.0),
                    (_kh_pct(cum, tot_t), 'center', None, False), (_hv_tr(a), 'right', None, False),
                    (f'{p:.0f}%', 'center', _hv_pct_bg(p, tg), True),
                    (_hv_tr(max(t * tg / 100 - a, 0.0)), 'right', None, True),
