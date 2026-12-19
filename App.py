@@ -17328,6 +17328,37 @@ def build_turnover_top_kh(df, mcp_df, report_date, filter_nv=None):
   return _kh_apply_eval(x, tg, '_m1', 'tháng trước', TO_LEVELS), tg
 
 
+TO_SHARE_BANDS = (('0% – <30%', 0, 30), ('30% – <50%', 30, 50), ('50% – <75%', 50, 75), ('≥ 75%', 75, float('inf')))
+
+
+def _kh_nv_cards_html(tops, tg):
+  """Bộ Metric Card mỗi NV (Top 20 KH): % TH, TH/CT, tỷ trọng CT NV, 🔴/🟢/✅ — xếp % thấp → cao (user 19/12/2026)."""
+  h = ['<style>.tok-grid{display:grid;width:100%;gap:10px;margin:6px 0 12px;'
+       'grid-template-columns:repeat(auto-fill,minmax(175px,1fr));}'
+       '.tok-card{background:#fff;border-radius:12px;padding:10px;box-shadow:0 1px 4px rgba(0,0,0,.10);'
+       'border-top:4px solid #cbd5e0;text-align:center;min-width:0;}'
+       '.tok-card .n{font-size:13px;font-weight:800;color:#1a365d;line-height:1.25;min-height:2.5em;display:flex;align-items:center;justify-content:center;word-break:break-word;}'
+       '.tok-card .p{font-size:24px;font-weight:900;margin:2px 0;line-height:1.2;}'
+       '.tok-card .s{font-size:12px;color:#2d3748;line-height:1.45;}</style><div class="tok-grid">']
+  for nv, g, top in tops:
+    gt = float(g['_t'].sum())
+    t, a = float(top['_t'].sum()), float(top['_a'].sum())
+    p = a / t * 100 if t > 0 else 0.0
+    bg = _hv_pct_bg(p, tg)
+    fg = _HV_PCT_FG.get(bg, '#1a202c')
+    n_rr, n_ch = int((top['_ev'] == 'Rủi ro').sum()), int((top['_ev'] == 'Cơ hội').sum())
+    n_dd = int((top['_ev'] == 'Đã đạt').sum())
+    h.append(f'<div class="tok-card" style="border-top-color:{fg};background:linear-gradient(180deg,{bg} 0,#fff 58%);">'
+             f'<div class="n" title="{_kh_esc(nv)}">{_kh_esc(nv)}</div>'
+             f'<div class="p" style="color:{fg};">{_kh_f1(p)}%</div>'
+             f'<div class="s">TH <b>{_hv_tr(a)}</b> / CT <b>{_hv_tr(t)}</b> tr</div>'
+             f'<div class="s">Top {len(top)} KH = <b>{_kh_pct(t, gt)}</b> CT NV</div>'
+             f'<div class="s">GAP tiến độ <b>{_hv_tr(max(t * tg / 100 - a, 0.0))}</b> tr</div>'
+             f'<div class="s" style="margin-top:3px;">🔴 <b>{n_rr}</b> · 🟢 <b>{n_ch}</b> · ✅ <b>{n_dd}</b></div></div>')
+  h.append('</div>')
+  return ''.join(h)
+
+
 def render_turnover_top_kh(df, mcp_df, report_date, filter_nv=None):
   x, tg = build_turnover_top_kh(df, mcp_df, report_date, filter_nv)
   if x is None or x.empty:
@@ -17367,22 +17398,70 @@ def render_turnover_top_kh(df, mcp_df, report_date, filter_nv=None):
   rows = [_cells(nv, g, top) for nv, g, top in tops]
   all_top = pd.concat([z[2] for z in tops]) if tops else x.head(0)
   tot = [c[:4] for c in _cells('TỔNG CỘNG', x, all_top, bold=True)]
+  st.markdown(_kh_nv_cards_html(tops, tg), unsafe_allow_html=True)
   st.markdown(_hv_table(head, rows, tot, HV_NV_FZ_W), unsafe_allow_html=True)
   L = _kh_sum_lines(all_top, float(x['_t'].sum()), tg, f'Top {KH_TOP_N} KH của {len(tops)} NV')
   if tops:
     low = [f'{nv} ({_pt(top):.0f}%)' for nv, _, top in tops[:3]]
     L.append('⚠️ Top KH dưới tiến độ nhiều nhất: ' + ', '.join(low))
   st.markdown(_kh_box(L), unsafe_allow_html=True)
-  cols = ['STT', 'NVBH', 'Mã CH', 'Tên CH', 'DS tháng trước'] + _KH_TOP_HEAD_TAIL
-  for nv, g, top in tops:
+  # Bảng tổng Top 20 KH tất cả NV + Slicer (user 19/12/2026: gom 1 bảng, lọc NV · Mã KH · Tên KH · Tỷ trọng · Đánh giá)
+  parts = []
+  for k, (nv, g, top) in enumerate(tops):
     gt = float(g['_t'].sum())
-    st.markdown(_hv_title(f'{nv} · TOP {len(top)} KH · {_kh_pct(float(top["_t"].sum()), gt)} chỉ tiêu NV · '
-                          f'% TH {_pt(top):.1f}%'.replace('.', ',')), unsafe_allow_html=True)
-    rows = _kh_top_rows(top, gt, tg, 'Tên NVBH', '_ma', '_ten',
-                        extra=lambda r: [(_hv_tr(r['_m1']), 'right', None, False)])
-    st.markdown(_hv_table(_kh_head(cols), rows, _kh_tot(top, gt, tg, 3, f'TỔNG TOP {len(top)}'), KH_TOP_FZ_W),
+    z = top.copy()
+    z['_nvk'] = k
+    z['_rk'] = range(1, len(z) + 1)
+    z['_gt'] = gt
+    z['_share'] = z['_t'] / gt * 100 if gt > 0 else 0.0
+    z['_cum'] = z['_t'].cumsum() / gt * 100 if gt > 0 else 0.0
+    parts.append(z)
+  allz = pd.concat(parts, ignore_index=True) if parts else x.head(0)
+  allz['_ttb'] = [next((b for b, lo, hi in TO_SHARE_BANDS if lo <= v < hi), TO_SHARE_BANDS[-1][0])
+                  for v in allz.get('_share', pd.Series(dtype=float))]
+  st.markdown(_hv_title(f'CHI TIẾT TOP {KH_TOP_N} KH THEO TỪNG NV'), unsafe_allow_html=True)
+  st.markdown('<p style="font-weight:800;color:#034ea2;margin:8px 0 4px;font-size:13px;">🔎 Lọc bảng Top KH</p>',
+              unsafe_allow_html=True)
+
+  def _o(col):
+    return list(dict.fromkeys(str(v).strip() for v in allz[col] if str(v).strip() and str(v).lower() != 'nan'))
+  specs = [('👤 Tên NV', 'tok_nv', 'Tên NVBH', _o('Tên NVBH'), None),
+           ('🆔 Mã KH', 'tok_ma', '_ma', sorted(_o('_ma')), None),
+           ('🏪 Tên KH', 'tok_ten', '_ten', sorted(_o('_ten')), None),
+           ('📊 Tỷ trọng', 'tok_tt', '_ttb', [b for b, _, _ in TO_SHARE_BANDS], None),
+           ('🚦 Đánh giá', 'tok_ev', '_ev', [e for e in KH_EVAL_ICON if e in set(allz['_ev'])],
+            lambda e: f'{KH_EVAL_ICON.get(e, "")} {e}')]
+  fc = st.columns(5)
+  y = allz
+  for c, (lab, key, col, opts, fmt) in zip(fc, specs):
+    with c:
+      st.markdown(f'<p class="filter-label" style="margin-bottom:2px;font-size:11px !important;">{lab}</p>',
+                  unsafe_allow_html=True)
+      kw = {'format_func': fmt} if fmt else {}
+      v = st.multiselect('', options=opts, default=[], key=key, placeholder='Tất cả', label_visibility='collapsed', **kw)
+    if v:
+      y = y[y[col].astype(str).str.strip().isin(v)]
+  y = y.sort_values(['_nvk', '_rk'])
+  cols = ['STT', 'NVBH', 'Mã CH', 'Tên CH', 'DS tháng trước'] + _KH_TOP_HEAD_TAIL
+  rows = []
+  for i, (_, r) in enumerate(y.iterrows(), 1):
+    t, a = float(r['_t']), float(r['_a'])
+    p = a / t * 100 if t > 0 else 0.0
+    rows.append([(str(i), 'center', None, False), (_kh_esc(r['Tên NVBH']), 'left', None, False),
+                 (_kh_esc(r['_ma']), 'center', None, False), (_kh_esc(r['_ten']), 'left', None, False),
+                 (_hv_tr(r['_m1']), 'right', None, False), (_hv_tr(t), 'right', None, False),
+                 (f'{r["_share"]:.1f}%'.replace('.', ','), 'center', None, True),
+                 (f'{r["_cum"]:.1f}%'.replace('.', ','), 'center', None, False), (_hv_tr(a), 'right', None, False),
+                 (f'{p:.0f}%', 'center', _hv_pct_bg(p, tg), True),
+                 (_hv_tr(max(t * tg / 100 - a, 0.0)), 'right', None, True),
+                 _kh_eval_cell(r['_ev']), (_kh_esc(r['_note']), 'left', None, False)])
+  if rows:
+    gt_sel = float(y.drop_duplicates('_nvk')['_gt'].sum())
+    st.markdown(_hv_table(_kh_head(cols), rows, _kh_tot(y, gt_sel, tg, 3, f'TỔNG {len(y)} KH'), KH_TOP_FZ_W),
                 unsafe_allow_html=True)
-  st.caption(f'Top {KH_TOP_N} KH mỗi NV xếp theo Chỉ tiêu tháng của KH (file TARGETACTUAL BY OUTLET, cột Target current '
+  else:
+    st.caption('Không có KH nào khớp bộ lọc.')
+  st.caption(f'Metric Card = Top {KH_TOP_N} KH của từng NV (% TH thấp → cao) · Bảng chi tiết gom Top {KH_TOP_N} KH tất cả NV, lọc bằng Slicer (Tỷ trọng theo nhóm 0–<30% / 30–<50% / 50–<75% / ≥75%) · Top {KH_TOP_N} KH mỗi NV xếp theo Chỉ tiêu tháng của KH (file TARGETACTUAL BY OUTLET, cột Target current '
              'month) · NV phụ trách theo MCP (CH ngoài MCP → NV bán nhiều nhất) · TH = DS MTD trước CK, trừ Trà Phúc Long '
              '(cùng nguồn bảng Turnover) · Tỷ trọng = CT KH ÷ Σ CT các KH của NV · DS tháng trước = SO M-1 trong file · '
              f'GAP tiến độ = max(CT × {tg:.1f}% − TH, 0) · Mốc 95% / 100%. Đánh giá: 🔴 Rủi ro = chưa phát sinh DS, hoặc '
