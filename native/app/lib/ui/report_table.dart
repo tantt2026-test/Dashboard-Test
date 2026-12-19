@@ -164,6 +164,8 @@ class _Toolbar extends StatelessWidget {
 // Nền mang nghĩa (theo CSS App.py): đỏ / cam / xanh / tím của cột %, mức VIP, chưa đạt...
 const _semanticBg = {
   '#fed7d7', '#c6f6d5', '#e9d8fd', '#feebc8', '#fefcbf', '#fbd38d', '#9ae6b4', '#feb2b2',
+  // Thang đỏ cột Tỷ trọng (App.py KH_SHARE_SCALE, user 19/12/2026): càng lớn càng đỏ
+  '#ffe6e6', '#ffcccc', '#ffb2b2', '#ff9999', '#ff8080', '#ff1d1d', '#ff1919', '#cc0000', '#990000', '#660000',
 };
 
 // Màu nhóm đậm (App.py: HV_BANDS / HV_LETTERS) — giữ cả ở tiêu đề, chữ trắng
