@@ -34866,7 +34866,7 @@ SUP12_MEAT = '🌭 ĐDKD · Thưởng ASO Thịt chế biến (CV 550 · 557 · 
 SUP12_BIA = '🍺 ĐDKD · Thưởng đầu thùng Bia (CV 029)'
 SUP12_TB = '🖼️ ĐDKD · Thưởng Trưng bày (CV 543 · 551 · 552)'
 SUP12_TLX = '🧧 ĐDKD · Thắp lửa xuân – CH đổi phiếu (CV 544)'
-SUP12_GV = '🧂 ĐDKD · Thưởng đầu thùng Gia vị (CV 553)'
+SUP12_GV = '🧂 ĐDKD · Thưởng đầu thùng Gia vị (CV 553 · 568)'
 SUP12_PL = '🍵 GSBH · Thưởng vùng ASM đạt chỉ tiêu Trà Phúc Long (CV 151)'
 # CV 553: nhóm SP Gia vị áp dụng = KPI_OBJ_CATLOG (TARGETACTUAL) = Group STD SKU (RPT)
 _SUP12_GV_CATS = ['Hạt nêm Chinsu', 'Hạt nêm Chinsu Ngọt Thanh', 'Hạt nêm Chinsu siêu tiết kiệm', 'Dầu Hào Chinsu',
@@ -35059,7 +35059,7 @@ def sup12_calc_tlx(d):
 
 
 def sup12_calc_gv(d):
-  """CV 553: ĐDKD đạt ≥100% chỉ tiêu lương (đầu tháng) nhóm Gia vị áp dụng → 7.000đ/thùng, tối đa 1.500.000đ."""
+  """CV 553 · 568: ĐDKD đạt ≥100% chỉ tiêu lương ĐIỀU CHỈNH bản 10/12 (CV 568, = file TARGETACTUAL up 12/12) nhóm Gia vị áp dụng → 7.000đ/thùng, tối đa 1.500.000đ."""
   tg = _sup_targets('Seasoning', cats=_SUP12_GV_CATS)
   cs = {c.strip().lower() for c in _SUP12_GV_CATS}
   g = d[d['_grp'].str.lower().isin(cs)] if not d.empty else d
@@ -35098,7 +35098,7 @@ def render_sup12(_prog, _d, _d_all):
       r['Thưởng'] = tot
       rows.append(r)
     _t = pd.DataFrame(rows)
-    _sup_note('Tổng hợp các chương trình thưởng ĐDKD tháng 12/2026 (CV 029 · 543 · 544 · 550 · 551 · 552 · 553 · 562 · 563)',
+    _sup_note('Tổng hợp các chương trình thưởng ĐDKD tháng 12/2026 (CV 029 · 543 · 544 · 550 · 551 · 552 · 553 · 562 · 563 · 568)',
               'Theo từng công văn — xem từng báo cáo trong tab',
               f'{int((_t["Thưởng"] > 0).sum()) if not _t.empty else 0}/{len(_t)} ĐDKD có thưởng → '
               f'tổng {format_number_vn(_t["Thưởng"].sum() if not _t.empty else 0)}đ',
@@ -35161,8 +35161,8 @@ def render_sup12(_prog, _d, _d_all):
     _t, _det = sup12_calc_gv(_d)
     _sup_note('Thưởng đầu thùng nhóm Gia vị — Hạt nêm Chinsu (thường / Ngọt Thanh / siêu tiết kiệm), Dầu hào Chinsu, '
               'Xốt Chinsu, Xốt nhà hàng Chinsu, NM Nam Ngư Nhãn Vàng, Nước chấm Nam Ngư pha sẵn, '
-              'NM Nam Ngư chai thủy tinh (CV 553)',
-              'ĐDKD đạt ≥100% chỉ tiêu lương (đầu tháng) của nhóm SP áp dụng → 7.000đ/thùng — tối đa 1.500.000đ/ĐDKD',
+              'NM Nam Ngư chai thủy tinh (CV 553 · điều chỉnh CV 568)',
+              'ĐDKD đạt ≥100% chỉ tiêu lương điều chỉnh (bản 10/12) của nhóm SP áp dụng → 7.000đ/thùng — tối đa 1.500.000đ/ĐDKD',
               (f'team {format_number_vn(_t["Thực đạt Gia vị"].sum())}đ / {format_number_vn(_t["Chỉ tiêu Gia vị"].sum())}đ '
                f'({_sup_pct(_t["Thực đạt Gia vị"].sum(), _t["Chỉ tiêu Gia vị"].sum())}%) · '
                f'{_t["Số thùng"].sum():g} thùng · {int((_t["Thưởng"] > 0).sum())}/{len(_t)} ĐDKD có thưởng → '
