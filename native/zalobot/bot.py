@@ -507,12 +507,12 @@ def mau_cua(text, got):
 def cap_cua(text, data):
     """'cap trần', 'cap trần của Lộc', 'còn nhập thêm Trâm' → (các NV) để gửi bảng Cap trần theo NV; None = câu khác."""
     q = query.norm(tach_hd(text)[0])
-    if not re.search(r'\b(cap|con nhap them)\b', q) or not data.plans and not data.months():
+    if not re.search(r'\b(cap|con nhap them)\b', q) or re.search(r'\bvuot\b', q):  # 'vượt cap / vượt trần' → để AI trả lời
         return None
     mk = f'Thang{dt.date.today().month:02d}'
     plan = data.plan(mk) if mk in data.months() else next(iter(data.plans.values()))
     q, nvs = query.find_nv(q, plan['nv'])
-    du = re.sub(r'\b(cap|tran|con|nhap|them|duoc|so|thung|hv|hoi vien|bang|bao cao|bc|gui|cho|anh|em|xem|coi|cua|nv|team|ca|tat ca|hom nay|nay|nha|nhe|di|a|voi|theo)\b', ' ', q).split()
+    du = re.sub(r'\b(cap|tran|con|nhap|them|duoc|so|thung|hv|hoi|vien|bang|bao|cao|bc|gui|lai|giup|cho|anh|em|xem|coi|cua|nv|nhan|vien|team|ca|tat|toan|bo|hom|nay|nha|nhe|di|a|voi|theo|danh|sach|ds|khach|hang|kh|tung|moi|cac|nhung|mien|hcm|t12|thang|12|chi|tiet|sku|sp|minh|lam|nao|bao|nhieu|con lai|ha|nhen|nghen|ok|oke)\b', ' ', q).split()
     return None if du else tuple(nvs)
 
 
@@ -559,7 +559,8 @@ def send_mau(z, data, chat, kinds, mode, warn='', cao=False, hv=(), cap=()):
         try:
             pages = render.shoot(mau.MAKE[k](c, *hv) if k == 'HV' else mau.MAKE[k](c, cap) if k == 'CAP' else mau.MAKE[k](c), tmp)
             for i, p in enumerate(pages):
-                cap = f'{mau.KINDS[k]} • {("chưa đạt " if len(hv) > 2 and hv[2] else "tuyến ") + format(today, "%d/%m") if k == "HV" else "ngày " + format(c.d, "%d/%m")}' + (f' • {i + 1}/{len(pages)}' if len(pages) > 1 else '')
+                cap = (f'{mau.KINDS[k]} • {c.trang[i]}' if k == 'CAP' else  # mỗi ảnh 1 NV: ghi tên NV thay số trang (Tân chốt 25/12/2026)
+                       f'{mau.KINDS[k]} • {("chưa đạt " if len(hv) > 2 and hv[2] else "tuyến ") + format(today, "%d/%m") if k == "HV" else "ngày " + format(c.d, "%d/%m")}' + (f' • {i + 1}/{len(pages)}' if len(pages) > 1 else ''))
                 if i == 0 and c.nx:
                     cap += '\n\n' + c.nx
                 if not z.photo(chat, p, cap) and not z.photo(chat, p, cap):

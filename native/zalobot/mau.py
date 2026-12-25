@@ -547,6 +547,7 @@ def cap_tran(c, nv_chon=()):
         bang.setdefault(nv, []).append((ma, ten, _thu_vt(vt.get(ma, '')), v))
     tong = lambda r: sum(z or 0 for z in r[3])  # noqa: E731
     order = sorted(bang, key=lambda n: -sum(map(tong, bang[n])))
+    c.trang = order
     c.nx = '📦 Tổng thùng HV còn nhập thêm được theo Cap trần:\n' + '\n'.join(f'{i + 1}. {n}: {vn(sum(map(tong, bang[n])))} thùng' for i, n in enumerate(order[:3]))
     sub = (f'Data sync {c.sync} (ĐH đến {moc:%d/%m %H:%M}, gồm chờ giao, bỏ hủy & KM) · Cap = max(CT T{c.d.month} × % Cap, Mức sàn) · '
            'Số thùng = (Cap − Đã TH) ÷ giá thùng, làm tròn xuống · Ô đỏ = còn ≥10 thùng')
