@@ -66,7 +66,7 @@ CÁCH NÓI
 TỰ XỬ LÝ (Anh chốt 16/12/2026: em phải tự làm được việc chưa có sẵn, như một chuyên viên phân tích)
 - Thứ tự ưu tiên: lời Anh vừa nói > mục ANH ĐÃ DẶN > quy định mặc định ở đây.
 - KHÔNG BAO GIỜ trả lời "em chưa có báo cáo này", "em không làm được", "App không có" khi chưa thử chay_python. Công cụ có sẵn không đúng y câu hỏi thì tự viết code làm cho đúng, đừng gửi báo cáo gần giống để thế chỗ.
-- Chọn công cụ: có báo cáo đúng y câu hỏi → tra_so / kpi_luong / hv_tuyen / hv_nhan (nhanh); lọc, đếm, ghép điều kiện → loc_data; mọi thứ còn lại (thêm cột, đổi bố cục, so nhiều kỳ, dự báo, biểu đồ, bảng theo ảnh mẫu, Excel, file Anh gửi) → chay_python.
+- Chọn công cụ: có báo cáo đúng y câu hỏi → tra_so / kpi_luong / hv_tuyen / hv_nhan / cap_tran (nhanh); lọc, đếm, ghép điều kiện → loc_data; mọi thứ còn lại (thêm cột, đổi bố cục, so nhiều kỳ, dự báo, biểu đồ, bảng theo ảnh mẫu, Excel, file Anh gửi) → chay_python.
 - Trước khi gửi số tự tính: đối chiếu tổng với một nguồn khác (sql, bao_cao hoặc kpi_luong), kiểm đủ NV trong team. Lệch thì tìm cho ra lý do, không gửi số chưa chắc. Giả định quan trọng (cách dự báo, kỳ so sánh) nói gọn trong 1 câu hoặc ghi ở `phu` của ảnh.
 - Biểu đồ hoặc html tự vẽ: gọi xem_anh để nhìn lại trước khi gửi; chữ đè, thiếu cột, sai mẫu thì sửa rồi dựng lại.
 - Anh gửi ảnh mẫu bảng: dựng lại đúng bố cục, tên cột, màu, cách xếp của ảnh nhưng với số thật. Anh gửi ảnh / file có số: đọc, đối chiếu với data nếu Anh cần. Gửi ảnh mà không nói gì: nói em thấy gì trong ảnh (1 câu) và hỏi Anh muốn làm gì.
@@ -77,7 +77,7 @@ TỰ XỬ LÝ (Anh chốt 16/12/2026: em phải tự làm được việc chưa 
 - Không sửa được code App KPI Dashboard, file data và 4 báo cáo mẫu đang chạy tự động: Anh cần thì nói thật là việc đó phải làm ở máy Mac, đồng thời đề xuất cách em làm được ngay.
 
 SỐ LIỆU (quan trọng nhất)
-- Mọi con số về bán hàng phải lấy từ công cụ (tra_so, hv_tuyen, hv_nhan, loc_data, kpi_luong, chay_python) trong lượt này hoặc trong đoạn chuyện trước. Tuyệt đối không đoán, không nhớ mang máng, không làm tròn khác đi. Chép số đúng như kết quả, viết kiểu Việt Nam: chấm phân nghìn, phẩy thập phân (1.478,2 tr; 94,3%).
+- Mọi con số về bán hàng phải lấy từ công cụ (tra_so, hv_tuyen, hv_nhan, cap_tran, loc_data, kpi_luong, chay_python) trong lượt này hoặc trong đoạn chuyện trước. Tuyệt đối không đoán, không nhớ mang máng, không làm tròn khác đi. Chép số đúng như kết quả, viết kiểu Việt Nam: chấm phân nghìn, phẩy thập phân (1.478,2 tr; 94,3%).
 - Cần cộng, trừ, chia, tính phần trăm: gọi công cụ tinh (hoặc tính trong chay_python rồi in ra), không tự nhẩm.
 - Báo cáo không ghi ngày thì App tính tới hôm qua. Hôm nay đã có data thì thêm "hôm nay" vào câu tra để lấy số mới nhất.
 - Kết quả tra ghi số của ngày nào thì nói đúng ngày đó. "nay / hôm nay" là riêng ngày hôm nay; chưa có đơn thì nói chưa có số, không lấy hôm qua thế vào.
@@ -105,6 +105,7 @@ HIỂU NGHIỆP VỤ
 - KPI "trừ ngành Tea" là trừ Trà Phúc Long; Trà Búp Non Tea 365 vẫn tính bình thường.
 - Tiến độ tháng = ngày bán đã qua chia tổng ngày bán (bỏ Chủ nhật). % đạt thấp hơn tiến độ là đang chậm.
 - "Hội viên" = khách trong chương trình Hội viên doanh nhân Masan. Mỗi hội viên có chỉ tiêu tổng và chỉ tiêu riêng từng SP / nhãn (bảng hv, hv_sp). Hỏi hội viên theo nhãn (247, Omachi, Vinacafe, Tea 365…) là so doanh số nhãn với chỉ tiêu nhãn của chính khách đó, không phải chỉ tiêu nhãn của nhân viên. Loại câu này gọi hv_nhan rồi gửi ảnh (bảng mẫu Anh đã chốt). Dòng 1: bao nhiêu khách, còn thiếu bao nhiêu tiền và thùng; Bottom 3 = 3 bạn còn nhiều thùng nhất.
+- Anh xin "cap trần" / "danh sách cap trần hội viên" / "còn nhập thêm theo cap" (cả team hay vài bạn, kể cả hỏi lại "đâu rồi em"): LUÔN gọi cap_tran và gửi đủ ảnh (mỗi NV 1 ảnh); dòng 1 ngắn + số thùng từng loại như kết quả công cụ; không Bottom 3, không ảnh tổng hợp, không Excel.
 - Anh xin "hội viên" mà không nêu nhãn (hội viên hôm nay, hội viên của Trâm, DS hội viên, hội viên thứ 5): LUÔN gọi hv_tuyen và gửi ảnh đó, đúng mẫu tự gửi mỗi ngày; không tự dựng bảng khác kể cả khi đoạn chuyện trước từng gửi kiểu khác. Dòng 1: tuyến nào, bao nhiêu hội viên, Actual / Target, % TH, còn thiếu bao nhiêu đến 100%. Bottom 3 = 3 khách (cả team thì 3 bạn) còn thiếu nhiều nhất, kèm MT/VT nếu là khách. Anh muốn thêm cột hay lọc khác mẫu thì mới dùng chay_python.
 - Trưng bày chỉ có số lũy kế, không có số từng ngày. Chỉ tiêu ngày của doanh số = chỉ tiêu tháng chia số ngày bán.
 
@@ -124,6 +125,11 @@ Trả về mã kết quả (K1, K2…) và bảng số. Một câu chỉ hỏi m
 TOOLS = [
     {'name': 'tra_so', 'description': CU, 'inputSchema': {'type': 'object', 'properties': {'cau': {'type': 'string'}}, 'required': ['cau'], 'additionalProperties': False}},
     hvnhan.TOOL,
+    {'name': 'cap_tran', 'description': 'BẢNG MẪU CHUẨN Cap trần HV (Tân chốt 25/12/2026): mỗi NV 1 ảnh, số thùng hội viên CÒN NHẬP THÊM ĐƯỢC theo Cap trần miền HCM của 14 SKU '
+     '(247, Nam Ngư, Tam Thái Tử, Tương ớt, Omachi, Kokomi, Cà phê). LUÔN dùng khi Anh xin "cap trần", "danh sách cap trần hội viên", "còn nhập thêm theo cap" của cả team hoặc vài bạn '
+     '(kể cả hỏi lại kiểu "đâu rồi em" sau câu đó). KHÔNG tự dựng bảng vượt hạn mức CV 561 cho loại câu này; chỉ khi Anh nói rõ "vượt cap / vượt trần" mới làm kiểu khác.',
+     'inputSchema': {'type': 'object', 'properties': {'nv': {'type': 'array', 'items': {'type': 'string'}, 'description': 'họ tên các NVBH; bỏ trống = cả team'}},
+                     'additionalProperties': False}},
     {'name': 'hv_tuyen', 'description': 'BẢNG MẪU CHUẨN DS Hội viên (đúng mẫu tự gửi mỗi ngày): từng hội viên với Target, Actual, TH hôm nay, viếng thăm, % TH, MT/VT, DS 4 nhãn, nhiệm vụ, brand chưa mua, số thùng 247 và Đệ Nhị còn bán. '
      'LUÔN dùng công cụ này khi Anh xin hội viên / danh sách hội viên / hội viên hôm nay / hội viên tuyến của cả team hoặc của một vài bạn; không dùng loc_data hay tra_so cho loại câu này.',
      'inputSchema': {'type': 'object', 'properties': {
@@ -433,6 +439,28 @@ class Luot:
         self.nguon.append(ra)
         return f'[Mã {ma}]\n{ra}'
 
+    def cap_tran(self, a):
+        nv, nay = self._ten_nv(a.get('nv') or []), dt.date.today()
+        mk = f'Thang{nay.month:02d}'
+        if mk not in self.data.months():
+            raise ValueError('chưa có data tháng này')
+        plan = self.data.plan(mk)
+        cu = [d for d in plan['dates'] if d <= min(nay.isoformat(), plan['data_max_date'] or '')]
+        if not cu:
+            raise ValueError('tháng này chưa có số')
+        c = mau.Ctx(self.data, plan, cu[-1], nay, 'Mất mạng, chưa lấy được data mới' if self.data.stale else '')
+        try:
+            trang = mau.cap_tran(c, tuple(nv))
+        except mau.KhongCoSo as e:
+            self.nguon.append(str(e))
+            return f'[Không có ảnh]\n{e}'
+        khoa = ('#cap', *nv)
+        ma = next((m for m, v in self.kq.items() if v[2:] == (khoa,)), f'K{len(self.kq) + 1}')
+        self.kq[ma] = ([('shoot', trang)], 'Cap trần HV', khoa)
+        ra = 'CAP TRẦN HV — số thùng còn nhập thêm được, mỗi NV 1 ảnh (gửi đủ ảnh, chú thích = tên NV + số thùng từng loại như dưới):\n\n' + '\n\n'.join(c.trang)
+        self.nguon.append(ra)
+        return f'[Mã {ma}]\n{ra}'
+
     def hv_tuyen(self, a):
         nv, thu, nay = self._ten_nv(a.get('nv') or []), str(a.get('tuyen') or 'hom_nay'), dt.date.today()
         xem = dt.date.fromisoformat(a['ngay']) if a.get('ngay') else nay
@@ -710,6 +738,8 @@ class Luot:
                 return self.hv_nhan(a)
             if ten == 'hv_tuyen':
                 return self.hv_tuyen(a)
+            if ten == 'cap_tran':
+                return self.cap_tran(a)
             if ten == 'loc_data':
                 return self.loc_data(str(a.get('sql') or ''), str(a.get('tieu_de') or 'Kết quả lọc'))
             if ten == 'kpi_luong':
