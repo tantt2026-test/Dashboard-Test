@@ -457,7 +457,7 @@ def send_report(z, data, chat, plan, rep, d, nv):
 
 
 # ---------- báo cáo theo mẫu ảnh ----------
-BO = list(mau.KINDS)
+BO = ['TO', 'ASO', 'COMBO', 'HV']  # bộ báo cáo theo giờ; bộ sáng thêm CAP (send_mau)
 
 
 TEN_BO = {'qua': 'MT đầu ngày', 'nay': 'Tracking giữa ngày'}  # tên Tân đặt 14/12/2026 (tên cũ: bộ sáng / bộ trưa)
@@ -484,7 +484,7 @@ def mau_ten(text):
     if not m:
         return None
     if m[0] is BO:
-        return f'{TEN_BO[m[1]]}{" • ẢNH HD" if hd else ""} ({" + ".join(mau.KINDS.values())})'
+        return f'{TEN_BO[m[1]]}{" • ẢNH HD" if hd else ""} ({" + ".join(mau.KINDS[k] for k in BO + (["CAP"] if m[1] == "qua" else []))})'
     return mau.KINDS[m[0][0]] + (' • ẢNH HD' if hd else '')
 
 
@@ -504,6 +504,18 @@ def mau_cua(text, got):
     return (([k], mode, cao) if mode else None)
 
 
+def cap_cua(text, data):
+    """'cap trần', 'cap trần của Lộc', 'còn nhập thêm Trâm' → (các NV) để gửi bảng Cap trần theo NV; None = câu khác."""
+    q = query.norm(tach_hd(text)[0])
+    if not re.search(r'\b(cap|con nhap them)\b', q) or not data.plans and not data.months():
+        return None
+    mk = f'Thang{dt.date.today().month:02d}'
+    plan = data.plan(mk) if mk in data.months() else next(iter(data.plans.values()))
+    q, nvs = query.find_nv(q, plan['nv'])
+    du = re.sub(r'\b(cap|tran|con|nhap|them|duoc|so|thung|hv|hoi vien|bang|bao cao|bc|gui|cho|anh|em|xem|coi|cua|nv|team|ca|tat ca|hom nay|nay|nha|nhe|di|a|voi|theo)\b', ' ', q).split()
+    return None if du else tuple(nvs)
+
+
 def hv_cua(text, plan):
     """'hội viên hôm nay của Trâm', 'hội viên tuyến thứ 5 của Long', 'tất cả hội viên của Thơm' → (các NV, thứ) để gửi đúng mẫu DS Hội viên; None = câu khác ('hội viên' trống = báo cáo tổng hợp theo NV)."""
     today = dt.date.today()
@@ -519,7 +531,7 @@ def hv_cua(text, plan):
     return None if du or not ro else (nvs, t[1] if t else 'tat_ca' if re.search(r'\b(tat ca|toan bo)\b', q) else '')
 
 
-def send_mau(z, data, chat, kinds, mode, warn='', cao=False, hv=()):
+def send_mau(z, data, chat, kinds, mode, warn='', cao=False, hv=(), cap=()):
     """mode 'qua': số đến hết hôm qua (bộ sáng); 'nay': số trong ngày. DS Hội viên luôn theo tuyến hôm nay."""
     today = dt.date.today()
     want = today - dt.timedelta(days=1) if mode == 'qua' else today
@@ -537,13 +549,15 @@ def send_mau(z, data, chat, kinds, mode, warn='', cao=False, hv=()):
     if data.stale:
         warn = 'Mất mạng, chưa lấy được data mới'
     c, ok = mau.Ctx(data, plan, day, today, warn), True
+    if kinds is BO and mode == 'qua':  # mỗi sáng thêm bảng Cap trần theo từng NV (Tân chốt 25/12/2026)
+        kinds = BO + ['CAP']
     c.cao = cao
     for k in kinds:
         z.typing(chat)
         c.nx = ''
         tmp = tempfile.mkdtemp(prefix='kpibot')
         try:
-            pages = render.shoot(mau.MAKE[k](c, *hv) if k == 'HV' else mau.MAKE[k](c), tmp)
+            pages = render.shoot(mau.MAKE[k](c, *hv) if k == 'HV' else mau.MAKE[k](c, cap) if k == 'CAP' else mau.MAKE[k](c), tmp)
             for i, p in enumerate(pages):
                 cap = f'{mau.KINDS[k]} • {("chưa đạt " if len(hv) > 2 and hv[2] else "tuyến ") + format(today, "%d/%m") if k == "HV" else "ngày " + format(c.d, "%d/%m")}' + (f' • {i + 1}/{len(pages)}' if len(pages) > 1 else '')
                 if i == 0 and c.nx:
@@ -670,6 +684,9 @@ def tai_tep(msg):
 def tra_loi(z, data, chat, text, tep=()):
     """Trả lời tin Anh hỏi trực tiếp: như người nói chuyện, nhớ câu trước, xin lỗi khi gửi sai."""
     now, cu, ai_hong = time.time(), NHO.get(chat) or {}, False
+    m = None if tep else cap_cua(text, data)
+    if m is not None:  # bảng Cap trần theo NV: gửi thẳng mẫu chuẩn, khỏi qua AI
+        return send_mau(HD(z) if tach_hd(text)[1] else z, data, chat, ['CAP'], 'qua', cap=m)
     if ai.san_sang(HOME) and (tep or not sched_la_lenh(text) or lenh_hen_moi(data, text)) and query.norm(text) not in ('menu', 'help', 'start', '/start', 'danh sach'):  # Tân chốt 15/12/2026: mọi câu hỏi đều do Claude trả lời, trừ lệnh lịch và menu
         try:
             hoi, hd = tach_hd(text)

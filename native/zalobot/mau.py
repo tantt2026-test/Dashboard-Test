@@ -9,7 +9,7 @@ import re
 import render
 import xep
 
-KINDS = {'TO': 'Turnover', 'ASO': 'ASO Focus Trận Xanh & Trận Vàng', 'COMBO': 'ĐH Combo', 'HV': 'DS Hội Viên'}
+KINDS = {'TO': 'Turnover', 'ASO': 'ASO Focus Trận Xanh & Trận Vàng', 'COMBO': 'ĐH Combo', 'HV': 'DS Hội Viên', 'CAP': 'Cap trần HV'}
 THU = {0: {'2', '25'}, 1: {'3', '36'}, 2: {'4', '47'}, 3: {'5', '25'}, 4: {'6', '36'}, 5: {'7', '47'}}  # như App.py compute_hv_day_metrics
 HV_ROWS = 34  # dòng KH tối đa mỗi ảnh
 NAVY, BLUE, GREEN, GOLD = '#1b365d', '#2a6cb0', '#2c875a', '#b7791f'
@@ -468,6 +468,114 @@ def hoi_vien(c, nv_chon=(), thu='', chua=False):
     return out
 
 
+# ---------- HV còn nhập thêm được theo Cap trần (Tân chốt 25/12/2026, theo ảnh mẫu + bảng Cap miền HCM) ----------
+# (nhóm, màu đậm, màu nhạt, [(mã STD, tên cột, % cap, mức sàn)])
+CAP_NHOM = (('Tăng Lực', '#9b2c2c', '#fdf2f2', [(166, 'Wake up 247', 1.0, 0)]),
+            ('Nam Ngư', '#2b6cb0', '#ebf4ff', [(13, 'NN 500ml', 1.0, 748800), (14, 'NN 750ml', 1.0, 801000), (17, 'Đệ Nhị 900ml', 1.0, 333000)]),
+            ('Tam Thái Tử', '#2f855a', '#ecf8f1', [(37, 'Nhị Ca 500ml', 1.15, 148800), (35, 'Nhất Ca 500ml', 1.15, 420000), (36, 'Nhất Ca 650ml', 1.15, 499200)]),
+            ('Tương ớt', '#c53030', '#fff0f0', [(48, 'TO 250gr', 1.15, 369600), (1141, 'TO 500gr', 1.15, 342000)]),
+            ('Omachi', '#dd6b20', '#fff5eb', [(4347, 'Bò 81gr', 1.15, 690000), (58, 'Sườn 80gr', 1.15, 690000)]),
+            ('Kokomi', '#b7791f', '#fdf8e8', [(62, 'Kokomi 65 tôm', 1.15, 232500)]),
+            ('Cà phê', '#7b4a2a', '#f7efe9', [(97, 'Wake up 3in1 SG', 1.15, 236500), (80, 'Vinacafe 3in1', 1.15, 290400)]))
+CAP_SKU = [x for _n, _m, _l, g in CAP_NHOM for x in g]
+CAP_CSS = ('.nvt{text-align:center;color:#c53030;font-weight:800;font-size:20px;margin:2px 0 10px}'
+           'th.g{font-size:15px}th.s{font-size:13.5px;font-weight:700;line-height:1.25}th.s i{display:block;font-style:normal;font-weight:500;opacity:.85;font-size:12px}'
+           'td.k{font-weight:700}td.hot{background:#fed7d7!important;color:#c53030;font-weight:800}td.v{border-left:3px solid #1b365d}th.v{border-left:3px solid #fff}')
+
+
+def _thu_vt(t):
+    t = re.sub(r'\D', '', str(t or ''))
+    return '–'.join(f'T{x}' for x in t) if t else ''
+
+
+def cap_tran(c, nv_chon=()):
+    """Mỗi NV 1 ảnh: số thùng HV còn nhập thêm được tới Cap trần T12 của 14 SKU.
+    Cap = max(CT tháng × % Cap, Mức sàn) (247 = 100% CT, không sàn); Số thùng = (Cap − Đã TH) ÷ giá thùng, làm tròn xuống.
+    Đã TH = Thành tiền trước CK các đơn trong tháng (gồm chờ giao, bỏ đơn hủy và dòng hàng KM). Chỉ tính SKU có CT > 0 với KH đó."""
+    import pandas as pd
+    ns = c.data.ns(c.plan, c.d)
+    cwd = os.getcwd()
+    os.chdir(c.data.root)
+    try:
+        f, cu = ns['_hv_cap_file_path']()
+        if not f:
+            raise KhongCoSo('chưa có file Cap trần tháng này')
+        std = ns['_item_std_map'](ns['_cap_data2_files'](1900, 1))
+        t = pd.read_excel(f, header=None, dtype=object)
+    finally:
+        os.chdir(cwd)
+    k = next(i for i in range(15) if 'Mã STD' in [str(x).strip() for x in t.iloc[i]])
+    t = t.iloc[k + 1:].set_axis([str(x).strip() for x in t.iloc[k]], axis=1)
+    t = pd.DataFrame({'nv': t['SM Name'].astype(str).str.strip(), 'ma': t['Mã KH'].map(_ma), 'ten': t['Tên KH'].astype(str).str.strip(),
+                      'std': pd.to_numeric(t['Mã STD'], errors='coerce'), 'ct': pd.to_numeric(t['Chỉ tiêu tháng'], errors='coerce').fillna(0)}).dropna(subset=['std'])
+    loai = 0
+    try:  # chỉ giữ KH còn trong DS Hội viên của Onetech (KH ngừng KD bị loại)
+        heads, rows = grab(c.items('MBS_BRAND'), 'Outlet Code', 'Thứ VT')
+        vt = {_ma(x['Outlet Code']): x['Thứ VT'] for x in (dict(zip(heads, r)) for r in rows)}
+        if vt:
+            loai = t.loc[~t['ma'].isin(vt), 'ma'].nunique()
+            t = t[t['ma'].isin(vt)]
+    except Exception:  # noqa: BLE001
+        vt = {}
+    if nv_chon:
+        t = t[t['nv'].isin(nv_chon)]
+    if t.empty:
+        raise KhongCoSo('Không có hội viên nào trong file Cap trần' + (f' của {", ".join(nv_chon)}.' if nv_chon else '.'))
+    o = _don(c)
+    so = lambda n: pd.to_numeric(o[n], errors='coerce').fillna(0.0)  # noqa: E731
+    x = pd.DataFrame({'ma': o['Mã CH'].map(_ma), 'std': o['Mã sản phẩm'].astype(str).str.strip().map(std), 'tien': so('Thành tiền trước CK'),
+                      'chan': so('SL Chẵn'), 'le': so('SL lẻ')})
+    if 'Hàng KM' in o:
+        x = x[~o['Hàng KM'].astype(str).str.strip().str.upper().eq('Y').values]
+    gia = {}
+    for s, *_ in CAP_SKU:
+        g = x[(x['std'] == s) & (x['chan'] > 0) & (x['le'] == 0) & (x['tien'] > 0)]
+        gia[s] = (g['tien'] / g['chan']).round(-2).mode().iloc[0] if len(g) else None
+    th = x.groupby(['ma', 'std'])['tien'].sum().to_dict()
+    ct = {(a, int(b)): v for a, b, v in zip(t['ma'], t['std'], t['ct'])}
+    moc = pd.to_datetime(o['Ngày tạo đơn hàng'], dayfirst=True, errors='coerce').max()
+    kh = t.drop_duplicates('ma')[['nv', 'ma', 'ten']]
+    bang = {}
+    for nv, ma, ten in kh.itertuples(index=False):
+        v = []
+        for s, _t, p, san in CAP_SKU:
+            q = ct.get((ma, s), 0)
+            if q <= 0 or not gia[s]:
+                v.append(None)
+                continue
+            v.append(max(0, int((max(q * p, san) - th.get((ma, s), 0)) / gia[s] + 1e-9)))
+        bang.setdefault(nv, []).append((ma, ten, _thu_vt(vt.get(ma, '')), v))
+    tong = lambda r: sum(z or 0 for z in r[3])  # noqa: E731
+    order = sorted(bang, key=lambda n: -sum(map(tong, bang[n])))
+    c.nx = '📦 Tổng thùng HV còn nhập thêm được theo Cap trần:\n' + '\n'.join(f'{i + 1}. {n}: {vn(sum(map(tong, bang[n])))} thùng' for i, n in enumerate(order[:3]))
+    sub = (f'Data sync {c.sync} (ĐH đến {moc:%d/%m %H:%M}, gồm chờ giao, bỏ hủy & KM) · Cap = max(CT T{c.d.month} × % Cap, Mức sàn) · '
+           'Số thùng = (Cap − Đã TH) ÷ giá thùng, làm tròn xuống · Ô đỏ = còn ≥10 thùng')
+    san = {s: z for s, _t, _p, z in CAP_SKU}
+    note = (f'Chỉ tính SKU có CT T{c.d.month} > 0 với KH đó. Wake up 247 = 100% CT T{c.d.month}. Mức sàn theo bảng Cap miền HCM: Omachi {vn(san[58])} · Wake up 3in1 {vn(san[97])} · '
+            f'Vinacafe {vn(san[80])} · Kokomi {vn(san[62])} · NN500 {vn(san[13])} · NN750 {vn(san[14])} · Đệ Nhị {vn(san[17])} · Nhị Ca {vn(san[37])} · Nhất Ca 500 {vn(san[35])} · '
+            f'Nhất Ca 650 {vn(san[36])} · TO250 {vn(san[48])} · TO500 {vn(san[1141])}.' + (f' Đã loại {loai} KH ngừng KD.' if loai else '')
+            + (' ĐANG DÙNG TẠM FILE CAP TRẦN THÁNG TRƯỚC.' if cu else ''))
+    mau_cot = [(m, l, i == 0) for _n, m, l, g in CAP_NHOM for i, _ in enumerate(g)]
+    th1 = ('<tr><th rowspan=2>STT</th><th rowspan=2>Mã KH</th><th rowspan=2>Tên KH</th><th rowspan=2>Thứ VT</th>'
+           + ''.join(f'<th class="g v" colspan={len(g)} style="background:{m}">{render._esc(n)}</th>' for n, m, _l, g in CAP_NHOM) + '</tr><tr>'
+           + ''.join(f'<th class="s{" v" if dau else ""}" style="background:{m}">{render._esc(tn)}<i>Cap {round(p * 100)}%</i></th>'
+                     for (m, _l, dau), (_s, tn, p, _z) in zip(mau_cot, CAP_SKU)) + '</tr>')
+    out = []
+    for n in order:
+        g = sorted(bang[n], key=lambda r: -tong(r))
+        h = f'<div class="nvt">👤 {render._esc(n.upper())} — {len(g)} KH</div><table>' + th1
+        for j, (ma, ten, thu, v) in enumerate(g):
+            e = j % 2
+            h += (f'<tr class="{"e" if e else ""}">' + td(j + 1) + td(ma) + td(ten, 'n') + td(thu)
+                  + ''.join(f'<td class="k{" v" if dau else ""}{" hot" if (z or 0) >= 10 else ""}" style="{"" if e else "background:" + l}">{"–" if not z else vn(z)}</td>'
+                            for (_m, l, dau), z in zip(mau_cot, v)) + '</tr>')
+        s = [sum(r[3][i] or 0 for r in g) for i in range(len(CAP_SKU))]
+        h += ('<tr class="t">' + td(f'TỔNG {n} — {len(g)} KH', 'l', span=4)
+              + ''.join(f'<td class="k{" v" if dau else ""}">{vn(z) if z else "–"}</td>' for (_m, _l, dau), z in zip(mau_cot, s)) + '</tr></table>')
+        out.append(page(c, f'HV T{c.d.month} CÒN NHẬP THÊM ĐƯỢC THEO CAP TRẦN (MIỀN HCM) — SỐ THÙNG', sub, h, note).replace('</style>', CAP_CSS + '</style>', 1))
+    return out
+
+
 # ---------- mọi báo cáo khác: chỉ lấy bảng theo NV, cùng 1 khuôn (Tân chốt 16/12/2026, theo ảnh KPI lương 2, 3, 4, 7, 8) ----------
 KPI8 = {'TURNOVER': ('TURNOVER — TỔNG DOANH SỐ BÁN RA', 'đồng'), 'PC_BT': ('PC BT — SỐ ĐƠN HÀNG ≥1 LINE (KÊNH OFF)', 'đơn'), 'LPPC': ('LPPC — BÌNH QUÂN LINE/PC (TRỪ MEAT & BEER)', 'line/PC'),
         'ASO_ALL': ('ASO_ALL — BAO PHỦ TỔNG SP MASAN (OFF & ON)', 'KH'), 'ASO_FOCUS': ('ASO FOCUS TRẬN XANH', 'KH'), 'ASO_FOCUS_2': ('ASO FOCUS TRẬN VÀNG', 'KH'),
@@ -593,4 +701,4 @@ def chung(c, rep, items):
     return [page(c, tit + (f' — {i + 1}/{len(cum)}' if len(cum) > 1 else ''), sub, ''.join((f'<div class="ti" style="font-size:17px;margin-bottom:8px">{render._esc(d)}</div>' if d else '') + h for d, h in g), ghi) for i, g in enumerate(cum)]
 
 
-MAKE = {'TO': turnover, 'ASO': aso, 'COMBO': combo, 'HV': hoi_vien}
+MAKE = {'TO': turnover, 'ASO': aso, 'COMBO': combo, 'HV': hoi_vien, 'CAP': cap_tran}
