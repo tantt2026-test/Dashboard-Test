@@ -478,6 +478,8 @@ CAP_NHOM = (('Tăng Lực', '#9b2c2c', '#fdf2f2', [(166, 'Wake up 247', 1.0, 0)]
             ('Kokomi', '#b7791f', '#fdf8e8', [(62, 'Kokomi 65 tôm', 1.15, 232500)]),
             ('Cà phê', '#7b4a2a', '#f7efe9', [(97, 'Wake up 3in1 SG', 1.15, 236500), (80, 'Vinacafe 3in1', 1.15, 290400)]))
 CAP_SKU = [x for _n, _m, _l, g in CAP_NHOM for x in g]
+CAP_TEN = {166: 'Tăng Lực 247', 13: 'Nam Ngư 500ml', 14: 'Nam Ngư 750ml', 17: 'Đệ Nhị 900ml', 37: 'Nhị Ca 500ml', 35: 'Nhất Ca 500ml', 36: 'Nhất Ca 650ml',
+           48: 'Tương ớt 250gr', 1141: 'Tương ớt 500gr', 4347: 'Omachi Bò 81gr', 58: 'Omachi Sườn 80gr', 62: 'Kokomi 65 tôm', 97: 'Wake up 3in1 SG', 80: 'Vinacafe 3in1'}
 CAP_CSS = ('.nvt{text-align:center;color:#c53030;font-weight:800;font-size:20px;margin:2px 0 10px}'
            'th.g{font-size:15px}th.s{font-size:13.5px;font-weight:700;line-height:1.25}th.s i{display:block;font-style:normal;font-weight:500;opacity:.85;font-size:12px}'
            'td.k{font-weight:700}td.hot{background:#fed7d7!important;color:#c53030;font-weight:800}td.v{border-left:3px solid #1b365d}th.v{border-left:3px solid #fff}')
@@ -547,8 +549,7 @@ def cap_tran(c, nv_chon=()):
         bang.setdefault(nv, []).append((ma, ten, _thu_vt(vt.get(ma, '')), v))
     tong = lambda r: sum(z or 0 for z in r[3])  # noqa: E731
     order = sorted(bang, key=lambda n: -sum(map(tong, bang[n])))
-    c.trang = order
-    c.nx = '📦 Tổng thùng HV còn nhập thêm được theo Cap trần:\n' + '\n'.join(f'{i + 1}. {n}: {vn(sum(map(tong, bang[n])))} thùng' for i, n in enumerate(order[:3]))
+    c.trang, c.nx = [], ''  # chú thích từng ảnh: tên NV + số thùng còn lại từng SKU (Tân chốt 25/12/2026)
     sub = (f'Data sync {c.sync} (ĐH đến {moc:%d/%m %H:%M}, gồm chờ giao, bỏ hủy & KM) · Cap = max(CT T{c.d.month} × % Cap, Mức sàn) · '
            'Số thùng = (Cap − Đã TH) ÷ giá thùng, làm tròn xuống · Ô đỏ = còn ≥10 thùng')
     san = {s: z for s, _t, _p, z in CAP_SKU}
@@ -571,6 +572,7 @@ def cap_tran(c, nv_chon=()):
                   + ''.join(f'<td class="k{" v" if dau else ""}{" hot" if (z or 0) >= 10 else ""}" style="{"" if e else "background:" + l}">{"–" if not z else vn(z)}</td>'
                             for (_m, l, dau), z in zip(mau_cot, v)) + '</tr>')
         s = [sum(r[3][i] or 0 for r in g) for i in range(len(CAP_SKU))]
+        c.trang.append(n + '\n\n' + ('\n'.join(f'• {CAP_TEN.get(k, tn)}: {vn(z)} thùng' for (k, tn, *_), z in zip(CAP_SKU, s) if z) or 'Hết chỗ nhập thêm theo Cap trần.'))
         h += ('<tr class="t">' + td(f'TỔNG {n} — {len(g)} KH', 'l', span=4)
               + ''.join(f'<td class="k{" v" if dau else ""}">{vn(z) if z else "–"}</td>' for (_m, _l, dau), z in zip(mau_cot, s)) + '</tr></table>')
         out.append(page(c, f'HV T{c.d.month} CÒN NHẬP THÊM ĐƯỢC THEO CAP TRẦN (MIỀN HCM) — SỐ THÙNG', sub, h, note).replace('</style>', CAP_CSS + '</style>', 1))
