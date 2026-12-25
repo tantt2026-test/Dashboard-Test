@@ -368,7 +368,7 @@ def vieng_tham(c):
     return out
 
 
-def hoi_vien(c, nv_chon=(), thu=''):
+def hoi_vien(c, nv_chon=(), thu='', chua=False):
     """Mẫu DS Hội viên. nv_chon: chỉ các NV này (họ tên đầy đủ); thu: '' = tuyến hôm nay, '2'..'7' = tuyến thứ đó, 'tat_ca' = mọi hội viên. c.rows = các dòng đã tính (cho lời nhắn)."""
     hn = THU.get(c.today.weekday(), set())  # thứ VT của tuyến hôm nay
     het, wd = thu == 'tat_ca', int(thu) - 2 if thu.isdigit() else c.today.weekday()
@@ -380,6 +380,9 @@ def hoi_vien(c, nv_chon=(), thu=''):
     rows = [dict(zip(heads, r)) for r in rows]
     tuyen, ai = '' if het else f' tuyến Thứ {wd + 2}', f' của {", ".join(nv_chon)}' if nv_chon else ''
     rows = [r for r in rows if (het or r['Thứ VT'].strip() in THU[wd]) and (not nv_chon or r['Tên NVBH'] in nv_chon)]
+    if chua:  # lịch tự gửi: toàn bộ HV CHƯA ĐẠT nhiệm vụ (Tân chốt 25/12/2026)
+        rows = [r for r in rows if r['Đạt nhiệm vụ'].strip() != 'Có']
+        tuyen = ' chưa đạt'
     if not rows:
         raise KhongCoSo(f'Không có Hội viên nào{tuyen}{ai}.')
     goc = _don(c)

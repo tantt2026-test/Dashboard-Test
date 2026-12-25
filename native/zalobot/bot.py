@@ -545,7 +545,7 @@ def send_mau(z, data, chat, kinds, mode, warn='', cao=False, hv=()):
         try:
             pages = render.shoot(mau.MAKE[k](c, *hv) if k == 'HV' else mau.MAKE[k](c), tmp)
             for i, p in enumerate(pages):
-                cap = f'{mau.KINDS[k]} • {"tuyến " + format(today, "%d/%m") if k == "HV" else "ngày " + format(c.d, "%d/%m")}' + (f' • {i + 1}/{len(pages)}' if len(pages) > 1 else '')
+                cap = f'{mau.KINDS[k]} • {("chưa đạt " if len(hv) > 2 and hv[2] else "tuyến ") + format(today, "%d/%m") if k == "HV" else "ngày " + format(c.d, "%d/%m")}' + (f' • {i + 1}/{len(pages)}' if len(pages) > 1 else '')
                 if i == 0 and c.nx:
                     cap += '\n\n' + c.nx
                 if not z.photo(chat, p, cap) and not z.photo(chat, p, cap):
@@ -817,6 +817,9 @@ def lam_viec_hen(z, data):
         log('việc hẹn', gio, 'xong' if ok else 'chưa được')
 
 
+HV_LICH = ((), 'tat_ca', True)  # lịch tự gửi: DS Hội viên = toàn bộ HV CHƯA ĐẠT, mọi tuyến (Tân chốt 25/12/2026)
+
+
 def run_sched(z, data, s):
     data.refresh(force=True)
     tre = tre_sync(data, s, dt.datetime.now())
@@ -832,7 +835,7 @@ def run_sched(z, data, s):
         z = HD(thuong) if hd else thuong
         m = mau_req(it)
         if m:
-            send_mau(z, data, s['chat'], *m)
+            send_mau(z, data, s['chat'], *m, hv=HV_LICH)
             continue
         for n in (1, 2):
             try:
