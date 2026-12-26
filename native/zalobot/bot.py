@@ -559,11 +559,11 @@ def send_mau(z, data, chat, kinds, mode, warn='', cao=False, hv=(), cap=()):
         try:
             pages = render.shoot(mau.MAKE[k](c, *hv) if k == 'HV' else mau.MAKE[k](c, cap) if k == 'CAP' else mau.MAKE[k](c), tmp)
             for i, p in enumerate(pages):
-                cap = (f'{mau.KINDS[k]} • {c.trang[i]}' if k == 'CAP' else  # mỗi ảnh 1 NV: ghi tên NV thay số trang (Tân chốt 25/12/2026)
+                cu = (f'{mau.KINDS[k]} • {c.trang[i]}' if k == 'CAP' else  # mỗi ảnh 1 NV: ghi tên NV thay số trang (Tân chốt 25/12/2026)
                        f'{mau.KINDS[k]} • {("chưa đạt " if len(hv) > 2 and hv[2] else "tuyến ") + format(today, "%d/%m") if k == "HV" else "ngày " + format(c.d, "%d/%m")}' + (f' • {i + 1}/{len(pages)}' if len(pages) > 1 else ''))
                 if i == 0 and c.nx:
-                    cap += '\n\n' + c.nx
-                if not z.photo(chat, p, cap) and not z.photo(chat, p, cap):
+                    cu += '\n\n' + c.nx
+                if not z.photo(chat, p, cu) and not z.photo(chat, p, cu):
                     ok = False
                     z.text(chat, f'Dạ em xin lỗi Anh, ảnh {mau.KINDS[k]} gửi bị lỗi ạ.')
                     break
