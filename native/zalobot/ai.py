@@ -323,7 +323,7 @@ class Luot:
         self.bot, self.z, self.data, self.chat, self.hoi, self.tep = bot, z, data, chat, hoi, list(tep)
         self.code, self.gui_tep, self.tmp = [], [], tempfile.mkdtemp(prefix='kpimay')
         self.het = False
-        self.kq, self.anh, self.nguon, self.the, self.nguoc = {}, [], [], {}, {}
+        self.kq, self.anh, self.nguon, self.the, self.nguoc, self.chu = {}, [], [], {}, {}, {}
         mk = f'Thang{dt.date.today().month:02d}'
         self.plan = data.plan(mk if mk in data.months() else data.months()[-1])
         self.kh, self.ten = {}, {}
@@ -457,6 +457,7 @@ class Luot:
         khoa = ('#cap', *nv)
         ma = next((m for m, v in self.kq.items() if v[2:] == (khoa,)), f'K{len(self.kq) + 1}')
         self.kq[ma] = ([('shoot', trang)], 'Cap trần HV', khoa)
+        self.chu[ma] = list(c.trang)  # mỗi ảnh 1 NV: chú thích = tên NV + số thùng từng loại (Tân chốt 25/12/2026)
         ra = 'CAP TRẦN HV — số thùng còn nhập thêm được, mỗi NV 1 ảnh (gửi đủ ảnh, chú thích = tên NV + số thùng từng loại như dưới):\n\n' + '\n\n'.join(c.trang)
         self.nguon.append(ra)
         return f'[Mã {ma}]\n{ra}'
@@ -792,12 +793,17 @@ class Luot:
                 self.z.text(self.chat, d)
             return
         dau = True
+        if all(ma in self.chu for ma in self.anh):  # chỉ có bảng Cap trần → không gửi lời tổng hợp, chú thích từng ảnh đã đủ (Tân chốt 26/12/2026)
+            doan, dau = [], False
+        elif any(ma in self.chu for ma in self.anh):
+            self.z.text(self.chat, doan[0])
+            doan, dau = doan[1:], False
         for ma in self.anh:
             tmp = tempfile.mkdtemp(prefix='kpibot')
             try:
                 for k, v in self.kq[ma][0]:
                     for i, p in enumerate(render.shoot(v, tmp) if k == 'shoot' else render.render(*v[:3], tmp, v[3])):
-                        cap = doan[0] if dau else self.kq[ma][1].split('\n')[0] if not i else f'Trang {i + 1}'
+                        cap = f'Cap trần HV • {self.chu[ma][i]}' if ma in self.chu and i < len(self.chu[ma]) else doan[0] if dau else self.kq[ma][1].split('\n')[0] if not i else f'Trang {i + 1}'
                         if not self.z.photo(self.chat, p, cap) and not self.z.photo(self.chat, p, cap):
                             self.z.text(self.chat, 'Dạ em xin lỗi Anh, ảnh gửi bị lỗi ạ.' if not dau else doan[0])
                         dau = False

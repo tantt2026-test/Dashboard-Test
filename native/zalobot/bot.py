@@ -512,8 +512,10 @@ def cap_cua(text, data):
     mk = f'Thang{dt.date.today().month:02d}'
     plan = data.plan(mk) if mk in data.months() else next(iter(data.plans.values()))
     q, nvs = query.find_nv(q, plan['nv'])
-    du = re.sub(r'\b(cap|tran|con|nhap|them|duoc|so|thung|hv|hoi|vien|bang|bao|cao|bc|gui|lai|giup|cho|anh|em|xem|coi|cua|nv|nhan|vien|team|ca|tat|toan|bo|hom|nay|nha|nhe|di|a|voi|theo|danh|sach|ds|khach|hang|kh|tung|moi|cac|nhung|mien|hcm|t12|thang|12|chi|tiet|sku|sp|minh|lam|nao|bao|nhieu|con lai|ha|nhen|nghen|ok|oke)\b', ' ', q).split()
-    return None if du else tuple(nvs)
+    # Có 'cap' mà không hỏi riêng 1 SP / 1 mức thùng / 1 mã KH → luôn gửi đúng mẫu Cap trần, không để AI tự làm bảng khác (Tân chốt 26/12/2026)
+    if re.search(r'\d|\b(247|tang luc|nam ngu|de nhi|nhat ca|nhi ca|tam thai tu|tuong ot|omachi|kokomi|ca phe|cafe|vinacafe|wake up|wakeup|suon|tom|500ml|750ml|900ml|650ml|tai sao|vi sao|so sanh)\b', re.sub(r'\b(t12|thang 12)\b', ' ', q)):
+        return None
+    return tuple(nvs)
 
 
 def hv_cua(text, plan):
