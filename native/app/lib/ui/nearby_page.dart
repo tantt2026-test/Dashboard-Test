@@ -454,7 +454,7 @@ class _NearbyPageState extends State<NearbyPage> {
 
   /// Bộ lọc (luôn hiện, xếp lưới cân đối) — dùng đúng ô lọc của các báo cáo khác.
   /// L1 lọc trong bán kính; các ô còn lại lọc toàn team (không theo bán kính).
-  Widget _filters() {
+  Widget _filters({bool narrow = false}) {
     final d = _data!;
     final nvs = <String>{for (final o in d.outlets) if (o.nv.isNotEmpty) o.nv}.toList()..sort();
     final vips = <String>{for (final o in d.outlets) if (o.vip.isNotEmpty) o.vip}.toList()..sort();
@@ -496,26 +496,49 @@ class _NearbyPageState extends State<NearbyPage> {
           }
           if (_global) _fitResults();
         }),
-        child: FilterRow(widgets: [
-          {'key': 'nv', 'kind': 'multiselect', 'label': 'Tên NVBH', 'options': nvs, 'placeholder': 'Tất cả NVBH'},
-          {
-            'key': 'code', 'kind': 'text_input', 'label': 'Mã KH',
-            'placeholder': 'Nhập mã KH rồi Enter (nhiều mã cách nhau bởi dấu phẩy)',
-          },
-          {
-            'key': 'name', 'kind': 'text_input', 'label': 'Tên KH',
-            'placeholder': 'Nhập tên KH rồi Enter (nhiều tên cách nhau bởi dấu phẩy)',
-          },
-          {'key': 'thu', 'kind': 'multiselect', 'label': 'Thứ VT', 'options': thus, 'placeholder': 'Tất cả các thứ'},
-          {'key': 'vip', 'kind': 'multiselect', 'label': 'VIP MCH', 'options': vips, 'placeholder': 'Tất cả'},
-          {
-            'key': 'l1', 'kind': 'multiselect', 'label': 'L1', 'options': l1s,
-            'labels': [for (final v in l1s) short(v)], 'placeholder': 'Tất cả',
-          },
-          if (hasMtd) {'key': 'mtd0', 'kind': 'checkbox', 'label': 'Doanh số MTD = 0'},
-          if (hasMtd)
-            {'key': 'rr0', 'kind': 'checkbox', 'label': 'Doanh số RR 3M = 0${d.rrLabel.isNotEmpty ? ' (TB ${d.rrLabel})' : ''}'},
-        ]),
+        child: LayoutBuilder(builder: (ctx, c) {
+          // lưới đều: máy tính 4 / 3 ô mỗi hàng, điện thoại 2 ô mỗi hàng
+          final per = c.maxWidth >= 1100 ? 4 : (c.maxWidth >= 700 ? 3 : 2);
+          final w = (c.maxWidth - 8 * (per - 1)) / per;
+          final ws = <Map<String, dynamic>>[
+            {'key': 'nv', 'kind': 'multiselect', 'label': 'Tên NVBH', 'options': nvs, 'placeholder': 'Tất cả NVBH'},
+            {'key': 'thu', 'kind': 'multiselect', 'label': 'Thứ VT', 'options': thus, 'placeholder': 'Tất cả các thứ'},
+            {
+              'key': 'code', 'kind': 'text_input', 'label': 'Mã KH',
+              'placeholder': narrow ? 'Mã KH, cách nhau dấu phẩy' : 'Nhập mã KH rồi Enter (nhiều mã cách nhau bởi dấu phẩy)',
+            },
+            {
+              'key': 'name', 'kind': 'text_input', 'label': 'Tên KH',
+              'placeholder': narrow ? 'Tên KH, cách nhau dấu phẩy' : 'Nhập tên KH rồi Enter (nhiều tên cách nhau bởi dấu phẩy)',
+            },
+            {'key': 'vip', 'kind': 'multiselect', 'label': 'VIP MCH', 'options': vips, 'placeholder': 'Tất cả'},
+            {
+              'key': 'l1', 'kind': 'multiselect', 'label': 'L1', 'options': l1s,
+              'labels': [for (final v in l1s) short(v)], 'placeholder': 'Tất cả',
+            },
+          ];
+          Widget chip(String k, String lab) => FilterChip(
+                visualDensity: VisualDensity.compact,
+                label: Text(lab, style: const TextStyle(fontSize: 12.5)),
+                selected: _fv[k] == true,
+                onSelected: (on) => setState(() {
+                  _fv[k] = on;
+                  if (_global) _fitResults();
+                }),
+              );
+          return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+            Wrap(spacing: 8, runSpacing: 6, children: [
+              for (final wd in ws) SizedBox(width: w, child: StreamlitWidget(w: wd)),
+            ]),
+            if (hasMtd) ...[
+              const SizedBox(height: 6),
+              Wrap(spacing: 8, runSpacing: 4, children: [
+                chip('mtd0', 'Doanh số MTD = 0'),
+                chip('rr0', 'Doanh số RR 3M = 0${d.rrLabel.isNotEmpty ? ' (TB ${d.rrLabel})' : ''}'),
+              ]),
+            ],
+          ]);
+        }),
       ),
     ]);
   }
@@ -711,7 +734,7 @@ class _NearbyPageState extends State<NearbyPage> {
       final wide = box.maxWidth >= 900;
       final map = _mapView(near);
       final list = _listView(near);
-      final controls = _controls(near.length, all);
+      final controls = _controls(near.length, all, narrow: box.maxWidth < 600);
       if (wide) {
         return Column(children: [
           controls,
@@ -724,16 +747,29 @@ class _NearbyPageState extends State<NearbyPage> {
           ),
         ]);
       }
-      return Column(children: [
-        controls,
-        SizedBox(height: math.min(box.maxHeight * 0.42, 380), child: map),
-        const Divider(height: 1),
-        Expanded(child: list),
+      // điện thoại / cửa sổ hẹp: cả trang cuộn (ô tìm + bộ lọc → bản đồ → danh sách CH), user chốt 28/12/2026
+      final msg = _emptyMsg(near);
+      final rows = msg == null ? _rows(near) : const <(NbOutlet, double)>[];
+      return CustomScrollView(slivers: [
+        SliverToBoxAdapter(child: controls),
+        SliverToBoxAdapter(
+          child: SizedBox(height: (box.maxHeight * 0.48).clamp(240.0, 440.0), child: map),
+        ),
+        const SliverToBoxAdapter(child: Divider(height: 1)),
+        if (msg != null && msg.isNotEmpty)
+          SliverToBoxAdapter(child: Padding(padding: const EdgeInsets.all(24), child: Center(child: Text(msg)))),
+        SliverList.separated(
+          itemCount: rows.length,
+          separatorBuilder: (_, _) => const Divider(height: 1),
+          itemBuilder: (context, i) => _tile(rows[i].$1, rows[i].$2, near),
+        ),
+        const SliverToBoxAdapter(child: SizedBox(height: 32)),
       ]);
     });
   }
 
-  Widget _controls(int n, List<(NbOutlet, double)> all) {
+  Widget _controls(int n, List<(NbOutlet, double)> all, {bool narrow = false}) {
+    final dense = narrow ? VisualDensity.compact : VisualDensity.standard;
     return Material(
       color: panelBg(context),
       child: Padding(
@@ -749,7 +785,9 @@ class _NearbyPageState extends State<NearbyPage> {
             decoration: InputDecoration(
               isDense: true,
               prefixIcon: const Icon(Icons.search),
-              hintText: 'Tìm / hỏi CH quanh đây: "có bán Cà phê Chất", "chưa nhập Kokomi", "Off Premise", "của Thủy", tên / mã CH…',
+              hintText: narrow
+                  ? 'Tìm / hỏi: "có bán Cà phê Chất", "chưa nhập Kokomi"…'
+                  : 'Tìm / hỏi CH quanh đây: "có bán Cà phê Chất", "chưa nhập Kokomi", "Off Premise", "của Thủy", tên / mã CH…',
               filled: true,
               fillColor: isDark(context) ? Brand.darkTileBg : Colors.white,
               border: OutlineInputBorder(borderRadius: BorderRadius.circular(10)),
@@ -774,16 +812,19 @@ class _NearbyPageState extends State<NearbyPage> {
           const SizedBox(height: 8),
           Wrap(spacing: 8, runSpacing: 6, crossAxisAlignment: WrapCrossAlignment.center, children: [
             FilledButton.icon(
+              style: FilledButton.styleFrom(visualDensity: dense, padding: narrow ? const EdgeInsets.symmetric(horizontal: 12) : null),
               onPressed: _locating ? null : () => _locate(),
               icon: const Icon(Icons.my_location, size: 18),
               label: const Text('Vị trí của tôi'),
             ),
             OutlinedButton.icon(
+              style: OutlinedButton.styleFrom(visualDensity: dense, padding: narrow ? const EdgeInsets.symmetric(horizontal: 12) : null),
               onPressed: _pickOutlet,
               icon: const Icon(Icons.storefront, size: 18),
-              label: const Text('Chọn CH làm tâm'),
+              label: Text(narrow ? 'Chọn CH' : 'Chọn CH làm tâm'),
             ),
             SegmentedButton<double>(
+              style: SegmentedButton.styleFrom(visualDensity: dense),
               showSelectedIcon: false,
               segments: const [
                 ButtonSegment(value: 300, label: Text('300m')),
@@ -798,7 +839,7 @@ class _NearbyPageState extends State<NearbyPage> {
             ),
           ]),
           const SizedBox(height: 4),
-          _filters(),
+          _filters(narrow: narrow),
           if (_prod != null) ...[
             const SizedBox(height: 6),
             Align(
@@ -903,58 +944,68 @@ class _NearbyPageState extends State<NearbyPage> {
     );
   }
 
-  Widget _listView(List<(NbOutlet, double)> near) {
-    if (_center == null && !_global) return const SizedBox.shrink();
+  /// null = có CH để liệt kê; khác null = dòng thông báo thay cho danh sách.
+  String? _emptyMsg(List<(NbOutlet, double)> near) {
+    if (_center == null && !_global) return '';
     if (near.isEmpty) {
-      return Center(
-        child: Text(_global
-            ? 'Không có CH nào khớp bộ lọc'
-            : 'Không có CH nào trong ${fmtDist(_radius)} — thử 500m / 1km'),
-      );
+      return _global ? 'Không có CH nào khớp bộ lọc' : 'Không có CH nào trong ${fmtDist(_radius)} — thử 500m / 1km';
     }
-    // CH đang chọn trên bản đồ lên đầu danh sách
+    return null;
+  }
+
+  /// CH đang chọn trên bản đồ lên đầu danh sách.
+  List<(NbOutlet, double)> _rows(List<(NbOutlet, double)> near) {
     final rows = [...near];
     final fi = rows.indexWhere((r) => r.$1.code == _focus);
     if (fi > 0) rows.insert(0, rows.removeAt(fi));
+    return rows;
+  }
+
+  Widget _tile(NbOutlet o, double m, List<(NbOutlet, double)> near) {
+    final sel = o.code == _focus;
+    return ListTile(
+      dense: true,
+      selected: sel,
+      selectedTileColor: Brand.accent.withValues(alpha: 0.15),
+      contentPadding: const EdgeInsets.symmetric(horizontal: 10),
+      leading: CircleAvatar(
+        radius: 20,
+        backgroundColor: sel ? const Color(0xFFE53E3E) : Brand.blue,
+        child: Text(m < 0 ? '—' : fmtDist(m),
+            style: const TextStyle(fontSize: 10.5, color: Colors.white, fontWeight: FontWeight.w700)),
+      ),
+      title: Text('${o.name} (${o.code})', style: const TextStyle(fontWeight: FontWeight.w700)),
+      subtitle: Text(
+        '${o.nv}${o.thu.isNotEmpty ? ' · Thứ ${o.thu}' : ''}${o.vip.isNotEmpty ? ' · ${o.vip}' : ''}'
+        '${o.l1.isNotEmpty ? ' · ${o.l1Short}' : ''}\n'
+        '${_prod != null && !_prod!.missing ? 'DS ${_prod!.label} 3T: ${fmtMoney(_prod!.ds(o))}' : 'DS 3 tháng: ${fmtMoney(o.total)} · ${o.sku.length} SKU'}'
+        '${o.mtd != null ? ' · MTD ${fmtMoney(o.mtd!)} · RR3M ${fmtMoney(o.rr3 ?? 0)}' : ''}'
+        '${o.addr.isNotEmpty ? ' · ${o.addr}' : ''}',
+        maxLines: 3,
+        overflow: TextOverflow.ellipsis,
+      ),
+      isThreeLine: true,
+      trailing: IconButton(
+        tooltip: 'Chỉ đường (Google Maps)',
+        icon: const Icon(Icons.directions, color: Brand.blue),
+        onPressed: () => openDirections(context, o.pos),
+      ),
+      onTap: () {
+        setState(() => _focus = o.code);
+        _openDetail(o, near);
+      },
+    );
+  }
+
+  Widget _listView(List<(NbOutlet, double)> near) {
+    final msg = _emptyMsg(near);
+    if (msg != null) return msg.isEmpty ? const SizedBox.shrink() : Center(child: Text(msg));
+    final rows = _rows(near);
     return ListView.separated(
       padding: const EdgeInsets.only(bottom: 24),
       itemCount: rows.length,
       separatorBuilder: (_, _) => const Divider(height: 1),
-      itemBuilder: (context, i) {
-        final (o, m) = rows[i];
-        final sel = o.code == _focus;
-        return ListTile(
-          dense: true,
-          selected: sel,
-          selectedTileColor: Brand.accent.withValues(alpha: 0.15),
-          leading: CircleAvatar(
-            radius: 20,
-            backgroundColor: sel ? const Color(0xFFE53E3E) : Brand.blue,
-            child: Text(m < 0 ? '—' : fmtDist(m),
-                style: const TextStyle(fontSize: 10.5, color: Colors.white, fontWeight: FontWeight.w700)),
-          ),
-          title: Text('${o.name} (${o.code})', style: const TextStyle(fontWeight: FontWeight.w700)),
-          subtitle: Text(
-            '${o.nv}${o.thu.isNotEmpty ? ' · Thứ ${o.thu}' : ''}${o.vip.isNotEmpty ? ' · ${o.vip}' : ''}'
-            '${o.l1.isNotEmpty ? ' · ${o.l1Short}' : ''}\n'
-            '${_prod != null && !_prod!.missing ? 'DS ${_prod!.label} 3T: ${fmtMoney(_prod!.ds(o))}' : 'DS 3 tháng: ${fmtMoney(o.total)} · ${o.sku.length} SKU'}'
-            '${o.mtd != null ? ' · MTD ${fmtMoney(o.mtd!)} · RR3M ${fmtMoney(o.rr3 ?? 0)}' : ''}'
-            '${o.addr.isNotEmpty ? ' · ${o.addr}' : ''}',
-            maxLines: 2,
-            overflow: TextOverflow.ellipsis,
-          ),
-          isThreeLine: true,
-          trailing: IconButton(
-            tooltip: 'Chỉ đường (Google Maps)',
-            icon: const Icon(Icons.directions, color: Brand.blue),
-            onPressed: () => openDirections(context, o.pos),
-          ),
-          onTap: () {
-            setState(() => _focus = o.code);
-            _openDetail(o, near);
-          },
-        );
-      },
+      itemBuilder: (context, i) => _tile(rows[i].$1, rows[i].$2, near),
     );
   }
 }
