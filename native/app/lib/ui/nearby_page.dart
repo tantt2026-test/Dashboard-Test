@@ -11,6 +11,7 @@ import 'package:url_launcher/url_launcher.dart';
 import '../data/report_repository.dart';
 import 'app_scale.dart';
 import 'app_theme_mode.dart';
+import 'filter_widgets.dart';
 import 'nearby_qa.dart';
 import 'qa_engine.dart';
 import 'search_panel.dart' show SearchButton;
@@ -164,7 +165,9 @@ class NbOutlet {
   final LatLng pos;
   final Map<int, double> sku; // sku idx → DS 3 tháng
   final double total;
-  NbOutlet(this.code, this.name, this.nv, this.addr, this.pos, this.thu, this.vip, this.sku, this.l1)
+  final double? mtd, rr3; // DS MTD tháng đang xem | DS RR 3M (TB 3 tháng trước) — null: App.py cũ chưa gửi
+  NbOutlet(this.code, this.name, this.nv, this.addr, this.pos, this.thu, this.vip, this.sku, this.l1,
+      [this.mtd, this.rr3])
       : total = sku.values.fold(0.0, (a, b) => a + b);
 
   /// 'Kênh Off Premise' → 'Off Premise'
@@ -173,6 +176,7 @@ class NbOutlet {
 
 class NbData {
   final String period;
+  String rrLabel = ''; // các tháng tính RR 3M (vd "T9, T10, T11")
   final List<String> brands;
   final List<String> skuName;
   final List<int> skuBrand;
@@ -205,9 +209,13 @@ class NbData {
             s(o[6]), s(o[7]),
             {for (final r in (o[8] as List).cast<List>()) (r[0] as num).toInt(): (r[1] as num).toDouble()},
             o.length > 9 ? s(o[9]) : '',
+            o.length > 10 ? (o[10] as num).toDouble() : null,
+            o.length > 11 ? (o[11] as num).toDouble() : null,
           ),
       ],
-    )..qa = qa;
+    )
+      ..qa = qa
+      ..rrLabel = s(j['rr_label']);
   }
 
   /// Mặt hàng theo cấp: SKU → chính nó; Nhãn → gộp DS các SKU cùng nhãn.
@@ -268,6 +276,32 @@ class _NearbyPageState extends State<NearbyPage> {
   String? _txt; // lọc theo chữ (tên / mã CH, NV, địa chỉ) — đã bỏ dấu
   List<String> _nvTok = const []; // lọc NV (vd "của Thủy")
   String? _qHint; // "Hiểu là: …"
+  // bộ lọc thêm (user 28/12/2026): Tên NVBH, Mã KH, Tên KH, VIP MCH, Thứ VT, DS MTD = 0, DS RR 3M = 0
+  final Map<String, Object?> _fv = {};
+
+  List<String> _fl(String k) => [for (final x in (_fv[k] as List?) ?? const []) '$x'];
+  List<String> _ft(String k) => [
+        for (final x in '${_fv[k] ?? ''}'.split(RegExp(r'[,;\n]+')))
+          if (x.trim().isNotEmpty) x.trim(),
+      ];
+  int get _fCount =>
+      [_fl('nv'), _fl('vip'), _fl('thu'), _ft('code'), _ft('name')].where((x) => x.isNotEmpty).length +
+      (_fv['mtd0'] == true ? 1 : 0) +
+      (_fv['rr0'] == true ? 1 : 0);
+
+  bool _passF(NbOutlet o) {
+    final nv = _fl('nv'), vip = _fl('vip'), thu = _fl('thu');
+    if (nv.isNotEmpty && !nv.contains(o.nv)) return false;
+    if (vip.isNotEmpty && !vip.contains(o.vip)) return false;
+    if (thu.isNotEmpty && !thu.any((t) => o.thu.contains(t == 'CN' ? '8' : t))) return false;
+    final codes = [for (final c in _ft('code')) ...c.split(RegExp(r'\s+'))];
+    if (codes.isNotEmpty && !codes.contains(o.code)) return false;
+    final names = [for (final n in _ft('name')) fold(n)];
+    if (names.isNotEmpty && !names.any((n) => fold(o.name).contains(n))) return false;
+    if (_fv['mtd0'] == true && o.mtd != null && o.mtd != 0) return false;
+    if (_fv['rr0'] == true && o.rr3 != null && o.rr3 != 0) return false;
+    return true;
+  }
   bool _mapReady = false;
 
   @override
@@ -367,6 +401,7 @@ class _NearbyPageState extends State<NearbyPage> {
         continue;
       }
       if (_prod != null && !_prod!.hit(o)) continue;
+      if (!_passF(o)) continue;
       if (_txt != null && !fold('${o.code} ${o.name} ${o.nv} ${o.addr}').contains(_txt!)) continue;
       if (_nvTok.isNotEmpty) {
         final nv = ' ${qaNorm(o.nv)} ';
@@ -377,6 +412,56 @@ class _NearbyPageState extends State<NearbyPage> {
     }
     out.sort((a, b) => a.$2.compareTo(b.$2));
     return out;
+  }
+
+  /// Bộ lọc thêm (gọn trong 1 khung mở / đóng) — dùng đúng ô lọc của các báo cáo khác.
+  Widget _filters() {
+    final d = _data!;
+    final nvs = <String>{for (final o in d.outlets) if (o.nv.isNotEmpty) o.nv}.toList()..sort();
+    final vips = <String>{for (final o in d.outlets) if (o.vip.isNotEmpty) o.vip}.toList()..sort();
+    const thus = ['2', '3', '4', '5', '6', '7', 'CN'];
+    final hasMtd = d.outlets.any((o) => o.mtd != null);
+    final n = _fCount;
+    return Theme(
+      data: Theme.of(context).copyWith(dividerColor: Colors.transparent),
+      child: ExpansionTile(
+        dense: true,
+        tilePadding: const EdgeInsets.symmetric(horizontal: 4),
+        childrenPadding: const EdgeInsets.fromLTRB(4, 0, 4, 6),
+        initiallyExpanded: n > 0,
+        leading: Icon(Icons.filter_list, color: n > 0 ? const Color(0xFFC53030) : null),
+        title: Text('Bộ lọc${n > 0 ? ' ($n đang bật)' : ''}',
+            style: TextStyle(fontWeight: FontWeight.w800, color: n > 0 ? const Color(0xFFC53030) : null)),
+        trailing: n > 0
+            ? TextButton(onPressed: () => setState(_fv.clear), child: const Text('Bỏ lọc'))
+            : null,
+        children: [
+          FilterScope(
+            values: Map.of(_fv),
+            onChanged: (k, v) => setState(() => _fv[k] = v),
+            child: FilterRow(widgets: [
+              {'key': 'nv', 'kind': 'multiselect', 'label': 'Tên NVBH', 'options': nvs, 'placeholder': 'Tất cả NVBH'},
+              {
+                'key': 'code', 'kind': 'text_input', 'label': 'Mã KH',
+                'placeholder': 'Nhập mã KH rồi Enter (nhiều mã cách nhau bởi dấu phẩy)',
+              },
+              {
+                'key': 'name', 'kind': 'text_input', 'label': 'Tên KH',
+                'placeholder': 'Nhập tên KH rồi Enter (nhiều tên cách nhau bởi dấu phẩy)',
+              },
+              {'key': 'vip', 'kind': 'multiselect', 'label': 'VIP MCH', 'options': vips, 'placeholder': 'Tất cả'},
+              {
+                'key': 'thu', 'kind': 'multiselect', 'label': 'Thứ VT', 'options': thus,
+                'labels': [for (final t in thus) t == 'CN' ? 'Chủ nhật' : 'Thứ $t'], 'placeholder': 'Tất cả các thứ',
+              },
+              if (hasMtd) {'key': 'mtd0', 'kind': 'checkbox', 'label': 'Doanh số MTD = 0'},
+              if (hasMtd)
+                {'key': 'rr0', 'kind': 'checkbox', 'label': 'Doanh số RR 3M = 0${d.rrLabel.isNotEmpty ? ' (TB ${d.rrLabel})' : ''}'},
+            ]),
+          ),
+        ],
+      ),
+    );
   }
 
   /// Ô tìm trong trang 📍: hiểu SP (Nhãn / SKU / ngành / tên gọi khác như ô 🔍), có / chưa nhập, L1, bán kính,
@@ -672,6 +757,8 @@ class _NearbyPageState extends State<NearbyPage> {
                 ),
             ]),
           ],
+          const SizedBox(height: 4),
+          _filters(),
           if (_prod != null) ...[
             const SizedBox(height: 6),
             Align(
@@ -802,6 +889,7 @@ class _NearbyPageState extends State<NearbyPage> {
             '${o.nv}${o.thu.isNotEmpty ? ' · Thứ ${o.thu}' : ''}${o.vip.isNotEmpty ? ' · ${o.vip}' : ''}'
             '${o.l1.isNotEmpty ? ' · ${o.l1Short}' : ''}\n'
             '${_prod != null && !_prod!.missing ? 'DS ${_prod!.label} 3T: ${fmtMoney(_prod!.ds(o))}' : 'DS 3 tháng: ${fmtMoney(o.total)} · ${o.sku.length} SKU'}'
+            '${o.mtd != null ? ' · MTD ${fmtMoney(o.mtd!)} · RR3M ${fmtMoney(o.rr3 ?? 0)}' : ''}'
             '${o.addr.isNotEmpty ? ' · ${o.addr}' : ''}',
             maxLines: 2,
             overflow: TextOverflow.ellipsis,

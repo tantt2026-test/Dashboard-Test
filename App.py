@@ -4611,6 +4611,8 @@ def nearby_export(month_key):
   cfg = MONTH_OPTIONS[month_key]
   y, m = int(cfg.get('year', 2026)), int(cfg.get('month', 12))
   prev = [((y * 12 + m - 1 - k) // 12, (y * 12 + m - 1 - k) % 12 + 1) for k in (1, 2)]
+  prev3 = [((y * 12 + m - 1 - k) // 12, (y * 12 + m - 1 - k) % 12 + 1) for k in (1, 2, 3)]
+  mtd, rr = {}, {}  # CH → DS MTD tháng đang xem (RPT) | tổng DS 3 tháng trước (data.xlsx) → RR 3M = /3
   _clean = lambda s: s.astype(str).str.strip().str.replace(r'\.0$', '', regex=True)
 
   # 1) CH + tọa độ
@@ -4676,6 +4678,11 @@ def nearby_export(month_key):
         sel &= ~hist[h_f].astype(str).str.strip().str.upper().isin(['Y', 'YES', '1', 'TRUE'])
       v = pd.to_numeric(hist[h_v], errors='coerce').fillna(0)
       sel &= v > 0
+      sel3 = ym.isin(prev3) & (v > 0)
+      if h_f:
+        sel3 &= ~hist[h_f].astype(str).str.strip().str.upper().isin(['Y', 'YES', '1', 'TRUE'])
+      for o, val in zip(_clean(hist.loc[sel3, h_o]), v[sel3]):
+        rr[o] = rr.get(o, 0.0) + float(val)
       hs = hist[sel]
       for o, a, val in zip(_clean(hs[h_o]), it[sel], v[sel]):
         k = item_sku.get(a)
@@ -4709,6 +4716,7 @@ def nearby_export(month_key):
         hit = sorted((x for x in brands if x.lower() in gl), key=len, reverse=True)
         k = item_sku[a] = _sku(n.strip() or a, hit[0] if hit else (g.strip() or 'Khác'), cc)
       _add(o, k, float(val))
+      mtd[o] = mtd.get(o, 0.0) + float(val)
     if 'date' in d.columns and d['date'].notna().any():
       last = max(d['date'].dropna())
     months.append((y, m))
@@ -4720,6 +4728,8 @@ def nearby_export(month_key):
     rows = sorted(per.get(o[0], []), key=lambda r: -r[1])
     o.append(rows)
     o.append(l1.get(o[0], ''))  # thêm cuối dòng (app 1.8.9 chỉ đọc tới cột 8)
+    o.append(round(mtd.get(o[0], 0.0)))  # DS MTD tháng đang xem
+    o.append(round(rr.get(o[0], 0.0) / 3))  # DS RR 3M = trung bình 3 tháng trước
   ms = sorted(set(months))
   lab = ', '.join(f'T{mm}/{yy}' for yy, mm in ms)
   return {
@@ -4728,7 +4738,8 @@ def nearby_export(month_key):
       'period': lab + (f' (đến {last.day:02d}/{last.month:02d})' if last else ''),
       'brands': brands,
       'skus': skus,
-      # [mã, tên, NV, địa chỉ, vĩ độ, kinh độ, thứ, nhóm VIP, [[sku, DS 3 tháng], ...], L1]
+      # [mã, tên, NV, địa chỉ, vĩ độ, kinh độ, thứ, nhóm VIP, [[sku, DS 3 tháng], ...], L1, DS MTD, DS RR 3M]
+      'rr_label': ', '.join(f'T{mm}' for yy, mm in sorted(prev3)),
       'outlets': outlets,
       # bộ từ khoá SP cho ô tìm trong trang 📍 (cùng cấu trúc 'qa' của ô 🔍; nhóm = từng SKU)
       'qa': {'grp': [[nm, brands[b], sku_cat.get(i, '')] for i, (nm, b) in enumerate(skus)],
