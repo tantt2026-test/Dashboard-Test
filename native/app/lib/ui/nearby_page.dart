@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:io' show Platform;
 import 'dart:math' as math;
 
@@ -10,6 +11,10 @@ import 'package:url_launcher/url_launcher.dart';
 import '../data/report_repository.dart';
 import 'app_scale.dart';
 import 'app_theme_mode.dart';
+import 'nearby_qa.dart';
+import 'qa_engine.dart';
+import 'search_panel.dart' show SearchButton;
+import 'text_norm.dart';
 import 'theme.dart';
 
 /// 📍 CH gần đây (user chốt 28/12/2026): lấy định vị máy (hoặc chọn 1 CH làm tâm) → các CH trong bán kính
@@ -172,11 +177,21 @@ class NbData {
   final List<String> skuName;
   final List<int> skuBrand;
   final List<NbOutlet> outlets;
+  QaEngine? qa; // bộ từ khoá SP (App.py nearby_export 'qa') cho ô tìm trong trang 📍
   NbData(this.period, this.brands, this.skuName, this.skuBrand, this.outlets);
 
   factory NbData.fromJson(Map<String, dynamic> j) {
     final skus = (j['skus'] as List).cast<List>();
     String s(Object? v) => v?.toString() ?? '';
+    QaEngine? qa;
+    if (j['qa'] is Map) {
+      try {
+        qa = QaEngine({'qa': j['qa']}, const [], const [], const ['T12']);
+        if (!qa.ok) qa = null;
+      } catch (_) {
+        qa = null;
+      }
+    }
     return NbData(
       s(j['period']),
       [for (final b in j['brands'] as List) s(b)],
@@ -192,7 +207,7 @@ class NbData {
             o.length > 9 ? s(o[9]) : '',
           ),
       ],
-    );
+    )..qa = qa;
   }
 
   /// Mặt hàng theo cấp: SKU → chính nó; Nhãn → gộp DS các SKU cùng nhãn.
@@ -247,6 +262,12 @@ class _NearbyPageState extends State<NearbyPage> {
   NbProdFilter? _prod; // lọc SP mang từ ô 🔍
   VoidCallback? _back; // ← quay lại ô 🔍
   final _map = MapController();
+  // ô tìm / hỏi trong trang 📍
+  final _qCtl = TextEditingController();
+  Timer? _qDeb;
+  String? _txt; // lọc theo chữ (tên / mã CH, NV, địa chỉ) — đã bỏ dấu
+  List<String> _nvTok = const []; // lọc NV (vd "của Thủy")
+  String? _qHint; // "Hiểu là: …"
   bool _mapReady = false;
 
   @override
@@ -346,11 +367,108 @@ class _NearbyPageState extends State<NearbyPage> {
         continue;
       }
       if (_prod != null && !_prod!.hit(o)) continue;
+      if (_txt != null && !fold('${o.code} ${o.name} ${o.nv} ${o.addr}').contains(_txt!)) continue;
+      if (_nvTok.isNotEmpty) {
+        final nv = ' ${qaNorm(o.nv)} ';
+        if (!_nvTok.every((w) => nv.contains(' $w '))) continue;
+      }
       final m = meters(c, o.pos);
       if (m <= _radius) out.add((o, m));
     }
     out.sort((a, b) => a.$2.compareTo(b.$2));
     return out;
+  }
+
+  /// Ô tìm trong trang 📍: hiểu SP (Nhãn / SKU / ngành / tên gọi khác như ô 🔍), có / chưa nhập, L1, bán kính,
+  /// Mã KH làm tâm, tên NV; còn lại → lọc theo chữ (tên / mã CH, NV, địa chỉ).
+  void _applyQuery(String v) {
+    final d = _data;
+    if (d == null || !mounted) return;
+    final t = v.trim();
+    if (t.isEmpty) {
+      setState(() {
+        _prod = null;
+        _txt = null;
+        _nvTok = const [];
+        _qHint = null;
+      });
+      return;
+    }
+    final qa = d.qa;
+    final q = qa == null ? null : parseNearbyQuery(t, qa, force: true);
+    NbProdFilter? pf;
+    String? txt;
+    var nvTok = const <String>[];
+    final hint = <String>[];
+    var used = false;
+    if (q != null) {
+      // không nhắc SP mà chữ trùng tên NV (vd "Thủy") → lọc NV, không dò tên SKU ("chai thủy tinh")
+      bool nvHas(List<String> ws) => ws.isNotEmpty && d.outlets.any((o) {
+            final nv = ' ${qaNorm(o.nv)} ';
+            return ws.every((w) => nv.contains(' $w '));
+          });
+      final sk = q.prod == null && nvHas(q.extra) ? null : nbSkus(q, d);
+      if (sk != null && sk.$1.isNotEmpty) {
+        pf = NbProdFilter(sk.$1, q.missing, sk.$2);
+        hint.add('CH ${q.missing ? 'CHƯA nhập' : 'có nhập'} ${sk.$2}'
+            '${sk.$3.length <= 6 ? ' (SKU: ${sk.$3.join('; ')})' : ' (${sk.$3.length} SKU)'}');
+        used = true;
+      }
+      // chữ còn lại trùng tên NV → lọc NV
+      final skuTok = <String>{
+        if (sk != null) for (final i in sk.$1) ...qaNorm(d.skuName[i]).split(' '),
+      };
+      final left = [for (final w in q.extra) if (!skuTok.contains(w)) w];
+      if (left.isNotEmpty) {
+        if (nvHas(left)) {
+          nvTok = left;
+          hint.add('NV có tên "${left.join(' ')}"');
+          used = true;
+        }
+      }
+      if (q.radiusSaid) {
+        _radius = q.radius <= 300 ? 300 : (q.radius <= 500 ? 500 : 1000);
+        hint.add('trong ${fmtDist(_radius)}');
+        used = true;
+      }
+      if (q.l1.isNotEmpty) {
+        _l1
+          ..clear()
+          ..addAll({
+            for (final o in d.outlets)
+              if (o.l1.isNotEmpty && q.l1.any((x) => o.l1.toLowerCase().contains('$x premise'))) o.l1,
+          });
+        hint.add('L1 ${q.l1.map((x) => x == 'off' ? 'Off Premise' : 'On Premise').join(', ')}');
+        used = true;
+      }
+      for (final n in q.nums) {
+        final o = d.outlets.where((x) => x.code == n).firstOrNull;
+        if (o != null) {
+          _setCenter(o.pos, '${o.name} (${o.code})');
+          hint.add('tâm = CH ${o.name} (${o.code})');
+          used = true;
+          break;
+        }
+      }
+    }
+    if (!used) {
+      txt = fold(t);
+      hint.add('CH có chữ "$t" (tên / mã CH, NV, địa chỉ)');
+    }
+    setState(() {
+      _prod = pf;
+      _txt = txt;
+      _nvTok = nvTok;
+      _qHint = hint.join(' · ');
+      if (_center != null && _mapReady) _map.move(_center!, _zoomFor(_radius));
+    });
+  }
+
+  @override
+  void dispose() {
+    _qDeb?.cancel();
+    _qCtl.dispose();
+    super.dispose();
   }
 
   Future<void> _pickOutlet() async {
@@ -400,6 +518,7 @@ class _NearbyPageState extends State<NearbyPage> {
           ],
         ),
         actions: [
+          const SearchButton(),
           const ThemeModeButton(),
           const ScaleButton(),
           IconButton(
@@ -474,6 +593,39 @@ class _NearbyPageState extends State<NearbyPage> {
       child: Padding(
         padding: const EdgeInsets.fromLTRB(10, 8, 10, 6),
         child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+          TextField(
+            controller: _qCtl,
+            onChanged: (v) {
+              _qDeb?.cancel();
+              _qDeb = Timer(const Duration(milliseconds: 250), () => _applyQuery(v));
+            },
+            textInputAction: TextInputAction.search,
+            decoration: InputDecoration(
+              isDense: true,
+              prefixIcon: const Icon(Icons.search),
+              hintText: 'Tìm / hỏi CH quanh đây: "có bán Cà phê Chất", "chưa nhập Kokomi", "Off Premise", "của Thủy", tên / mã CH…',
+              filled: true,
+              fillColor: isDark(context) ? Brand.darkTileBg : Colors.white,
+              border: OutlineInputBorder(borderRadius: BorderRadius.circular(10)),
+              suffixIcon: _qCtl.text.isEmpty
+                  ? null
+                  : IconButton(
+                      tooltip: 'Xoá',
+                      icon: const Icon(Icons.clear),
+                      onPressed: () {
+                        _qCtl.clear();
+                        _applyQuery('');
+                      },
+                    ),
+            ),
+          ),
+          if (_qHint != null)
+            Padding(
+              padding: const EdgeInsets.fromLTRB(4, 4, 4, 0),
+              child: Text('📍 Hiểu là: $_qHint',
+                  style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700, color: isDark(context) ? Brand.darkText : Brand.navy)),
+            ),
+          const SizedBox(height: 8),
           Wrap(spacing: 8, runSpacing: 6, crossAxisAlignment: WrapCrossAlignment.center, children: [
             FilledButton.icon(
               onPressed: _locating ? null : () => _locate(),
@@ -527,7 +679,10 @@ class _NearbyPageState extends State<NearbyPage> {
               child: InputChip(
                 avatar: Icon(Icons.filter_alt, size: 18, color: _prod!.missing ? const Color(0xFFC53030) : Brand.blue),
                 label: Text('${_prod!.missing ? 'CHƯA nhập' : 'Có nhập'} ${_prod!.label}'),
-                onDeleted: () => setState(() => _prod = null),
+                onDeleted: () => setState(() {
+                  _prod = null;
+                  _qHint = null;
+                }),
                 deleteButtonTooltipMessage: 'Bỏ lọc SP',
               ),
             ),

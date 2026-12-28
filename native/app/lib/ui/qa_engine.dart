@@ -96,7 +96,14 @@ class QaEngine {
           gs.addAll(where((g) => g[1] == t));
         } else {
           final nt = qaNorm(t);
-          gs.addAll(where((g) => qaNorm(g[0]).contains(nt)));
+          final tw = nt.split(' ');
+          // khớp đủ chữ, không cần đúng thứ tự (vd "Mì trộn Omachi Tô" ↔ "Mì Omachi trộn tô xốt spaghetti")
+          gs.addAll(where((g) {
+            final gn = qaNorm(g[0]);
+            if (gn.contains(nt)) return true;
+            final gw = gn.split(' ').toSet();
+            return tw.length >= 2 && tw.every(gw.contains);
+          }));
         }
       }
       final lab = cat != null ? (catVn[cat] ?? cat) : (ts.length == 1 ? ts.first : '$k');

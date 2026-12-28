@@ -4635,9 +4635,9 @@ def nearby_export(month_key):
 
   # 2) SKU / Nhãn: bảng mã ITEM_CODE → (tên STD SKU, Nhãn) từ data.xlsx
   hist = _load_weekly_sales_m(month_key)
-  skus, sku_ix, brands, br_ix, item_sku = [], {}, [], {}, {}
+  skus, sku_ix, brands, br_ix, item_sku, sku_cat = [], {}, [], {}, {}, {}
 
-  def _sku(name, brand):
+  def _sku(name, brand, cat=''):
     name, brand = str(name).strip(), str(brand or 'Khác').strip() or 'Khác'
     if brand not in br_ix:
       br_ix[brand] = len(brands)
@@ -4645,6 +4645,9 @@ def nearby_export(month_key):
     if name not in sku_ix:
       sku_ix[name] = len(skus)
       skus.append([name, br_ix[brand]])
+    cat = str(cat or '').strip()
+    if cat and cat.lower() != 'nan':
+      sku_cat.setdefault(sku_ix[name], cat)
     return sku_ix[name]
 
   buy = {}  # (CH, sku) → DS 3 tháng
@@ -4658,13 +4661,15 @@ def nearby_export(month_key):
     h_br, h_o = find_col(hist, ['BRAND_DESC', 'BRAND']), find_col(hist, ['OUTLET_CODE'])
     h_m, h_v = find_col(hist, ['Month', 'Tháng']), find_col(hist, ['Sales After Discount', 'Sales Before Discount'])
     h_f = find_col(hist, ['FREE_ITEM_FLAG'])
+    h_c = find_col(hist, ['SUB_DIVISION', 'SUB DIVISION'])
     if h_it and h_sd and h_o and h_m and h_v:
       nm = hist[h_sd].fillna('').astype(str).str.replace(r'^\s*\d+\s*-\s*', '', regex=True).str.strip()
       it = hist[h_it].fillna('').astype(str).str.strip()
       br = hist[h_br].fillna('Khác').astype(str).str.strip() if h_br else pd.Series('Khác', index=hist.index)
-      for a, b, c in zip(it, nm, br):
+      ca = hist[h_c].fillna('').astype(str) if h_c else pd.Series('', index=hist.index)
+      for a, b, c, cc in zip(it, nm, br, ca):
         if a and a not in item_sku and isinstance(b, str) and b and b.lower() != 'nan':
-          item_sku[a] = _sku(b, c)
+          item_sku[a] = _sku(b, c, cc)
       ym = hist[h_m].map(_parse_ym_value)
       sel = ym.isin(prev)
       if h_f:
@@ -4682,6 +4687,7 @@ def nearby_export(month_key):
   df, _ = load_main_data(month_key)
   r_it, r_nm, r_o = find_col(df, ['Mã sản phẩm']), find_col(df, ['Tên sản phẩm']), find_col(df, ['Mã CH'])
   r_g, r_v = find_col(df, ['Group STD SKU']), find_col(df, ['Tổng tiền', 'Giá trị sau CK'])
+  r_c = find_col(df, ['Sub Division', 'SUB_DIVISION'])
   last = None
   if r_it and r_o and r_v:
     d = df
@@ -4693,14 +4699,15 @@ def nearby_export(month_key):
       d = d[~d[km].astype(str).str.strip().str.upper().eq('Y')]
     v = pd.to_numeric(d[r_v], errors='coerce').fillna(0)
     d, v = d[v > 0], v[v > 0]
-    for o, a, n, g, val in zip(_clean(d[r_o]), d[r_it].fillna('').astype(str).str.strip(),
-                               d[r_nm].fillna('').astype(str) if r_nm else [''] * len(d),
-                               d[r_g].fillna('').astype(str) if r_g else [''] * len(d), v):
+    for o, a, n, g, cc, val in zip(_clean(d[r_o]), d[r_it].fillna('').astype(str).str.strip(),
+                                   d[r_nm].fillna('').astype(str) if r_nm else [''] * len(d),
+                                   d[r_g].fillna('').astype(str) if r_g else [''] * len(d),
+                                   d[r_c].fillna('').astype(str) if r_c else [''] * len(d), v):
       k = item_sku.get(a)
       if k is None:  # Mã SP mới chưa có trong data.xlsx → tên SP; Nhãn = nhãn có tên nằm trong Group STD SKU
         gl = g.strip().lower()
         hit = sorted((x for x in brands if x.lower() in gl), key=len, reverse=True)
-        k = item_sku[a] = _sku(n.strip() or a, hit[0] if hit else (g.strip() or 'Khác'))
+        k = item_sku[a] = _sku(n.strip() or a, hit[0] if hit else (g.strip() or 'Khác'), cc)
       _add(o, k, float(val))
     if 'date' in d.columns and d['date'].notna().any():
       last = max(d['date'].dropna())
@@ -4723,6 +4730,10 @@ def nearby_export(month_key):
       'skus': skus,
       # [mã, tên, NV, địa chỉ, vĩ độ, kinh độ, thứ, nhóm VIP, [[sku, DS 3 tháng], ...], L1]
       'outlets': outlets,
+      # bộ từ khoá SP cho ô tìm trong trang 📍 (cùng cấu trúc 'qa' của ô 🔍; nhóm = từng SKU)
+      'qa': {'grp': [[nm, brands[b], sku_cat.get(i, '')] for i, (nm, b) in enumerate(skus)],
+             'catvn': {c: QA_CAT_VN.get(c, c) for c in sorted(set(sku_cat.values()))},
+             'vocab': {}, 'alias': QA_PROD_ALIAS},
   }
 
 

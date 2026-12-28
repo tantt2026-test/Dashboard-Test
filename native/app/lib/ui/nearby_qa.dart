@@ -43,7 +43,7 @@ const _stopWords = {
 const _near = ['ban kinh', 'xung quanh', 'quanh day', 'quanh', 'gan day', 'gan toi', 'gan nhat', 'lan can', 'dinh vi'];
 
 /// null = không phải câu hỏi theo bán kính.
-NbQuery? parseNearbyQuery(String q, QaEngine qa) {
+NbQuery? parseNearbyQuery(String q, QaEngine qa, {bool force = false}) {
   final t = ' ${qaNorm(q)} ';
   if (t.trim().isEmpty) return null;
   double? r;
@@ -55,7 +55,7 @@ NbQuery? parseNearbyQuery(String q, QaEngine qa) {
     rTok = m.group(1);
   }
   final hasNear = _near.any((w) => t.contains(' $w '));
-  if (r == null && !hasNear) return null;
+  if (r == null && !hasNear && !force) return null;
   if (r != null && (r < 20 || r > 5000)) return null;
   // "chưa / không bán, ko nhập…" = hỏi CH CHƯA nhập; "có bán Vivant không?" / "đã nhập chưa?" (cuối câu) = vẫn hỏi CÓ
   final tt = t.trim();
