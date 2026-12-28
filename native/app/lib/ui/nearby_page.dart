@@ -289,11 +289,40 @@ class _NearbyPageState extends State<NearbyPage> {
       (_fv['mtd0'] == true ? 1 : 0) +
       (_fv['rr0'] == true ? 1 : 0);
 
+  /// Có bộ lọc NV / KH / VIP / Thứ / DS (trừ L1) → lọc toàn team, KHÔNG theo bán kính (user chốt 28/12/2026).
+  bool get _global => _fCount > 0;
+
+  bool _passTxt(NbOutlet o) {
+    if (_txt != null && !fold('${o.code} ${o.name} ${o.nv} ${o.addr}').contains(_txt!)) return false;
+    if (_nvTok.isNotEmpty) {
+      final nv = ' ${qaNorm(o.nv)} ';
+      if (!_nvTok.every((w) => nv.contains(' $w '))) return false;
+    }
+    return true;
+  }
+
+  /// Lọc xong → bản đồ hiện vừa khít nhóm CH vừa lọc.
+  void _fitResults() {
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted || !_mapReady) return;
+      final pts = [
+        for (final r in _inRadius)
+          if (_l1.isEmpty || _l1.contains(r.$1.l1)) r.$1.pos,
+      ];
+      if (pts.isEmpty) return;
+      if (pts.length == 1) {
+        _map.move(pts.first, 17);
+        return;
+      }
+      _map.fitCamera(CameraFit.coordinates(coordinates: pts, padding: const EdgeInsets.all(36), maxZoom: 17.5));
+    });
+  }
+
   bool _passF(NbOutlet o) {
     final nv = _fl('nv'), vip = _fl('vip'), thu = _fl('thu');
     if (nv.isNotEmpty && !nv.contains(o.nv)) return false;
     if (vip.isNotEmpty && !vip.contains(o.vip)) return false;
-    if (thu.isNotEmpty && !thu.any((t) => o.thu.contains(t == 'CN' ? '8' : t))) return false;
+    if (thu.isNotEmpty && !thu.contains(o.thu)) return false; // như ô Thứ VT của MCP: khớp đúng giá trị
     final codes = [for (final c in _ft('code')) ...c.split(RegExp(r'\s+'))];
     if (codes.isNotEmpty && !codes.contains(o.code)) return false;
     final names = [for (final n in _ft('name')) fold(n)];
@@ -392,7 +421,20 @@ class _NearbyPageState extends State<NearbyPage> {
   /// Mọi CH trong bán kính quanh tâm (chưa lọc L1), gần trước.
   List<(NbOutlet, double)> get _inRadius {
     final d = _data, c = _center;
-    if (d == null || c == null) return const [];
+    if (d == null) return const [];
+    if (_global) {
+      final out = <(NbOutlet, double)>[
+        for (final o in d.outlets)
+          if (_passF(o) && (_prod == null || _prod!.hit(o)) && _passTxt(o)) (o, c == null ? -1.0 : meters(c, o.pos)),
+      ];
+      if (c != null) {
+        out.sort((a, b) => a.$2.compareTo(b.$2));
+      } else {
+        out.sort((a, b) => a.$1.nv != b.$1.nv ? a.$1.nv.compareTo(b.$1.nv) : a.$1.name.compareTo(b.$1.name));
+      }
+      return out;
+    }
+    if (c == null) return const [];
     final out = <(NbOutlet, double)>[];
     for (final o in d.outlets) {
       // lọc thô theo độ (≈111km/độ) trước khi tính khoảng cách thật
@@ -402,11 +444,7 @@ class _NearbyPageState extends State<NearbyPage> {
       }
       if (_prod != null && !_prod!.hit(o)) continue;
       if (!_passF(o)) continue;
-      if (_txt != null && !fold('${o.code} ${o.name} ${o.nv} ${o.addr}').contains(_txt!)) continue;
-      if (_nvTok.isNotEmpty) {
-        final nv = ' ${qaNorm(o.nv)} ';
-        if (!_nvTok.every((w) => nv.contains(' $w '))) continue;
-      }
+      if (!_passTxt(o)) continue;
       final m = meters(c, o.pos);
       if (m <= _radius) out.add((o, m));
     }
@@ -414,54 +452,72 @@ class _NearbyPageState extends State<NearbyPage> {
     return out;
   }
 
-  /// Bộ lọc thêm (gọn trong 1 khung mở / đóng) — dùng đúng ô lọc của các báo cáo khác.
+  /// Bộ lọc (luôn hiện, xếp lưới cân đối) — dùng đúng ô lọc của các báo cáo khác.
+  /// L1 lọc trong bán kính; các ô còn lại lọc toàn team (không theo bán kính).
   Widget _filters() {
     final d = _data!;
     final nvs = <String>{for (final o in d.outlets) if (o.nv.isNotEmpty) o.nv}.toList()..sort();
     final vips = <String>{for (final o in d.outlets) if (o.vip.isNotEmpty) o.vip}.toList()..sort();
-    const thus = ['2', '3', '4', '5', '6', '7', 'CN'];
+    final l1s = <String>{for (final o in d.outlets) if (o.l1.isNotEmpty) o.l1}.toList()..sort();
+    // như ô Thứ VT (MCP) của App.py: 2…7 + tuyến 2 lần/tuần 25 / 36 / 47; thêm giá trị lạ nếu data có
+    const base = ['2', '3', '4', '5', '6', '7', '25', '36', '47'];
+    final thus = [...base, ...({for (final o in d.outlets) if (o.thu.isNotEmpty && !base.contains(o.thu)) o.thu}.toList()..sort())];
     final hasMtd = d.outlets.any((o) => o.mtd != null);
-    final n = _fCount;
-    return Theme(
-      data: Theme.of(context).copyWith(dividerColor: Colors.transparent),
-      child: ExpansionTile(
-        dense: true,
-        tilePadding: const EdgeInsets.symmetric(horizontal: 4),
-        childrenPadding: const EdgeInsets.fromLTRB(4, 0, 4, 6),
-        initiallyExpanded: n > 0,
-        leading: Icon(Icons.filter_list, color: n > 0 ? const Color(0xFFC53030) : null),
-        title: Text('Bộ lọc${n > 0 ? ' ($n đang bật)' : ''}',
+    final n = _fCount + (_l1.isNotEmpty ? 1 : 0);
+    String short(String v) => v.replaceFirst(RegExp(r'^Kênh\s+', caseSensitive: false), '');
+    return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+      Row(children: [
+        Icon(Icons.filter_list, size: 18, color: n > 0 ? const Color(0xFFC53030) : mutedText(context)),
+        const SizedBox(width: 6),
+        Text('Bộ lọc${n > 0 ? ' ($n đang bật)' : ''}',
             style: TextStyle(fontWeight: FontWeight.w800, color: n > 0 ? const Color(0xFFC53030) : null)),
-        trailing: n > 0
-            ? TextButton(onPressed: () => setState(_fv.clear), child: const Text('Bỏ lọc'))
-            : null,
-        children: [
-          FilterScope(
-            values: Map.of(_fv),
-            onChanged: (k, v) => setState(() => _fv[k] = v),
-            child: FilterRow(widgets: [
-              {'key': 'nv', 'kind': 'multiselect', 'label': 'Tên NVBH', 'options': nvs, 'placeholder': 'Tất cả NVBH'},
-              {
-                'key': 'code', 'kind': 'text_input', 'label': 'Mã KH',
-                'placeholder': 'Nhập mã KH rồi Enter (nhiều mã cách nhau bởi dấu phẩy)',
-              },
-              {
-                'key': 'name', 'kind': 'text_input', 'label': 'Tên KH',
-                'placeholder': 'Nhập tên KH rồi Enter (nhiều tên cách nhau bởi dấu phẩy)',
-              },
-              {'key': 'vip', 'kind': 'multiselect', 'label': 'VIP MCH', 'options': vips, 'placeholder': 'Tất cả'},
-              {
-                'key': 'thu', 'kind': 'multiselect', 'label': 'Thứ VT', 'options': thus,
-                'labels': [for (final t in thus) t == 'CN' ? 'Chủ nhật' : 'Thứ $t'], 'placeholder': 'Tất cả các thứ',
-              },
-              if (hasMtd) {'key': 'mtd0', 'kind': 'checkbox', 'label': 'Doanh số MTD = 0'},
-              if (hasMtd)
-                {'key': 'rr0', 'kind': 'checkbox', 'label': 'Doanh số RR 3M = 0${d.rrLabel.isNotEmpty ? ' (TB ${d.rrLabel})' : ''}'},
-            ]),
+        const Spacer(),
+        if (n > 0)
+          TextButton.icon(
+            onPressed: () => setState(() {
+              _fv.clear();
+              _l1.clear();
+              if (_center != null && _mapReady) _map.move(_center!, _zoomFor(_radius));
+            }),
+            icon: const Icon(Icons.clear, size: 16),
+            label: const Text('Bỏ lọc'),
           ),
-        ],
+      ]),
+      const SizedBox(height: 4),
+      FilterScope(
+        values: {..._fv, 'l1': _l1.toList()},
+        onChanged: (k, v) => setState(() {
+          if (k == 'l1') {
+            _l1
+              ..clear()
+              ..addAll([for (final x in (v as List?) ?? const []) '$x']);
+          } else {
+            _fv[k] = v;
+          }
+          if (_global) _fitResults();
+        }),
+        child: FilterRow(widgets: [
+          {'key': 'nv', 'kind': 'multiselect', 'label': 'Tên NVBH', 'options': nvs, 'placeholder': 'Tất cả NVBH'},
+          {
+            'key': 'code', 'kind': 'text_input', 'label': 'Mã KH',
+            'placeholder': 'Nhập mã KH rồi Enter (nhiều mã cách nhau bởi dấu phẩy)',
+          },
+          {
+            'key': 'name', 'kind': 'text_input', 'label': 'Tên KH',
+            'placeholder': 'Nhập tên KH rồi Enter (nhiều tên cách nhau bởi dấu phẩy)',
+          },
+          {'key': 'thu', 'kind': 'multiselect', 'label': 'Thứ VT', 'options': thus, 'placeholder': 'Tất cả các thứ'},
+          {'key': 'vip', 'kind': 'multiselect', 'label': 'VIP MCH', 'options': vips, 'placeholder': 'Tất cả'},
+          {
+            'key': 'l1', 'kind': 'multiselect', 'label': 'L1', 'options': l1s,
+            'labels': [for (final v in l1s) short(v)], 'placeholder': 'Tất cả',
+          },
+          if (hasMtd) {'key': 'mtd0', 'kind': 'checkbox', 'label': 'Doanh số MTD = 0'},
+          if (hasMtd)
+            {'key': 'rr0', 'kind': 'checkbox', 'label': 'Doanh số RR 3M = 0${d.rrLabel.isNotEmpty ? ' (TB ${d.rrLabel})' : ''}'},
+        ]),
       ),
-    );
+    ]);
   }
 
   /// Ô tìm trong trang 📍: hiểu SP (Nhãn / SKU / ngành / tên gọi khác như ô 🔍), có / chưa nhập, L1, bán kính,
@@ -565,9 +621,16 @@ class _NearbyPageState extends State<NearbyPage> {
 
   void _openDetail(NbOutlet o, List<(NbOutlet, double)> near) {
     final d = _data!;
-    final c = _center!;
+    final c = _center ?? o.pos;
+    // lọc toàn team: so CH A với các CH trong bán kính quanh chính A (cùng L1 đang lọc)
+    final src = _global
+        ? [
+            for (final x in d.outlets)
+              if (x.code != o.code && (_l1.isEmpty || _l1.contains(x.l1)) && meters(o.pos, x.pos) <= _radius) (x, 0.0),
+          ]
+        : near;
     final others = [
-      for (final n in near)
+      for (final n in src)
         if (n.$1.code != o.code) (n.$1, meters(o.pos, n.$1.pos)),
     ]..sort((a, b) => a.$2.compareTo(b.$2));
     Navigator.of(context).push(MaterialPageRoute(
@@ -577,7 +640,7 @@ class _NearbyPageState extends State<NearbyPage> {
         fromCenter: meters(c, o.pos),
         neighbors: others,
         radius: _radius,
-        centerLabel: _centerLabel,
+        centerLabel: _global ? 'CH này' : _centerLabel,
         l1: _l1.isEmpty ? '' : _l1.map((v) => v.replaceFirst(RegExp(r'^Kênh\s+', caseSensitive: false), '')).join(', '),
       ),
     ));
@@ -671,8 +734,6 @@ class _NearbyPageState extends State<NearbyPage> {
   }
 
   Widget _controls(int n, List<(NbOutlet, double)> all) {
-    final l1s = <String>{for (final o in _data!.outlets) if (o.l1.isNotEmpty) o.l1}.toList()..sort();
-    int cnt(String v) => all.where((r) => r.$1.l1 == v).length;
     return Material(
       color: panelBg(context),
       child: Padding(
@@ -736,27 +797,6 @@ class _NearbyPageState extends State<NearbyPage> {
               }),
             ),
           ]),
-          if (l1s.isNotEmpty) ...[
-            const SizedBox(height: 6),
-            Wrap(spacing: 6, runSpacing: 4, crossAxisAlignment: WrapCrossAlignment.center, children: [
-              Text('L1:', style: TextStyle(fontWeight: FontWeight.w700, color: mutedText(context))),
-              FilterChip(
-                label: Text('Tất cả${_center != null ? ' (${all.length})' : ''}'),
-                selected: _l1.isEmpty,
-                onSelected: (_) => setState(() => _l1.clear()),
-              ),
-              for (final v in l1s)
-                FilterChip(
-                  label: Text('${v.replaceFirst(RegExp(r'^Kênh\s+', caseSensitive: false), '')}'
-                      '${_center != null ? ' (${cnt(v)})' : ''}'),
-                  selected: _l1.contains(v),
-                  onSelected: (on) => setState(() {
-                    on ? _l1.add(v) : _l1.remove(v);
-                    if (_l1.length == l1s.length) _l1.clear();
-                  }),
-                ),
-            ]),
-          ],
           const SizedBox(height: 4),
           _filters(),
           if (_prod != null) ...[
@@ -776,7 +816,11 @@ class _NearbyPageState extends State<NearbyPage> {
           ],
           const SizedBox(height: 6),
           Text(
-            _center == null
+            _global
+                ? '🔎 Lọc toàn team (không theo bán kính): $n CH'
+                    '${_l1.isEmpty ? '' : ' (L1: ${_l1.map((v) => v.replaceFirst(RegExp(r'^Kênh\s+', caseSensitive: false), '')).join(', ')})'}'
+                    '${_center != null ? ' · khoảng cách tính từ: $_centerLabel' : ''}'
+                : _center == null
                 ? 'Bấm “Vị trí của tôi” hoặc chọn 1 CH làm tâm để tìm CH xung quanh.'
                 : 'Tâm: $_centerLabel'
                       '${_centerLabel == 'Vị trí của bạn' && _meAcc != null ? ' (sai số ~${_meAcc!.round()}m)' : ''}'
@@ -807,7 +851,7 @@ class _NearbyPageState extends State<NearbyPage> {
           userAgentPackageName: 'com.tantan.kpi_native',
           maxZoom: 19,
         ),
-        if (_center != null)
+        if (_center != null && !_global)
           CircleLayer(circles: [
             CircleMarker(
               point: _center!,
@@ -860,9 +904,13 @@ class _NearbyPageState extends State<NearbyPage> {
   }
 
   Widget _listView(List<(NbOutlet, double)> near) {
-    if (_center == null) return const SizedBox.shrink();
+    if (_center == null && !_global) return const SizedBox.shrink();
     if (near.isEmpty) {
-      return Center(child: Text('Không có CH nào trong ${fmtDist(_radius)} — thử 500m / 1km'));
+      return Center(
+        child: Text(_global
+            ? 'Không có CH nào khớp bộ lọc'
+            : 'Không có CH nào trong ${fmtDist(_radius)} — thử 500m / 1km'),
+      );
     }
     // CH đang chọn trên bản đồ lên đầu danh sách
     final rows = [...near];
@@ -882,7 +930,8 @@ class _NearbyPageState extends State<NearbyPage> {
           leading: CircleAvatar(
             radius: 20,
             backgroundColor: sel ? const Color(0xFFE53E3E) : Brand.blue,
-            child: Text(fmtDist(m), style: const TextStyle(fontSize: 10.5, color: Colors.white, fontWeight: FontWeight.w700)),
+            child: Text(m < 0 ? '—' : fmtDist(m),
+                style: const TextStyle(fontSize: 10.5, color: Colors.white, fontWeight: FontWeight.w700)),
           ),
           title: Text('${o.name} (${o.code})', style: const TextStyle(fontWeight: FontWeight.w700)),
           subtitle: Text(
