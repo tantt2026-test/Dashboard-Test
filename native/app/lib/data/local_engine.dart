@@ -658,6 +658,16 @@ class LocalEngine {
     return (res['turnover'] as Map).cast<String, dynamic>();
   }
 
+  /// 📍 CH gần đây: CH + GPS + SP đã nhập 3 tháng (App.py nearby_export) cho Sale Sup của [req].
+  Future<Map<String, dynamic>> nearbyFor(Map<String, dynamic> req) async {
+    final root = await snapshotFor(req);
+    final res = await _call(null, {
+      'op': 'nearby',
+      'month_key': req['month_key'],
+    }, root: root);
+    return (res['nearby'] as Map).cast<String, dynamic>();
+  }
+
   // ---------- Data mới trên GitHub chưa xuất xong JSON → Mac tự tính ----------
 
   /// Repo Vyntt có data mới hơn bản GitHub đã xuất ([remoteDsc]) → dùng commit này làm 'dsc'

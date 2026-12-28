@@ -4586,6 +4586,143 @@ def _load_weekly_sales_m(month_key):
   return pd.concat(parts, ignore_index=True, sort=False) if len(parts) > 1 else parts[0]
 
 
+def _nb_gps(v):
+  """GPS Data_MCP '10,8635721,106,7981205' (dấu phẩy thập phân) hoặc '10.86,106.79' → (vĩ độ, kinh độ) | None."""
+  s = str(v or '').strip().replace(' ', '')
+  if not s or s.lower() in ('nan', 'none'):
+    return None
+  p = s.split(',')
+  try:
+    if len(p) == 4:
+      la, lo = float(p[0] + '.' + p[1]), float(p[2] + '.' + p[3])
+    elif len(p) == 2:
+      la, lo = float(p[0]), float(p[1])
+    else:
+      return None
+  except ValueError:
+    return None
+  return (la, lo) if 5 < la < 25 and 100 < lo < 115 else None
+
+
+def nearby_export(month_key):
+  """📍 CH gần đây (app Mac/APK): mỗi CH trên Data_MCP có GPS + SP (STD SKU, kèm Nhãn) đã nhập 3 tháng gần nhất
+  = tháng đang xem (RPT, trừ Đã hủy & hàng KM) + 2 tháng trước (data.xlsx, trừ hàng tặng). App tự lọc bán kính
+  quanh vị trí / CH được chọn rồi so SP có–chưa có giữa CH A và các CH lân cận (user chốt 28/12/2026)."""
+  cfg = MONTH_OPTIONS[month_key]
+  y, m = int(cfg.get('year', 2026)), int(cfg.get('month', 12))
+  prev = [((y * 12 + m - 1 - k) // 12, (y * 12 + m - 1 - k) % 12 + 1) for k in (1, 2)]
+  _clean = lambda s: s.astype(str).str.strip().str.replace(r'\.0$', '', regex=True)
+
+  # 1) CH + tọa độ
+  mcp = _norm_mcp_cols(_read_mcp_excel(_get_mcp_path()))
+  c_o, c_n = find_col(mcp, ['Outlet_code']), find_col(mcp, ['Outlet_name'])
+  c_g, c_sm = find_col(mcp, ['GPS']), find_col(mcp, ['SM name', 'SM Name'])
+  c_ad, c_w = find_col(mcp, ['Address']), find_col(mcp, ['Ward'])
+  c_t, c_vip = find_col(mcp, ['Thứ']), find_col(mcp, ['VIP MCH', 'Type Outlet2', 'Type Outlet'])
+  outlets, seen = [], set()
+  if c_o and c_g:
+    codes = _clean(mcp[c_o])
+    for i, code in enumerate(codes):
+      ll = _nb_gps(mcp[c_g].iloc[i])
+      if not ll or code in seen:
+        continue
+      seen.add(code)
+      g = lambda c: '' if not c or pd.isna(mcp[c].iloc[i]) else str(mcp[c].iloc[i]).strip()
+      addr = ', '.join(x for x in (g(c_ad), g(c_w)) if x)
+      outlets.append([code, g(c_n), g(c_sm), addr, round(ll[0], 7), round(ll[1], 7), g(c_t), g(c_vip)])
+
+  # 2) SKU / Nhãn: bảng mã ITEM_CODE → (tên STD SKU, Nhãn) từ data.xlsx
+  hist = _load_weekly_sales_m(month_key)
+  skus, sku_ix, brands, br_ix, item_sku = [], {}, [], {}, {}
+
+  def _sku(name, brand):
+    name, brand = str(name).strip(), str(brand or 'Khác').strip() or 'Khác'
+    if brand not in br_ix:
+      br_ix[brand] = len(brands)
+      brands.append(brand)
+    if name not in sku_ix:
+      sku_ix[name] = len(skus)
+      skus.append([name, br_ix[brand]])
+    return sku_ix[name]
+
+  buy = {}  # (CH, sku) → DS 3 tháng
+
+  def _add(o, k, v):
+    buy[(o, k)] = buy.get((o, k), 0.0) + v
+
+  months = []
+  if hist is not None and not hist.empty:
+    h_it, h_sd = find_col(hist, ['ITEM_CODE']), find_col(hist, ['STANDARD_SKU_DESC'])
+    h_br, h_o = find_col(hist, ['BRAND_DESC', 'BRAND']), find_col(hist, ['OUTLET_CODE'])
+    h_m, h_v = find_col(hist, ['Month', 'Tháng']), find_col(hist, ['Sales After Discount', 'Sales Before Discount'])
+    h_f = find_col(hist, ['FREE_ITEM_FLAG'])
+    if h_it and h_sd and h_o and h_m and h_v:
+      nm = hist[h_sd].fillna('').astype(str).str.replace(r'^\s*\d+\s*-\s*', '', regex=True).str.strip()
+      it = hist[h_it].fillna('').astype(str).str.strip()
+      br = hist[h_br].fillna('Khác').astype(str).str.strip() if h_br else pd.Series('Khác', index=hist.index)
+      for a, b, c in zip(it, nm, br):
+        if a and a not in item_sku and isinstance(b, str) and b and b.lower() != 'nan':
+          item_sku[a] = _sku(b, c)
+      ym = hist[h_m].map(_parse_ym_value)
+      sel = ym.isin(prev)
+      if h_f:
+        sel &= ~hist[h_f].astype(str).str.strip().str.upper().isin(['Y', 'YES', '1', 'TRUE'])
+      v = pd.to_numeric(hist[h_v], errors='coerce').fillna(0)
+      sel &= v > 0
+      hs = hist[sel]
+      for o, a, val in zip(_clean(hs[h_o]), it[sel], v[sel]):
+        k = item_sku.get(a)
+        if k is not None:
+          _add(o, k, float(val))
+      months += sorted({t for t in ym[sel] if t})
+
+  # 3) tháng đang xem: RPT
+  df, _ = load_main_data(month_key)
+  r_it, r_nm, r_o = find_col(df, ['Mã sản phẩm']), find_col(df, ['Tên sản phẩm']), find_col(df, ['Mã CH'])
+  r_g, r_v = find_col(df, ['Group STD SKU']), find_col(df, ['Tổng tiền', 'Giá trị sau CK'])
+  last = None
+  if r_it and r_o and r_v:
+    d = df
+    sc = find_col(d, ['Tình trạng đơn hàng'])
+    if sc:
+      d = d[d[sc].astype(str).str.strip() != 'Đã hủy']
+    km = find_col(d, ['Hàng KM'])
+    if km:
+      d = d[~d[km].astype(str).str.strip().str.upper().eq('Y')]
+    v = pd.to_numeric(d[r_v], errors='coerce').fillna(0)
+    d, v = d[v > 0], v[v > 0]
+    for o, a, n, g, val in zip(_clean(d[r_o]), d[r_it].fillna('').astype(str).str.strip(),
+                               d[r_nm].fillna('').astype(str) if r_nm else [''] * len(d),
+                               d[r_g].fillna('').astype(str) if r_g else [''] * len(d), v):
+      k = item_sku.get(a)
+      if k is None:  # Mã SP mới chưa có trong data.xlsx → tên SP; Nhãn = nhãn có tên nằm trong Group STD SKU
+        gl = g.strip().lower()
+        hit = sorted((x for x in brands if x.lower() in gl), key=len, reverse=True)
+        k = item_sku[a] = _sku(n.strip() or a, hit[0] if hit else (g.strip() or 'Khác'))
+      _add(o, k, float(val))
+    if 'date' in d.columns and d['date'].notna().any():
+      last = max(d['date'].dropna())
+    months.append((y, m))
+
+  per = {}
+  for (o, k), val in buy.items():
+    per.setdefault(o, []).append([k, round(val)])
+  for o in outlets:
+    rows = sorted(per.get(o[0], []), key=lambda r: -r[1])
+    o.append(rows)
+  ms = sorted(set(months))
+  lab = ', '.join(f'T{mm}/{yy}' for yy, mm in ms)
+  return {
+      'schema': 1,
+      'month_key': month_key,
+      'period': lab + (f' (đến {last.day:02d}/{last.month:02d})' if last else ''),
+      'brands': brands,
+      'skus': skus,
+      # [mã, tên, NV, địa chỉ, vĩ độ, kinh độ, thứ, nhóm VIP, [[sku, DS 3 tháng], ...]]
+      'outlets': outlets,
+  }
+
+
 def _weekly_cur():
   """(năm, tháng) của tháng báo cáo đang chọn — tháng này lấy số từ RPT (data bán hàng trong tháng)."""
   cfg = get_month_cfg()

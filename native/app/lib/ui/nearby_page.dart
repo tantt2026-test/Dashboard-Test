@@ -1,0 +1,762 @@
+import 'dart:math' as math;
+
+import 'package:flutter/material.dart';
+import 'package:flutter_map/flutter_map.dart';
+import 'package:geolocator/geolocator.dart';
+import 'package:latlong2/latlong.dart';
+import 'package:url_launcher/url_launcher.dart';
+
+import '../data/report_repository.dart';
+import 'app_scale.dart';
+import 'app_theme_mode.dart';
+import 'theme.dart';
+
+/// 📍 CH gần đây (user chốt 28/12/2026): lấy định vị máy (hoặc chọn 1 CH làm tâm) → các CH trong bán kính
+/// 300m (đổi được) trên bản đồ OpenStreetMap + danh sách theo khoảng cách. Chọn CH A → gợi ý SP (Nhãn / SKU,
+/// 3 tháng gần nhất) mà CH lân cận có nhập còn A chưa (cơ hội), và SP A có nhập còn CH lân cận chưa (thế mạnh).
+/// Dữ liệu: App.py nearby_export (tính tại chỗ bằng Python của app).
+class NearbyPage extends StatefulWidget {
+  final ReportRepository repo;
+  final String monthKey;
+  final Widget? leading;
+  const NearbyPage({super.key, required this.repo, required this.monthKey, this.leading});
+
+  @override
+  State<NearbyPage> createState() => _NearbyPageState();
+}
+
+class NbOutlet {
+  final String code, name, nv, addr, thu, vip;
+  final LatLng pos;
+  final Map<int, double> sku; // sku idx → DS 3 tháng
+  final double total;
+  NbOutlet(this.code, this.name, this.nv, this.addr, this.pos, this.thu, this.vip, this.sku)
+      : total = sku.values.fold(0.0, (a, b) => a + b);
+}
+
+class NbData {
+  final String period;
+  final List<String> brands;
+  final List<String> skuName;
+  final List<int> skuBrand;
+  final List<NbOutlet> outlets;
+  NbData(this.period, this.brands, this.skuName, this.skuBrand, this.outlets);
+
+  factory NbData.fromJson(Map<String, dynamic> j) {
+    final skus = (j['skus'] as List).cast<List>();
+    String s(Object? v) => v?.toString() ?? '';
+    return NbData(
+      s(j['period']),
+      [for (final b in j['brands'] as List) s(b)],
+      [for (final k in skus) s(k[0])],
+      [for (final k in skus) (k[1] as num).toInt()],
+      [
+        for (final o in (j['outlets'] as List).cast<List>())
+          NbOutlet(
+            s(o[0]), s(o[1]), s(o[2]), s(o[3]),
+            LatLng((o[4] as num).toDouble(), (o[5] as num).toDouble()),
+            s(o[6]), s(o[7]),
+            {for (final r in (o[8] as List).cast<List>()) (r[0] as num).toInt(): (r[1] as num).toDouble()},
+          ),
+      ],
+    );
+  }
+
+  /// Mặt hàng theo cấp: SKU → chính nó; Nhãn → gộp DS các SKU cùng nhãn.
+  Map<int, double> items(NbOutlet o, bool brand) {
+    if (!brand) return o.sku;
+    final m = <int, double>{};
+    o.sku.forEach((k, v) => m[skuBrand[k]] = (m[skuBrand[k]] ?? 0) + v);
+    return m;
+  }
+
+  String itemName(int i, bool brand) => brand ? brands[i] : skuName[i];
+  String? itemBrand(int i, bool brand) => brand ? null : brands[skuBrand[i]];
+}
+
+const _dist = Distance();
+
+double meters(LatLng a, LatLng b) => _dist.as(LengthUnit.Meter, a, b);
+
+String fmtMoney(double v) {
+  if (v >= 1e9) return '${(v / 1e9).toStringAsFixed(2).replaceAll('.', ',')} tỷ';
+  if (v >= 1e6) return '${(v / 1e6).toStringAsFixed(1).replaceAll('.', ',')}tr';
+  if (v >= 1e3) return '${(v / 1e3).round()}k';
+  return v.round().toString();
+}
+
+String fmtDist(double m) => m < 1000 ? '${m.round()}m' : '${(m / 1000).toStringAsFixed(1).replaceAll('.', ',')}km';
+
+Future<void> openDirections(BuildContext context, LatLng p) async {
+  final uri = Uri.parse(
+    'https://www.google.com/maps/dir/?api=1&destination=${p.latitude},${p.longitude}',
+  );
+  try {
+    if (await launchUrl(uri, mode: LaunchMode.externalApplication)) return;
+  } catch (_) {}
+  if (context.mounted) {
+    ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Không mở được Google Maps')));
+  }
+}
+
+class _NearbyPageState extends State<NearbyPage> {
+  NbData? _data;
+  String? _error;
+  bool _loading = true;
+  bool _locating = false;
+  LatLng? _center;
+  LatLng? _me; // vị trí máy (nếu đã lấy)
+  double? _meAcc; // sai số (m)
+  String _centerLabel = '';
+  double _radius = 300;
+  String? _focus; // CH đang chọn trên bản đồ
+  final _map = MapController();
+  bool _mapReady = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _load();
+  }
+
+  Future<void> _load({bool refresh = false}) async {
+    setState(() {
+      _loading = true;
+      _error = null;
+    });
+    try {
+      final j = await widget.repo.nearby(widget.monthKey, refresh: refresh);
+      final d = NbData.fromJson(j);
+      if (!mounted) return;
+      setState(() {
+        _data = d;
+        _loading = false;
+      });
+      if (_center == null) _locate(silent: true);
+    } catch (e) {
+      if (!mounted) return;
+      setState(() {
+        _error = '$e'.replaceFirst('Bad state: ', '');
+        _loading = false;
+      });
+    }
+  }
+
+  Future<void> _locate({bool silent = false}) async {
+    setState(() => _locating = true);
+    String? err;
+    try {
+      if (!await Geolocator.isLocationServiceEnabled()) {
+        err = 'Định vị (GPS / Dịch vụ định vị) đang tắt — bật lên rồi bấm 📍 lại';
+      } else {
+        var perm = await Geolocator.checkPermission();
+        if (perm == LocationPermission.denied) perm = await Geolocator.requestPermission();
+        if (perm == LocationPermission.denied || perm == LocationPermission.deniedForever) {
+          err = 'App chưa được cấp quyền vị trí — vào Cài đặt cho phép rồi thử lại';
+        } else {
+          Position? p;
+          try {
+            p = await Geolocator.getCurrentPosition(
+              locationSettings: const LocationSettings(
+                accuracy: LocationAccuracy.high,
+                timeLimit: Duration(seconds: 20),
+              ),
+            );
+          } catch (_) {
+            try {
+              p = await Geolocator.getLastKnownPosition();
+            } catch (_) {}
+          }
+          if (p == null) {
+            err = 'Chưa lấy được vị trí — thử lại hoặc chọn 1 CH làm tâm';
+          } else {
+            final pos = LatLng(p.latitude, p.longitude);
+            if (!mounted) return;
+            setState(() {
+              _me = pos;
+              _meAcc = p!.accuracy;
+              _setCenter(pos, 'Vị trí của bạn');
+            });
+          }
+        }
+      }
+    } catch (e) {
+      err = 'Lỗi định vị: $e';
+    }
+    if (!mounted) return;
+    setState(() => _locating = false);
+    if (err != null && !(silent && _center == null && err.startsWith('App chưa'))) {
+      if (!silent || _center == null) {
+        ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(err)));
+      }
+    }
+  }
+
+  void _setCenter(LatLng p, String label) {
+    _center = p;
+    _centerLabel = label;
+    _focus = null;
+    if (_mapReady) _map.move(p, _zoomFor(_radius));
+  }
+
+  double _zoomFor(double r) => r <= 300 ? 17 : (r <= 500 ? 16.2 : 15.2);
+
+  /// CH trong bán kính quanh tâm, gần trước.
+  List<(NbOutlet, double)> get _near {
+    final d = _data, c = _center;
+    if (d == null || c == null) return const [];
+    final out = <(NbOutlet, double)>[];
+    for (final o in d.outlets) {
+      // lọc thô theo độ (≈111km/độ) trước khi tính khoảng cách thật
+      if ((o.pos.latitude - c.latitude).abs() * 111000 > _radius) continue;
+      if ((o.pos.longitude - c.longitude).abs() * 111000 * math.cos(c.latitude * math.pi / 180) > _radius) {
+        continue;
+      }
+      final m = meters(c, o.pos);
+      if (m <= _radius) out.add((o, m));
+    }
+    out.sort((a, b) => a.$2.compareTo(b.$2));
+    return out;
+  }
+
+  Future<void> _pickOutlet() async {
+    final d = _data;
+    if (d == null) return;
+    final o = await showDialog<NbOutlet>(context: context, builder: (_) => _OutletPicker(outlets: d.outlets));
+    if (o != null && mounted) setState(() => _setCenter(o.pos, '${o.name} (${o.code})'));
+  }
+
+  void _openDetail(NbOutlet o, List<(NbOutlet, double)> near) {
+    final d = _data!;
+    final c = _center!;
+    final others = [
+      for (final n in near)
+        if (n.$1.code != o.code) (n.$1, meters(o.pos, n.$1.pos)),
+    ]..sort((a, b) => a.$2.compareTo(b.$2));
+    Navigator.of(context).push(MaterialPageRoute(
+      builder: (_) => NearbyDetailPage(
+        data: d,
+        outlet: o,
+        fromCenter: meters(c, o.pos),
+        neighbors: others,
+        radius: _radius,
+        centerLabel: _centerLabel,
+      ),
+    ));
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      appBar: AppBar(
+        leading: widget.leading,
+        title: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            const Text('📍 CH GẦN ĐÂY', style: TextStyle(fontWeight: FontWeight.w800, fontSize: 18)),
+            if (_data != null)
+              Text('SP đã nhập: ${_data!.period}', style: const TextStyle(fontSize: 12, color: Colors.white70)),
+          ],
+        ),
+        actions: [
+          const ThemeModeButton(),
+          const ScaleButton(),
+          IconButton(
+            tooltip: 'Tải lại dữ liệu',
+            onPressed: _loading ? null : () => _load(refresh: true),
+            icon: const Icon(Icons.refresh),
+          ),
+        ],
+        bottom: _loading || _locating
+            ? const PreferredSize(
+                preferredSize: Size.fromHeight(3),
+                child: LinearProgressIndicator(minHeight: 3, color: Brand.accent),
+              )
+            : null,
+      ),
+      body: _body(),
+    );
+  }
+
+  Widget _body() {
+    if (_data == null) {
+      if (_loading) {
+        return const Center(child: Text('Đang tính dữ liệu CH + SP 3 tháng…'));
+      }
+      return Center(
+        child: Padding(
+          padding: const EdgeInsets.all(24),
+          child: Column(mainAxisSize: MainAxisSize.min, children: [
+            Text(_error ?? 'Chưa có dữ liệu', textAlign: TextAlign.center),
+            const SizedBox(height: 12),
+            FilledButton(onPressed: () => _load(refresh: true), child: const Text('Thử lại')),
+          ]),
+        ),
+      );
+    }
+    final near = _near;
+    return LayoutBuilder(builder: (context, box) {
+      final wide = box.maxWidth >= 900;
+      final map = _mapView(near);
+      final list = _listView(near);
+      final controls = _controls(near.length);
+      if (wide) {
+        return Column(children: [
+          controls,
+          Expanded(
+            child: Row(children: [
+              Expanded(flex: 6, child: map),
+              const VerticalDivider(width: 1),
+              Expanded(flex: 5, child: list),
+            ]),
+          ),
+        ]);
+      }
+      return Column(children: [
+        controls,
+        SizedBox(height: math.min(box.maxHeight * 0.42, 380), child: map),
+        const Divider(height: 1),
+        Expanded(child: list),
+      ]);
+    });
+  }
+
+  Widget _controls(int n) {
+    return Material(
+      color: panelBg(context),
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(10, 8, 10, 6),
+        child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+          Wrap(spacing: 8, runSpacing: 6, crossAxisAlignment: WrapCrossAlignment.center, children: [
+            FilledButton.icon(
+              onPressed: _locating ? null : () => _locate(),
+              icon: const Icon(Icons.my_location, size: 18),
+              label: const Text('Vị trí của tôi'),
+            ),
+            OutlinedButton.icon(
+              onPressed: _pickOutlet,
+              icon: const Icon(Icons.storefront, size: 18),
+              label: const Text('Chọn CH làm tâm'),
+            ),
+            SegmentedButton<double>(
+              showSelectedIcon: false,
+              segments: const [
+                ButtonSegment(value: 300, label: Text('300m')),
+                ButtonSegment(value: 500, label: Text('500m')),
+                ButtonSegment(value: 1000, label: Text('1km')),
+              ],
+              selected: {_radius},
+              onSelectionChanged: (s) => setState(() {
+                _radius = s.first;
+                if (_center != null && _mapReady) _map.move(_center!, _zoomFor(_radius));
+              }),
+            ),
+          ]),
+          const SizedBox(height: 6),
+          Text(
+            _center == null
+                ? 'Bấm “Vị trí của tôi” hoặc chọn 1 CH làm tâm để tìm CH xung quanh.'
+                : 'Tâm: $_centerLabel'
+                      '${_centerLabel == 'Vị trí của bạn' && _meAcc != null ? ' (sai số ~${_meAcc!.round()}m)' : ''}'
+                      ' · $n CH trong ${fmtDist(_radius)}',
+            style: TextStyle(fontSize: 12.5, color: mutedText(context), fontWeight: FontWeight.w600),
+          ),
+        ]),
+      ),
+    );
+  }
+
+  Widget _mapView(List<(NbOutlet, double)> near) {
+    final c = _center ?? const LatLng(10.8635, 106.7981);
+    final focus = _focus;
+    return FlutterMap(
+      mapController: _map,
+      options: MapOptions(
+        initialCenter: c,
+        initialZoom: _center == null ? 13 : _zoomFor(_radius),
+        onMapReady: () => _mapReady = true,
+        onLongPress: (_, p) => setState(() => _setCenter(p, 'Điểm chọn trên bản đồ')),
+        interactionOptions: const InteractionOptions(flags: InteractiveFlag.all & ~InteractiveFlag.rotate),
+      ),
+      children: [
+        TileLayer(
+          urlTemplate: 'https://tile.openstreetmap.org/{z}/{x}/{y}.png',
+          userAgentPackageName: 'com.tantan.kpi_native',
+          maxZoom: 19,
+        ),
+        if (_center != null)
+          CircleLayer(circles: [
+            CircleMarker(
+              point: _center!,
+              radius: _radius,
+              useRadiusInMeter: true,
+              color: Brand.blue.withValues(alpha: 0.10),
+              borderColor: Brand.blue,
+              borderStrokeWidth: 1.5,
+            ),
+          ]),
+        MarkerLayer(markers: [
+          for (final (o, _) in near)
+            Marker(
+              point: o.pos,
+              width: o.code == focus ? 40 : 30,
+              height: o.code == focus ? 40 : 30,
+              alignment: Alignment.topCenter,
+              child: GestureDetector(
+                onTap: () => setState(() => _focus = o.code),
+                child: Tooltip(
+                  message: '${o.name} (${o.code})',
+                  child: Icon(
+                    Icons.location_on,
+                    size: o.code == focus ? 40 : 30,
+                    color: o.code == focus
+                        ? const Color(0xFFE53E3E)
+                        : (o.total > 0 ? Brand.blue : const Color(0xFF718096)),
+                  ),
+                ),
+              ),
+            ),
+          if (_me != null)
+            Marker(
+              point: _me!,
+              width: 22,
+              height: 22,
+              child: Container(
+                decoration: BoxDecoration(
+                  color: const Color(0xFF38A169),
+                  shape: BoxShape.circle,
+                  border: Border.all(color: Colors.white, width: 3),
+                  boxShadow: const [BoxShadow(blurRadius: 4, color: Colors.black26)],
+                ),
+              ),
+            ),
+        ]),
+        const SimpleAttributionWidget(source: Text('OpenStreetMap')),
+      ],
+    );
+  }
+
+  Widget _listView(List<(NbOutlet, double)> near) {
+    if (_center == null) return const SizedBox.shrink();
+    if (near.isEmpty) {
+      return Center(child: Text('Không có CH nào trong ${fmtDist(_radius)} — thử 500m / 1km'));
+    }
+    // CH đang chọn trên bản đồ lên đầu danh sách
+    final rows = [...near];
+    final fi = rows.indexWhere((r) => r.$1.code == _focus);
+    if (fi > 0) rows.insert(0, rows.removeAt(fi));
+    return ListView.separated(
+      padding: const EdgeInsets.only(bottom: 24),
+      itemCount: rows.length,
+      separatorBuilder: (_, _) => const Divider(height: 1),
+      itemBuilder: (context, i) {
+        final (o, m) = rows[i];
+        final sel = o.code == _focus;
+        return ListTile(
+          dense: true,
+          selected: sel,
+          selectedTileColor: Brand.accent.withValues(alpha: 0.15),
+          leading: CircleAvatar(
+            radius: 20,
+            backgroundColor: sel ? const Color(0xFFE53E3E) : Brand.blue,
+            child: Text(fmtDist(m), style: const TextStyle(fontSize: 10.5, color: Colors.white, fontWeight: FontWeight.w700)),
+          ),
+          title: Text('${o.name} (${o.code})', style: const TextStyle(fontWeight: FontWeight.w700)),
+          subtitle: Text(
+            '${o.nv}${o.thu.isNotEmpty ? ' · Thứ ${o.thu}' : ''}${o.vip.isNotEmpty ? ' · ${o.vip}' : ''}\n'
+            'DS 3 tháng: ${fmtMoney(o.total)} · ${o.sku.length} SKU${o.addr.isNotEmpty ? ' · ${o.addr}' : ''}',
+            maxLines: 2,
+            overflow: TextOverflow.ellipsis,
+          ),
+          isThreeLine: true,
+          trailing: IconButton(
+            tooltip: 'Chỉ đường (Google Maps)',
+            icon: const Icon(Icons.directions, color: Brand.blue),
+            onPressed: () => openDirections(context, o.pos),
+          ),
+          onTap: () {
+            setState(() => _focus = o.code);
+            _openDetail(o, near);
+          },
+        );
+      },
+    );
+  }
+}
+
+/// Chọn 1 CH (gõ mã / tên / NV) làm tâm tìm kiếm.
+class _OutletPicker extends StatefulWidget {
+  final List<NbOutlet> outlets;
+  const _OutletPicker({required this.outlets});
+  @override
+  State<_OutletPicker> createState() => _OutletPickerState();
+}
+
+class _OutletPickerState extends State<_OutletPicker> {
+  String _q = '';
+
+  static String _norm(String s) {
+    const a = 'àáạảãâầấậẩẫăằắặẳẵèéẹẻẽêềếệểễìíịỉĩòóọỏõôồốộổỗơờớợởỡùúụủũưừứựửữỳýỵỷỹđ';
+    const b = 'aaaaaaaaaaaaaaaaaeeeeeeeeeeeiiiiiooooooooooooooooouuuuuuuuuuuyyyyyd';
+    final low = s.toLowerCase();
+    final sb = StringBuffer();
+    for (final ch in low.split('')) {
+      final i = a.indexOf(ch);
+      sb.write(i >= 0 ? b[i] : ch);
+    }
+    return sb.toString();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final q = _norm(_q.trim());
+    final hits = q.isEmpty
+        ? widget.outlets.take(60).toList()
+        : widget.outlets
+              .where((o) => _norm('${o.code} ${o.name} ${o.nv} ${o.addr}').contains(q))
+              .take(60)
+              .toList();
+    return AlertDialog(
+      title: const Text('Chọn CH làm tâm'),
+      content: SizedBox(
+        width: 480,
+        height: 460,
+        child: Column(children: [
+          TextField(
+            autofocus: true,
+            decoration: const InputDecoration(
+              prefixIcon: Icon(Icons.search),
+              hintText: 'Mã KH, tên CH, tên NV, địa chỉ…',
+            ),
+            onChanged: (v) => setState(() => _q = v),
+          ),
+          const SizedBox(height: 8),
+          Expanded(
+            child: ListView.builder(
+              itemCount: hits.length,
+              itemBuilder: (_, i) {
+                final o = hits[i];
+                return ListTile(
+                  dense: true,
+                  title: Text('${o.name} (${o.code})'),
+                  subtitle: Text('${o.nv} · ${o.addr}', maxLines: 1, overflow: TextOverflow.ellipsis),
+                  onTap: () => Navigator.pop(context, o),
+                );
+              },
+            ),
+          ),
+        ]),
+      ),
+      actions: [TextButton(onPressed: () => Navigator.pop(context), child: const Text('Đóng'))],
+    );
+  }
+}
+
+/// Chi tiết CH A: gợi ý SP so với các CH lân cận.
+class NearbyDetailPage extends StatefulWidget {
+  final NbData data;
+  final NbOutlet outlet;
+  final double fromCenter;
+  final List<(NbOutlet, double)> neighbors; // (CH, khoảng cách tới A)
+  final double radius;
+  final String centerLabel;
+  const NearbyDetailPage({
+    super.key,
+    required this.data,
+    required this.outlet,
+    required this.fromCenter,
+    required this.neighbors,
+    required this.radius,
+    required this.centerLabel,
+  });
+
+  @override
+  State<NearbyDetailPage> createState() => _NearbyDetailPageState();
+}
+
+class _Gap {
+  final int item;
+  final List<(NbOutlet, double, double)> who; // (CH, khoảng cách, DS)
+  final double ds; // DS của A (thế mạnh) / tổng DS CH lân cận (cơ hội)
+  _Gap(this.item, this.who, this.ds);
+}
+
+class _NearbyDetailPageState extends State<NearbyDetailPage> {
+  bool _brand = true;
+
+  @override
+  Widget build(BuildContext context) {
+    final d = widget.data, a = widget.outlet;
+    final n = widget.neighbors.length;
+    final mine = d.items(a, _brand);
+    final nItems = [for (final (o, m) in widget.neighbors) (o, m, d.items(o, _brand))];
+    final buyers = n == 0 ? 0 : nItems.where((x) => x.$1.total > 0).length;
+
+    // Cơ hội: CH lân cận có nhập, A chưa
+    final opp = <int, List<(NbOutlet, double, double)>>{};
+    for (final (o, m, it) in nItems) {
+      it.forEach((k, v) {
+        if (!mine.containsKey(k)) (opp[k] ??= []).add((o, m, v));
+      });
+    }
+    final oppRows = [
+      for (final e in opp.entries) _Gap(e.key, e.value..sort((x, y) => x.$2.compareTo(y.$2)), e.value.fold(0.0, (s, x) => s + x.$3)),
+    ]..sort((x, y) => y.who.length != x.who.length ? y.who.length.compareTo(x.who.length) : y.ds.compareTo(x.ds));
+
+    // Thế mạnh: A có nhập, CH lân cận (đang có mua hàng) chưa
+    final strRows = <_Gap>[];
+    mine.forEach((k, v) {
+      final miss = [
+        for (final (o, m, it) in nItems)
+          if (!it.containsKey(k)) (o, m, 0.0),
+      ];
+      if (miss.isNotEmpty) strRows.add(_Gap(k, miss, v));
+    });
+    strRows.sort((x, y) => y.who.length != x.who.length ? y.who.length.compareTo(x.who.length) : y.ds.compareTo(x.ds));
+
+    return Scaffold(
+      appBar: AppBar(
+        title: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          Text(a.name, style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 17)),
+          Text('Mã ${a.code} · ${a.nv}', style: const TextStyle(fontSize: 12, color: Colors.white70)),
+        ]),
+        actions: [
+          IconButton(
+            tooltip: 'Chỉ đường (Google Maps)',
+            icon: const Icon(Icons.directions),
+            onPressed: () => openDirections(context, a.pos),
+          ),
+          const ScaleButton(),
+        ],
+      ),
+      body: ListView(
+        padding: const EdgeInsets.fromLTRB(12, 10, 12, 30),
+        children: [
+          _info(context, a, n, buyers, mine.length),
+          const SizedBox(height: 10),
+          Center(
+            child: SegmentedButton<bool>(
+              showSelectedIcon: false,
+              segments: const [
+                ButtonSegment(value: true, label: Text('Theo Nhãn')),
+                ButtonSegment(value: false, label: Text('Theo SKU')),
+              ],
+              selected: {_brand},
+              onSelectionChanged: (s) => setState(() => _brand = s.first),
+            ),
+          ),
+          const SizedBox(height: 12),
+          _section(
+            context,
+            '🎯 CƠ HỘI — CH xung quanh có nhập, CH này CHƯA nhập',
+            'Xếp theo số CH lân cận đang nhập (nhiều → ít). Bấm 1 dòng để xem CH nào đang nhập.',
+            const Color(0xFFC53030),
+            oppRows,
+            n,
+            (g) => '${g.who.length}/$n CH (${(g.who.length * 100 / math.max(n, 1)).round()}%) · '
+                'DS TB ${fmtMoney(g.ds / g.who.length)}/CH',
+            (o, m, v) => '${fmtDist(m)} · DS ${fmtMoney(v)}',
+          ),
+          const SizedBox(height: 16),
+          _section(
+            context,
+            '💪 THẾ MẠNH — CH này có nhập, CH xung quanh CHƯA nhập',
+            'Xếp theo số CH lân cận chưa nhập (nhiều → ít) = danh sách CH nên chào thêm. Bấm 1 dòng để xem CH.',
+            const Color(0xFF2F855A),
+            strRows,
+            n,
+            (g) => 'CH này: ${fmtMoney(g.ds)} · ${g.who.length}/$n CH chưa nhập',
+            (o, m, v) => '${fmtDist(m)} · ${o.nv}',
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _info(BuildContext context, NbOutlet a, int n, int buyers, int items) {
+    return Card(
+      margin: EdgeInsets.zero,
+      child: Padding(
+        padding: const EdgeInsets.all(12),
+        child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          if (a.addr.isNotEmpty) Text('📍 ${a.addr}', style: const TextStyle(fontWeight: FontWeight.w600)),
+          const SizedBox(height: 4),
+          Text(
+            '${a.thu.isNotEmpty ? 'Thứ ${a.thu} · ' : ''}${a.vip.isNotEmpty ? '${a.vip} · ' : ''}'
+            'Cách tâm ${fmtDist(widget.fromCenter)} (${widget.centerLabel})',
+            style: TextStyle(color: mutedText(context)),
+          ),
+          const SizedBox(height: 6),
+          Text(
+            'DS 3 tháng (${widget.data.period}): ${fmtMoney(a.total)} · $items ${_brand ? 'nhãn' : 'SKU'}',
+            style: const TextStyle(fontWeight: FontWeight.w700),
+          ),
+          Text(
+            'So với $n CH lân cận trong ${fmtDist(widget.radius)} quanh tâm ($buyers CH có nhập hàng 3 tháng)',
+            style: TextStyle(color: mutedText(context)),
+          ),
+        ]),
+      ),
+    );
+  }
+
+  Widget _section(
+    BuildContext context,
+    String title,
+    String hint,
+    Color color,
+    List<_Gap> rows,
+    int n,
+    String Function(_Gap) sub,
+    String Function(NbOutlet, double, double) whoLine,
+  ) {
+    final d = widget.data;
+    return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+      Container(
+        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+        decoration: BoxDecoration(color: color, borderRadius: BorderRadius.circular(6)),
+        child: Text('$title (${rows.length})',
+            style: const TextStyle(color: Colors.white, fontWeight: FontWeight.w800)),
+      ),
+      Padding(
+        padding: const EdgeInsets.fromLTRB(4, 4, 4, 4),
+        child: Text(hint, style: TextStyle(fontSize: 11.5, color: mutedText(context), fontStyle: FontStyle.italic)),
+      ),
+      if (n == 0)
+        const Padding(padding: EdgeInsets.all(8), child: Text('Không có CH lân cận để so sánh'))
+      else if (rows.isEmpty)
+        const Padding(padding: EdgeInsets.all(8), child: Text('Không có mặt hàng nào'))
+      else
+        for (final g in rows)
+          Card(
+            margin: const EdgeInsets.only(bottom: 6),
+            child: Theme(
+              data: Theme.of(context).copyWith(dividerColor: Colors.transparent),
+              child: ExpansionTile(
+                dense: true,
+                tilePadding: const EdgeInsets.symmetric(horizontal: 10),
+                title: Text(d.itemName(g.item, _brand), style: const TextStyle(fontWeight: FontWeight.w700)),
+                subtitle: Text(
+                  '${d.itemBrand(g.item, _brand) != null ? '${d.itemBrand(g.item, _brand)} · ' : ''}${sub(g)}',
+                  style: TextStyle(fontSize: 12, color: color, fontWeight: FontWeight.w600),
+                ),
+                children: [
+                  for (final (o, m, v) in g.who)
+                    ListTile(
+                      dense: true,
+                      visualDensity: VisualDensity.compact,
+                      title: Text('${o.name} (${o.code})'),
+                      subtitle: Text(whoLine(o, m, v)),
+                      trailing: IconButton(
+                        icon: const Icon(Icons.directions, size: 20, color: Brand.blue),
+                        tooltip: 'Chỉ đường',
+                        onPressed: () => openDirections(context, o.pos),
+                      ),
+                    ),
+                ],
+              ),
+            ),
+          ),
+    ]);
+  }
+}

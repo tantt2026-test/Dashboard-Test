@@ -14,11 +14,12 @@ import 'report_page.dart';
 import 'theme.dart';
 import '../data/app_dirs.dart';
 import 'turnover_page.dart';
+import 'nearby_page.dart';
 
 /// Khung app: danh sách 18 báo cáo tab KPI (menu trượt trên điện thoại,
 /// thanh bên cố định trên Mac / màn hình rộng).
 /// Hiện ở cuối menu để biết đang dùng bản nào (tăng mỗi lần build bản mới).
-const appVersion = '1.8.8';
+const appVersion = '1.8.9';
 
 /// Icon theo từng chương trình thưởng SUP (thay ổ khoá 🔒) — áp ngay cả khi manifest GitHub còn tên cũ.
 const _supIcons = {
@@ -439,6 +440,11 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
               child: ListView(
                 padding: const EdgeInsets.fromLTRB(10, 6, 10, 10),
                 children: [
+                  // 📍 CH gần đây (định vị) — cần bộ tính tại chỗ (Mac / APK có Python)
+                  if (LocalEngine.instance.available && _kpiMonth != null) ...[
+                    _section('🧭 CÔNG CỤ'),
+                    _tile('NEARBY', '📍 CH gần đây (300m) · gợi ý SP'),
+                  ],
                   if (reports.isEmpty)
                     _tile('TURNOVER', '1. TURNOVER - Tổng doanh số bán ra'),
                   _section('📊 BÁO CÁO KPI'),
@@ -630,7 +636,14 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
     // TURNOVER: dùng bản App.py xuất (giống hệt Streamlit: bảng DS theo nhóm VIP, chi tiết ĐH/SP…) khi tháng có;
     // màn Turnover tự tính của app chỉ còn là dự phòng (chưa có data KPI / mất mạng lúc đầu)
     final kpiTurnover = _idx?.reports.any((r) => r.code == 'TURNOVER') ?? false;
-    if ((_code == 'TURNOVER' && !kpiTurnover) ||
+    if (_code == 'NEARBY' && _kpiMonth != null) {
+      page = NearbyPage(
+        key: _keyFor('nb-$_kpiMonth-${ReportRepository.team}-$_refreshTick'),
+        repo: widget.repo,
+        monthKey: _kpiMonth!,
+        leading: menuButton,
+      );
+    } else if ((_code == 'TURNOVER' && !kpiTurnover) ||
         _manifest == null ||
         _kpiMonth == null) {
       page = TurnoverPage(

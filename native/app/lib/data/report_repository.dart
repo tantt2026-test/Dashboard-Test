@@ -284,6 +284,33 @@ class ReportRepository {
     return Loaded(m, r.fromCache);
   }
 
+  final _nearby = <String, Map<String, dynamic>>{};
+
+  /// 📍 CH gần đây — luôn tính tại chỗ (Mac/APK có Python), cùng commit data như Turnover.
+  Future<Map<String, dynamic>> nearby(String monthKey, {bool refresh = false}) async {
+    if (!_live.available) {
+      throw StateError('Máy này chưa có bộ tính tại chỗ (cần app Mac / APK bản đầy đủ)');
+    }
+    if (remoteSc == null) await manifest();
+    final liveTan = _isLiveTanData(monthKey);
+    final liveVy = _isLiveVy;
+    final sc = liveTan ? _live.liveSc : remoteSc;
+    if (sc == null) throw StateError('Chưa tải được thông tin dữ liệu — thử lại khi có mạng');
+    final dsc = liveVy ? _live.liveVyDsc : remoteDsc;
+    final key = '$monthKey|$team|$sc|$dsc';
+    if (!refresh && _nearby.containsKey(key)) return _nearby[key]!;
+    final j = await _live.nearbyFor({
+      'month_key': monthKey,
+      'sc': sc,
+      'team': team,
+      'dsc': dsc,
+    });
+    _nearby
+      ..clear()
+      ..[key] = j;
+    return j;
+  }
+
   void clearMemory() => _turnover.clear();
 }
 

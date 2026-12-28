@@ -6,6 +6,7 @@ Trả về stdout, mỗi dòng 1 JSON: {"id": 1, "status": "ok", "items": [...]}
 Thêm "op" (khi GitHub có data mới mà chưa xuất xong JSON cho app, app Mac tự tính):
   "plan"     + "month_key" → danh sách báo cáo/ngày/ĐDKD như index.json
   "turnover" + "month_key" → JSON Turnover như turnover/<Thang>.json
+  "nearby"   + "month_key" → 📍 CH gần đây: CH + GPS + SP đã nhập 3 tháng (App.py nearby_export)
   "combine" + "a", "b", "out" → ghép data 2 Sale Sup (team_data.combine_dirs)
 Giữ App.py + data đã đọc trong bộ nhớ (theo root) → lần lọc sau chỉ vài giây.
 """
@@ -60,6 +61,16 @@ def _turnover(root, mk):
     return export_reports.export_turnover(ns, mk)
 
 
+def _nearby(root, mk):
+    import app_logic
+    ns = _ns.get(root)
+    if ns is None:
+        ns = _ns[root] = app_logic.load(os.path.join(root, 'App.py'), log=lambda m: None)
+    os.chdir(root)
+    app_logic.select_month(ns, mk)
+    return ns['nearby_export'](mk)
+
+
 def handle(msg):
     """1 yêu cầu → 1 câu trả lời (dict). Dùng chung cho Mac/Win (stdin) và Android (android_main.py, socket)."""
     t = time.time()
@@ -78,6 +89,8 @@ def handle(msg):
         export_kpi._app = app
         if op == 'plan':
             res = {'id': msg.get('id'), 'plan': _plan(app, msg['root'], msg['month_key'])}
+        elif op == 'nearby':
+            res = {'id': msg.get('id'), 'nearby': _nearby(msg['root'], msg['month_key'])}
         elif op == 'turnover':
             res = {'id': msg.get('id'), 'turnover': _turnover(msg['root'], msg['month_key'])}
         else:
