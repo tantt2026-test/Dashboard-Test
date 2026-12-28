@@ -684,9 +684,52 @@ def tai_tep(msg):
     return [{'p': p, 'ten': re.sub(r'\s+', ' ', ten)[:80], 'loai': loai}]
 
 
+BAT_DAU = time.time()
+
+
+def _che(s):
+    """Che mọi thứ giống token/khoá trước khi gửi log qua Zalo."""
+    s = re.sub(r'github_pat_[A-Za-z0-9_]+|gh[pousr]_[A-Za-z0-9]{20,}|sk-[A-Za-z0-9_-]{20,}', '***', s)
+    return re.sub(r'(?i)(token|secret|password|key)(\S*\s*[=:]\s*)\S+', r'\1\2***', s)
+
+
+def _duoi(f, n):
+    try:
+        with open(os.path.join(HOME, f), 'rb') as fh:
+            fh.seek(0, 2)
+            fh.seek(max(0, fh.tell() - 200000))
+            return fh.read().decode('utf-8', 'replace').splitlines()[-n:]
+    except OSError:
+        return []
+
+
+def lenh_quan_tri(z, data, chat, text):
+    """Chỉ trong chat riêng (Tân): 'phiên bản bot' / 'nhật ký bot' để kiểm tra bot sau khi sửa code từ xa, không cần cắm dây (Tân chốt 28/12/2026)."""
+    q = query.norm(text)
+    if chat.startswith('zgr-') or q not in ('phien ban bot', 'version bot', 'nhat ky bot', 'log bot', 'bot log', 'loi bot'):
+        return False
+    if q.startswith(('phien', 'version')):
+        ma, luc, ten = data.git('log', '-1', '--format=%h%x09%ct%x09%s', '--', 'native/zalobot', 'native/pipeline').split('\t', 2)
+        moi = data.git('log', '-1', '--format=%h %ct', 'HEAD').split()
+        f = lambda t: dt.datetime.fromtimestamp(int(t)).strftime('%H:%M %d/%m/%Y')  # noqa: E731
+        z.text(chat, f'🤖 Bot đang chạy code {ma} (sửa lúc {f(luc)})\n• {ten[:200]}\n'
+                     f'• Bot khởi động lúc {dt.datetime.fromtimestamp(BAT_DAU):%H:%M %d/%m/%Y}\n'
+                     f'• Repo trên máy: {moi[0]} ({f(moi[1])}), kiểm GitHub lần cuối {dt.datetime.fromtimestamp(data.checked or BAT_DAU):%H:%M}'
+                     + ('\n• ⚠️ Lần lấy data/code gần nhất bị lỗi mạng' if data.stale else ''))
+        return True
+    log_ = [x for x in _duoi('bot.log', 400) if re.match(r'\d{4}-\d\d-\d\d ', x)][-25:]
+    loi_ = _duoi('err.log', 30)
+    z.text(chat, _che('📒 Nhật ký bot (25 dòng gần nhất):\n' + '\n'.join(x[5:] for x in log_))[:3800])
+    if any(x.strip() for x in loi_):
+        z.text(chat, _che('⚠️ err.log (30 dòng cuối):\n' + '\n'.join(loi_))[:3800])
+    return True
+
+
 def tra_loi(z, data, chat, text, tep=()):
     """Trả lời tin Anh hỏi trực tiếp: như người nói chuyện, nhớ câu trước, xin lỗi khi gửi sai."""
     now, cu, ai_hong = time.time(), NHO.get(chat) or {}, False
+    if not tep and lenh_quan_tri(z, data, chat, text):
+        return
     m = None if tep else cap_cua(text, data)
     if m is not None:  # bảng Cap trần theo NV: gửi thẳng mẫu chuẩn, khỏi qua AI
         return send_mau(HD(z) if tach_hd(text)[1] else z, data, chat, ['CAP'], 'qua', cap=m)
