@@ -463,13 +463,17 @@ extension KpiRepository on ReportRepository {
 
   /// APK tự tính: có data mới (GitHub chưa xuất) → tính trước lần lượt mọi báo cáo ngày mặc định
   /// trong nền (đọc Excel lần đầu chậm trên điện thoại) → bấm vào là có ngay.
-  Future<void> prewarmLive(KpiIndex idx, {String? first}) async {
+  /// [only]: chỉ tính báo cáo [first] (APK, user chốt 28/12/2026: tính trước cả loạt ~1 phút làm báo cáo đang
+  /// mở phải xếp hàng chờ → giờ chỉ tính báo cáo đang xem, lượt này cũng nạp sẵn data; báo cáo khác mở tới đâu tính tới đó).
+  Future<void> prewarmLive(KpiIndex idx, {String? first, bool only = false}) async {
     if (!(ReportRepository._isLiveTanData(idx.monthKey) || ReportRepository._isLiveVy)) return;
-    final codes = [
-      ?first,
-      for (final r in idx.reports)
-        if (r.code != first) r.code,
-    ];
+    final codes = only
+        ? [first ?? (idx.reports.isEmpty ? null : idx.reports.first.code)].whereType<String>().toList()
+        : [
+            ?first,
+            for (final r in idx.reports)
+              if (r.code != first) r.code,
+          ];
     for (final c in codes) {
       if (!(ReportRepository._isLiveTanData(idx.monthKey) || ReportRepository._isLiveVy)) return;
       try {

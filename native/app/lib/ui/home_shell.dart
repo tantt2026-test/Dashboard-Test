@@ -19,7 +19,7 @@ import 'nearby_page.dart';
 /// Khung app: danh sách 18 báo cáo tab KPI (menu trượt trên điện thoại,
 /// thanh bên cố định trên Mac / màn hình rộng).
 /// Hiện ở cuối menu để biết đang dùng bản nào (tăng mỗi lần build bản mới).
-const appVersion = '1.9.2';
+const appVersion = '1.9.3';
 
 /// Icon theo từng chương trình thưởng SUP (thay ổ khoá 🔒) — áp ngay cả khi manifest GitHub còn tên cũ.
 const _supIcons = {
@@ -123,12 +123,13 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
         _kpiMonth = k;
         _idx = idx;
       });
-      // APK tự tính: data mới → tính trước các báo cáo trong nền (điện thoại đọc Excel lần đầu chậm)
+      // APK tự tính: data mới → chỉ tính trước báo cáo đang xem (nạp sẵn data Excel); báo cáo khác mở tới đâu tính tới đó
       if (changed &&
           Platform.isAndroid &&
           LocalEngine.instance.available &&
           idx != null) {
-        widget.repo.prewarmLive(idx);
+        final cur = idx.reports.any((r) => r.code == _code) ? _code : null;
+        widget.repo.prewarmLive(idx, first: cur, only: true);
       }
     } catch (_) {
       // mất mạng → thử lại phút sau
