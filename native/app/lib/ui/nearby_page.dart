@@ -1,3 +1,4 @@
+import 'dart:io' show Platform;
 import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
@@ -28,6 +29,95 @@ class NearbyPage extends StatefulWidget {
 /// Nút 📍 cạnh nút 🔍 trên thanh tiêu đề các báo cáo — HomeShell gán [open] (null = máy không tự tính được → ẩn).
 class NearbyNav {
   static VoidCallback? open;
+
+  /// Tải dữ liệu CH gần đây của tháng / Sale Sup đang xem (HomeShell gán) — dùng chung cho trang 📍 và ô 🔍.
+  static Future<Map<String, dynamic>> Function()? load;
+  static Map<String, dynamic>? _raw;
+  static NbData? _parsed;
+  static Future<NbData> data() async {
+    final f = load;
+    if (f == null) throw StateError('Máy này chưa có bộ tính tại chỗ (cần app Mac / APK bản đầy đủ)');
+    final j = await f();
+    if (!identical(j, _raw) || _parsed == null) {
+      _parsed = NbData.fromJson(j);
+      _raw = j;
+    }
+    return _parsed!;
+  }
+
+  /// Mở trang 📍 với tâm / bán kính / L1 sẵn (từ kết quả hỏi đáp trong ô 🔍).
+  static ({LatLng center, String label, double radius, Set<String> l1})? pending;
+  static void openAt(LatLng c, String label, double radius, {Set<String> l1 = const {}}) {
+    pending = (center: c, label: label, radius: radius, l1: l1);
+    open?.call();
+  }
+}
+
+class GeoFix {
+  final LatLng pos;
+  final double acc; // sai số (m)
+  final DateTime at;
+  GeoFix(this.pos, this.acc, this.at);
+}
+
+/// Lấy vị trí NHANH (user 28/12: Mac bấm 'Vị trí của tôi' chờ lâu): Mac không có GPS (chỉ WiFi) nên
+/// xin độ chính xác cao nhất chỉ làm macOS chờ 10–20 giây mà không chính xác hơn. Cách lấy:
+///  1. vị trí vừa đo < 2 phút → dùng ngay;  2. vị trí máy biết gần nhất < 10 phút → dùng ngay;
+///  (1, 2 vẫn đo lại chạy nền → [onBetter] cập nhật);  3. không có → đo mới (Mac: mức vừa ~100m, tối đa 8s;
+///  Android: GPS mức cao, tối đa 12s).
+class NearbyGeo {
+  static GeoFix? last;
+  static Future<GeoFix>? _inflight;
+
+  static Future<void> _ensurePerm() async {
+    if (!await Geolocator.isLocationServiceEnabled()) {
+      throw StateError('Định vị (GPS / Dịch vụ định vị) đang tắt — bật lên rồi thử lại');
+    }
+    var perm = await Geolocator.checkPermission();
+    if (perm == LocationPermission.denied) perm = await Geolocator.requestPermission();
+    if (perm == LocationPermission.denied || perm == LocationPermission.deniedForever) {
+      throw StateError('App chưa được cấp quyền vị trí — vào Cài đặt cho phép rồi thử lại');
+    }
+  }
+
+  static Future<GeoFix> locate({void Function(GeoFix)? onBetter}) async {
+    await _ensurePerm();
+    final now = DateTime.now();
+    final l = last;
+    if (l != null && now.difference(l.at) < const Duration(minutes: 2)) {
+      _refresh(onBetter, l);
+      return l;
+    }
+    try {
+      final p = await Geolocator.getLastKnownPosition();
+      if (p != null && now.difference(p.timestamp) < const Duration(minutes: 10)) {
+        final q = last = GeoFix(LatLng(p.latitude, p.longitude), p.accuracy, p.timestamp);
+        _refresh(onBetter, q);
+        return q;
+      }
+    } catch (_) {}
+    return _measure();
+  }
+
+  static Future<GeoFix> _measure() => _inflight ??= () async {
+    try {
+      final p = await Geolocator.getCurrentPosition(
+        locationSettings: LocationSettings(
+          accuracy: Platform.isAndroid ? LocationAccuracy.high : LocationAccuracy.medium,
+          timeLimit: Duration(seconds: Platform.isAndroid ? 12 : 8),
+        ),
+      );
+      return last = GeoFix(LatLng(p.latitude, p.longitude), p.accuracy, DateTime.now());
+    } finally {
+      _inflight = null;
+    }
+  }();
+
+  static void _refresh(void Function(GeoFix)? cb, GeoFix old) {
+    _measure().then((f) {
+      if (cb != null && (meters(f.pos, old.pos) > 5 || f.acc < old.acc)) cb(f);
+    }).catchError((_) {});
+  }
 }
 
 class NearbyButton extends StatelessWidget {
@@ -141,6 +231,19 @@ class _NearbyPageState extends State<NearbyPage> {
   @override
   void initState() {
     super.initState();
+    final pd = NearbyNav.pending;
+    NearbyNav.pending = null;
+    if (pd != null) {
+      _center = pd.center;
+      _centerLabel = pd.label;
+      _radius = pd.radius;
+      _l1.addAll(pd.l1);
+      final g = NearbyGeo.last;
+      if (pd.label == 'Vị trí của bạn' && g != null) {
+        _me = g.pos;
+        _meAcc = g.acc;
+      }
+    }
     _load();
   }
 
@@ -150,8 +253,9 @@ class _NearbyPageState extends State<NearbyPage> {
       _error = null;
     });
     try {
-      final j = await widget.repo.nearby(widget.monthKey, refresh: refresh);
-      final d = NbData.fromJson(j);
+      final d = refresh
+          ? NbData.fromJson(await widget.repo.nearby(widget.monthKey, refresh: true))
+          : await NearbyNav.data();
       if (!mounted) return;
       setState(() {
         _data = d;
@@ -170,50 +274,31 @@ class _NearbyPageState extends State<NearbyPage> {
   Future<void> _locate({bool silent = false}) async {
     setState(() => _locating = true);
     String? err;
+    void apply(GeoFix f, {bool move = true}) {
+      if (!mounted) return;
+      setState(() {
+        _me = f.pos;
+        _meAcc = f.acc;
+        if (move || _centerLabel == 'Vị trí của bạn') _setCenter(f.pos, 'Vị trí của bạn');
+      });
+    }
+
     try {
-      if (!await Geolocator.isLocationServiceEnabled()) {
-        err = 'Định vị (GPS / Dịch vụ định vị) đang tắt — bật lên rồi bấm 📍 lại';
-      } else {
-        var perm = await Geolocator.checkPermission();
-        if (perm == LocationPermission.denied) perm = await Geolocator.requestPermission();
-        if (perm == LocationPermission.denied || perm == LocationPermission.deniedForever) {
-          err = 'App chưa được cấp quyền vị trí — vào Cài đặt cho phép rồi thử lại';
-        } else {
-          Position? p;
-          try {
-            p = await Geolocator.getCurrentPosition(
-              locationSettings: const LocationSettings(
-                accuracy: LocationAccuracy.high,
-                timeLimit: Duration(seconds: 20),
-              ),
-            );
-          } catch (_) {
-            try {
-              p = await Geolocator.getLastKnownPosition();
-            } catch (_) {}
-          }
-          if (p == null) {
-            err = 'Chưa lấy được vị trí — thử lại hoặc chọn 1 CH làm tâm';
-          } else {
-            final pos = LatLng(p.latitude, p.longitude);
-            if (!mounted) return;
-            setState(() {
-              _me = pos;
-              _meAcc = p!.accuracy;
-              _setCenter(pos, 'Vị trí của bạn');
-            });
-          }
-        }
-      }
+      final f = await NearbyGeo.locate(onBetter: (b) {
+        // đo nền ra điểm mới: chỉ dời tâm nếu tâm vẫn đang là vị trí máy
+        if (mounted && _centerLabel == 'Vị trí của bạn') apply(b, move: false);
+      });
+      apply(f);
+    } on StateError catch (e) {
+      err = e.message;
     } catch (e) {
-      err = 'Lỗi định vị: $e';
+      err = NearbyGeo.last != null ? null : 'Chưa lấy được vị trí — thử lại hoặc chọn 1 CH làm tâm';
+      if (err == null) apply(NearbyGeo.last!);
     }
     if (!mounted) return;
     setState(() => _locating = false);
-    if (err != null && !(silent && _center == null && err.startsWith('App chưa'))) {
-      if (!silent || _center == null) {
-        ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(err)));
-      }
+    if (err != null && (!silent || _center == null) && !(silent && err.startsWith('App chưa'))) {
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(err)));
     }
   }
 

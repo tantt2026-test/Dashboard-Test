@@ -9,6 +9,8 @@ import 'qa_engine.dart';
 import 'report_find.dart';
 import 'report_view.dart';
 import 'search_items.dart';
+import 'nearby_page.dart' show NearbyNav;
+import 'nearby_qa.dart';
 import 'text_norm.dart';
 import 'theme.dart';
 
@@ -79,6 +81,7 @@ class _SearchPanelState extends State<SearchPanel> with SearchCalc {
 
   late final QaEngine _qa = QaEngine(widget.data, sKh, sNv, sMl);
   QaAnswer? _qaAns;
+  NbQuery? _nbQ; // hỏi 📍 theo bán kính (vd "trong 300m CH nào có bán Vivant")
   // dò nội dung mọi báo cáo
   final List<DocIdx> _docs = [];
   bool _docsStarted = false;
@@ -217,6 +220,12 @@ class _SearchPanelState extends State<SearchPanel> with SearchCalc {
         }
         _pfParse(v);
         if (_pfNv.isNotEmpty) _qaAns = null;
+        try {
+          _nbQ = NearbyNav.load == null ? null : parseNearbyQuery(v, _qa);
+        } catch (_) {
+          _nbQ = null;
+        }
+        if (_nbQ != null) _qaAns = null;
         if (_q.length >= 2 && _pfNv.isEmpty) _ensureDocs();
         // gõ đúng 1 Mã KH → mở luôn
         final exact = sKh.where((k) => fold('${k['c']}') == _q).toList();
@@ -441,6 +450,8 @@ class _SearchPanelState extends State<SearchPanel> with SearchCalc {
     } else {
       final nvHit = matchKeys(sNvKey, _q);
       final khHit = matchKeys(sKhKey, _q);
+      final nb = _nbQ;
+      if (nb != null) children.add(NearbyQaView(key: ValueKey(nb.sig), q: nb));
       final qa = _qaAns;
       if (qa != null) {
         children.add(ReportItems(items: qa.items, wide: widget.wide));

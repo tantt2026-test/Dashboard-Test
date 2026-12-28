@@ -16411,7 +16411,8 @@ QA_EXAMPLES = ['DS Omachi theo NV tháng này so T11', 'NV nào bán Wake up 247
                'KH nào chưa mua nước mắm tháng này', 'KH rớt tháng này của Thủy', 'Top 10 KH tháng 11',
                '% TH chỉ tiêu theo NV', 'Số KH mua xúc xích theo NV', 'DS team từng tháng',
                'Nhãn nào tăng mạnh nhất so T11', 'Số đơn theo NV tháng này', 'Trưng bày theo NV',
-               'KH nào chưa chụp ảnh trưng bày', 'Trưng bày theo chương trình', 'KH trưng bày Omachi chưa đủ 6 bộ ảnh']
+               'KH nào chưa chụp ảnh trưng bày', 'Trưng bày theo chương trình', 'KH trưng bày Omachi chưa đủ 6 bộ ảnh',
+               'Trong 300m CH nào có bán Vivant', '500m quanh đây CH nào chưa nhập Kokomi']
 
 
 def _qa_display(kh):

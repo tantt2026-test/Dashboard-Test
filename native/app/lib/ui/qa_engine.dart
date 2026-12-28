@@ -148,6 +148,39 @@ class QaEngine {
 
   int get _cur => ml.length - 1;
 
+  /// Sản phẩm dài nhất nhắc trong câu (nhãn / nhóm SP / ngành / tên gọi khác) — dùng cho hỏi 📍 theo bán kính.
+  /// brands: các nhãn; groups: tên nhóm STD; single: câu nhắc đúng 1 nhóm STD (không phải cả nhãn / ngành).
+  ({Set<String> brands, Set<String> groups, String label, bool single, String phrase})? productIn(String q) {
+    if (!ok) return null;
+    final t = ' ${qaNorm(q)} ';
+    for (final p in _phrases) {
+      if (!p.value.startsWith('p:') || !t.contains(' ${p.key} ')) continue;
+      var pr = _prods[int.parse(p.value.substring(2))];
+      // nhắc cả nhãn nhưng kèm chữ của 1 nhóm SP ("Omachi tô" → nhóm "Mì Omachi Tô"; bỏ chữ đầu 'mì', 'nước'…)
+      if (pr.groups.length > 1) {
+        final sub = [
+          for (final g in pr.groups)
+            if (() {
+              final w = qaNorm(grp[g][0]).split(' ');
+              return w.length > 2 && w.skip(1).every((x) => t.contains(' $x '));
+            }())
+              g,
+        ];
+        if (sub.length == 1) pr = _Prod(grp[sub.first][0], {sub.first}, null);
+      }
+      final br = {for (final g in pr.groups) grp[g][1]}..remove('');
+      final gs = {for (final g in pr.groups) grp[g][0]};
+      return (
+        brands: br,
+        groups: gs,
+        label: pr.label,
+        single: pr.groups.length == 1 && qaNorm(grp[pr.groups.first][0]) == qaNorm(pr.label),
+        phrase: p.key,
+      );
+    }
+    return null;
+  }
+
   // ================= hiểu câu hỏi =================
   QaAnswer? answer(String q) {
     if (!ok) return null;

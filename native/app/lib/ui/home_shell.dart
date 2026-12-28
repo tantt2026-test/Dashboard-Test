@@ -19,7 +19,7 @@ import 'nearby_page.dart';
 /// Khung app: danh sách 18 báo cáo tab KPI (menu trượt trên điện thoại,
 /// thanh bên cố định trên Mac / màn hình rộng).
 /// Hiện ở cuối menu để biết đang dùng bản nào (tăng mỗi lần build bản mới).
-const appVersion = '1.9.0';
+const appVersion = '1.9.1';
 
 /// Icon theo từng chương trình thưởng SUP (thay ổ khoá 🔒) — áp ngay cả khi manifest GitHub còn tên cũ.
 const _supIcons = {
@@ -559,6 +559,10 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
     // nút 📍 (cạnh nút 🔍) → CH gần đây theo định vị — cần bộ tính tại chỗ (Mac / APK có Python)
     NearbyNav.open = LocalEngine.instance.available && _kpiMonth != null
         ? () => _select('NEARBY')
+        : null;
+    final nbMonth = _kpiMonth;
+    NearbyNav.load = LocalEngine.instance.available && nbMonth != null
+        ? () => widget.repo.nearby(nbMonth)
         : null;
     // nút 🔍 (cạnh nút Sáng/Tối) → tab 🔍 TÌM KIẾM của tháng đang xem
     SearchNav.open = (_idx?.reports.any((r) => r.code == 'TAB_SEARCH') ?? false)
