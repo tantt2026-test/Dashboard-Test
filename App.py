@@ -4619,7 +4619,8 @@ def nearby_export(month_key):
   c_g, c_sm = find_col(mcp, ['GPS']), find_col(mcp, ['SM name', 'SM Name'])
   c_ad, c_w = find_col(mcp, ['Address']), find_col(mcp, ['Ward'])
   c_t, c_vip = find_col(mcp, ['Thứ']), find_col(mcp, ['VIP MCH', 'Type Outlet2', 'Type Outlet'])
-  outlets, seen = [], set()
+  c_l1 = find_col(mcp, ['L1'])
+  outlets, seen, l1 = [], set(), {}
   if c_o and c_g:
     codes = _clean(mcp[c_o])
     for i, code in enumerate(codes):
@@ -4630,6 +4631,7 @@ def nearby_export(month_key):
       g = lambda c: '' if not c or pd.isna(mcp[c].iloc[i]) else str(mcp[c].iloc[i]).strip()
       addr = ', '.join(x for x in (g(c_ad), g(c_w)) if x)
       outlets.append([code, g(c_n), g(c_sm), addr, round(ll[0], 7), round(ll[1], 7), g(c_t), g(c_vip)])
+      l1[code] = g(c_l1)
 
   # 2) SKU / Nhãn: bảng mã ITEM_CODE → (tên STD SKU, Nhãn) từ data.xlsx
   hist = _load_weekly_sales_m(month_key)
@@ -4710,6 +4712,7 @@ def nearby_export(month_key):
   for o in outlets:
     rows = sorted(per.get(o[0], []), key=lambda r: -r[1])
     o.append(rows)
+    o.append(l1.get(o[0], ''))  # thêm cuối dòng (app 1.8.9 chỉ đọc tới cột 8)
   ms = sorted(set(months))
   lab = ', '.join(f'T{mm}/{yy}' for yy, mm in ms)
   return {
@@ -4718,7 +4721,7 @@ def nearby_export(month_key):
       'period': lab + (f' (đến {last.day:02d}/{last.month:02d})' if last else ''),
       'brands': brands,
       'skus': skus,
-      # [mã, tên, NV, địa chỉ, vĩ độ, kinh độ, thứ, nhóm VIP, [[sku, DS 3 tháng], ...]]
+      # [mã, tên, NV, địa chỉ, vĩ độ, kinh độ, thứ, nhóm VIP, [[sku, DS 3 tháng], ...], L1]
       'outlets': outlets,
   }
 

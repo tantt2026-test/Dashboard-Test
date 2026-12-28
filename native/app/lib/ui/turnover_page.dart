@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'nearby_page.dart';
 
 import '../data/report_repository.dart';
 import '../logic/pyfmt.dart';
@@ -182,6 +183,7 @@ class _TurnoverPageState extends State<TurnoverPage> {
           ],
         ),
         actions: [
+          const NearbyButton(),
           const SearchButton(),
           const ThemeModeButton(),
           const ScaleButton(),

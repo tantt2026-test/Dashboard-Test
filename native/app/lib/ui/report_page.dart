@@ -3,6 +3,7 @@ import 'timegone_bar.dart';
 import 'dart:convert';
 
 import 'package:flutter/material.dart';
+import 'nearby_page.dart';
 
 import '../data/filter_cache.dart';
 import '../data/report_repository.dart';
@@ -456,6 +457,7 @@ class _KpiReportPageState extends State<KpiReportPage> {
           ],
         ),
         actions: [
+          const NearbyButton(),
           const SearchButton(),
           const ThemeModeButton(),
           const ScaleButton(),

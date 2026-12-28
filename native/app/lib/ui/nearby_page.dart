@@ -25,13 +25,36 @@ class NearbyPage extends StatefulWidget {
   State<NearbyPage> createState() => _NearbyPageState();
 }
 
+/// Nút 📍 cạnh nút 🔍 trên thanh tiêu đề các báo cáo — HomeShell gán [open] (null = máy không tự tính được → ẩn).
+class NearbyNav {
+  static VoidCallback? open;
+}
+
+class NearbyButton extends StatelessWidget {
+  const NearbyButton({super.key});
+
+  @override
+  Widget build(BuildContext context) {
+    final f = NearbyNav.open;
+    if (f == null) return const SizedBox.shrink();
+    return IconButton(
+      tooltip: 'CH gần đây (định vị) · gợi ý SP',
+      icon: const Icon(Icons.share_location),
+      onPressed: f,
+    );
+  }
+}
+
 class NbOutlet {
-  final String code, name, nv, addr, thu, vip;
+  final String code, name, nv, addr, thu, vip, l1;
   final LatLng pos;
   final Map<int, double> sku; // sku idx → DS 3 tháng
   final double total;
-  NbOutlet(this.code, this.name, this.nv, this.addr, this.pos, this.thu, this.vip, this.sku)
+  NbOutlet(this.code, this.name, this.nv, this.addr, this.pos, this.thu, this.vip, this.sku, this.l1)
       : total = sku.values.fold(0.0, (a, b) => a + b);
+
+  /// 'Kênh Off Premise' → 'Off Premise'
+  String get l1Short => l1.replaceFirst(RegExp(r'^Kênh\s+', caseSensitive: false), '');
 }
 
 class NbData {
@@ -57,6 +80,7 @@ class NbData {
             LatLng((o[4] as num).toDouble(), (o[5] as num).toDouble()),
             s(o[6]), s(o[7]),
             {for (final r in (o[8] as List).cast<List>()) (r[0] as num).toInt(): (r[1] as num).toDouble()},
+            o.length > 9 ? s(o[9]) : '',
           ),
       ],
     );
@@ -110,6 +134,7 @@ class _NearbyPageState extends State<NearbyPage> {
   String _centerLabel = '';
   double _radius = 300;
   String? _focus; // CH đang chọn trên bản đồ
+  final Set<String> _l1 = {}; // lọc L1 (rỗng = tất cả)
   final _map = MapController();
   bool _mapReady = false;
 
@@ -201,8 +226,8 @@ class _NearbyPageState extends State<NearbyPage> {
 
   double _zoomFor(double r) => r <= 300 ? 17 : (r <= 500 ? 16.2 : 15.2);
 
-  /// CH trong bán kính quanh tâm, gần trước.
-  List<(NbOutlet, double)> get _near {
+  /// Mọi CH trong bán kính quanh tâm (chưa lọc L1), gần trước.
+  List<(NbOutlet, double)> get _inRadius {
     final d = _data, c = _center;
     if (d == null || c == null) return const [];
     final out = <(NbOutlet, double)>[];
@@ -241,6 +266,7 @@ class _NearbyPageState extends State<NearbyPage> {
         neighbors: others,
         radius: _radius,
         centerLabel: _centerLabel,
+        l1: _l1.isEmpty ? '' : _l1.map((v) => v.replaceFirst(RegExp(r'^Kênh\s+', caseSensitive: false), '')).join(', '),
       ),
     ));
   }
@@ -294,12 +320,16 @@ class _NearbyPageState extends State<NearbyPage> {
         ),
       );
     }
-    final near = _near;
+    final all = _inRadius;
+    final near = [
+      for (final r in all)
+        if (_l1.isEmpty || _l1.contains(r.$1.l1)) r,
+    ];
     return LayoutBuilder(builder: (context, box) {
       final wide = box.maxWidth >= 900;
       final map = _mapView(near);
       final list = _listView(near);
-      final controls = _controls(near.length);
+      final controls = _controls(near.length, all);
       if (wide) {
         return Column(children: [
           controls,
@@ -321,7 +351,9 @@ class _NearbyPageState extends State<NearbyPage> {
     });
   }
 
-  Widget _controls(int n) {
+  Widget _controls(int n, List<(NbOutlet, double)> all) {
+    final l1s = <String>{for (final o in _data!.outlets) if (o.l1.isNotEmpty) o.l1}.toList()..sort();
+    int cnt(String v) => all.where((r) => r.$1.l1 == v).length;
     return Material(
       color: panelBg(context),
       child: Padding(
@@ -352,13 +384,35 @@ class _NearbyPageState extends State<NearbyPage> {
               }),
             ),
           ]),
+          if (l1s.isNotEmpty) ...[
+            const SizedBox(height: 6),
+            Wrap(spacing: 6, runSpacing: 4, crossAxisAlignment: WrapCrossAlignment.center, children: [
+              Text('L1:', style: TextStyle(fontWeight: FontWeight.w700, color: mutedText(context))),
+              FilterChip(
+                label: Text('Tất cả${_center != null ? ' (${all.length})' : ''}'),
+                selected: _l1.isEmpty,
+                onSelected: (_) => setState(() => _l1.clear()),
+              ),
+              for (final v in l1s)
+                FilterChip(
+                  label: Text('${v.replaceFirst(RegExp(r'^Kênh\s+', caseSensitive: false), '')}'
+                      '${_center != null ? ' (${cnt(v)})' : ''}'),
+                  selected: _l1.contains(v),
+                  onSelected: (on) => setState(() {
+                    on ? _l1.add(v) : _l1.remove(v);
+                    if (_l1.length == l1s.length) _l1.clear();
+                  }),
+                ),
+            ]),
+          ],
           const SizedBox(height: 6),
           Text(
             _center == null
                 ? 'Bấm “Vị trí của tôi” hoặc chọn 1 CH làm tâm để tìm CH xung quanh.'
                 : 'Tâm: $_centerLabel'
                       '${_centerLabel == 'Vị trí của bạn' && _meAcc != null ? ' (sai số ~${_meAcc!.round()}m)' : ''}'
-                      ' · $n CH trong ${fmtDist(_radius)}',
+                      ' · $n CH trong ${fmtDist(_radius)}'
+                      '${_l1.isEmpty ? '' : ' (L1: ${_l1.map((v) => v.replaceFirst(RegExp(r'^Kênh\s+', caseSensitive: false), '')).join(', ')})'}',
             style: TextStyle(fontSize: 12.5, color: mutedText(context), fontWeight: FontWeight.w600),
           ),
         ]),
@@ -463,7 +517,8 @@ class _NearbyPageState extends State<NearbyPage> {
           ),
           title: Text('${o.name} (${o.code})', style: const TextStyle(fontWeight: FontWeight.w700)),
           subtitle: Text(
-            '${o.nv}${o.thu.isNotEmpty ? ' · Thứ ${o.thu}' : ''}${o.vip.isNotEmpty ? ' · ${o.vip}' : ''}\n'
+            '${o.nv}${o.thu.isNotEmpty ? ' · Thứ ${o.thu}' : ''}${o.vip.isNotEmpty ? ' · ${o.vip}' : ''}'
+            '${o.l1.isNotEmpty ? ' · ${o.l1Short}' : ''}\n'
             'DS 3 tháng: ${fmtMoney(o.total)} · ${o.sku.length} SKU${o.addr.isNotEmpty ? ' · ${o.addr}' : ''}',
             maxLines: 2,
             overflow: TextOverflow.ellipsis,
@@ -560,6 +615,7 @@ class NearbyDetailPage extends StatefulWidget {
   final List<(NbOutlet, double)> neighbors; // (CH, khoảng cách tới A)
   final double radius;
   final String centerLabel;
+  final String l1; // L1 đang lọc ('' = tất cả)
   const NearbyDetailPage({
     super.key,
     required this.data,
@@ -568,6 +624,7 @@ class NearbyDetailPage extends StatefulWidget {
     required this.neighbors,
     required this.radius,
     required this.centerLabel,
+    this.l1 = '',
   });
 
   @override
@@ -683,6 +740,7 @@ class _NearbyDetailPageState extends State<NearbyDetailPage> {
           const SizedBox(height: 4),
           Text(
             '${a.thu.isNotEmpty ? 'Thứ ${a.thu} · ' : ''}${a.vip.isNotEmpty ? '${a.vip} · ' : ''}'
+            '${a.l1.isNotEmpty ? '${a.l1Short} · ' : ''}'
             'Cách tâm ${fmtDist(widget.fromCenter)} (${widget.centerLabel})',
             style: TextStyle(color: mutedText(context)),
           ),
@@ -692,7 +750,7 @@ class _NearbyDetailPageState extends State<NearbyDetailPage> {
             style: const TextStyle(fontWeight: FontWeight.w700),
           ),
           Text(
-            'So với $n CH lân cận trong ${fmtDist(widget.radius)} quanh tâm ($buyers CH có nhập hàng 3 tháng)',
+            'So với $n CH lân cận${widget.l1.isNotEmpty ? ' L1 ${widget.l1}' : ''} trong ${fmtDist(widget.radius)} quanh tâm ($buyers CH có nhập hàng 3 tháng)',
             style: TextStyle(color: mutedText(context)),
           ),
         ]),
