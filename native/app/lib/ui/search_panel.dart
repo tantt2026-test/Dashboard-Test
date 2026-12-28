@@ -18,6 +18,9 @@ import 'theme.dart';
 /// HomeShell gán [SearchNav.open] để chuyển trang.
 class SearchNav {
   static VoidCallback? open;
+
+  /// Câu đang gõ để dựng lại khi quay về ô 🔍 (vd từ bản đồ lớn 📍).
+  static String? restore;
 }
 
 /// Ô 🔍 dò mọi báo cáo của tháng đang xem. HomeShell gán danh sách báo cáo, cách tải bản đã xuất, cách mở.
@@ -117,6 +120,12 @@ class _SearchPanelState extends State<SearchPanel> with SearchCalc {
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (mounted) _focus.requestFocus();
     });
+    final r = SearchNav.restore;
+    SearchNav.restore = null;
+    if (r != null && r.isNotEmpty) {
+      _ctl.text = r;
+      _onChanged(r);
+    }
   }
 
   @override
@@ -451,7 +460,7 @@ class _SearchPanelState extends State<SearchPanel> with SearchCalc {
       final nvHit = matchKeys(sNvKey, _q);
       final khHit = matchKeys(sKhKey, _q);
       final nb = _nbQ;
-      if (nb != null) children.add(NearbyQaView(key: ValueKey(nb.sig), q: nb));
+      if (nb != null) children.add(NearbyQaView(key: ValueKey(nb.sig), q: nb, query: _ctl.text));
       final qa = _qaAns;
       if (qa != null) {
         children.add(ReportItems(items: qa.items, wide: widget.wide));

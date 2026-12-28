@@ -150,7 +150,7 @@ class QaEngine {
 
   /// Sản phẩm dài nhất nhắc trong câu (nhãn / nhóm SP / ngành / tên gọi khác) — dùng cho hỏi 📍 theo bán kính.
   /// brands: các nhãn; groups: tên nhóm STD; single: câu nhắc đúng 1 nhóm STD (không phải cả nhãn / ngành).
-  ({Set<String> brands, Set<String> groups, String label, bool single, String phrase})? productIn(String q) {
+  ({Set<String> brands, Set<String> groups, String label, bool single, String phrase, bool alias})? productIn(String q) {
     if (!ok) return null;
     final t = ' ${qaNorm(q)} ';
     for (final p in _phrases) {
@@ -176,6 +176,8 @@ class QaEngine {
         label: pr.label,
         single: pr.groups.length == 1 && qaNorm(grp[pr.groups.first][0]) == qaNorm(pr.label),
         phrase: p.key,
+        // tên gọi khác gom nhiều nhóm SP (vd "mì tô") — không phải cả nhãn / cả ngành
+        alias: pr.cat == null && pr.groups.length > 1 && !br.any((b) => qaNorm(b) == qaNorm(pr.label)),
       );
     }
     return null;

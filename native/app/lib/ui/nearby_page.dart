@@ -46,11 +46,30 @@ class NearbyNav {
   }
 
   /// Mở trang 📍 với tâm / bán kính / L1 sẵn (từ kết quả hỏi đáp trong ô 🔍).
-  static ({LatLng center, String label, double radius, Set<String> l1})? pending;
-  static void openAt(LatLng c, String label, double radius, {Set<String> l1 = const {}}) {
-    pending = (center: c, label: label, radius: radius, l1: l1);
+  static ({LatLng center, String label, double radius, Set<String> l1, NbProdFilter? prod, VoidCallback? back})? pending;
+  static void openAt(LatLng c, String label, double radius,
+      {Set<String> l1 = const {}, NbProdFilter? prod, VoidCallback? back}) {
+    pending = (center: c, label: label, radius: radius, l1: l1, prod: prod, back: back);
     open?.call();
   }
+}
+
+/// Lọc SP mang từ ô 🔍 sang bản đồ lớn: chỉ hiện CH có (hoặc chưa — [missing]) nhập các SKU [skus].
+class NbProdFilter {
+  final Set<int> skus;
+  final bool missing;
+  final String label;
+  const NbProdFilter(this.skus, this.missing, this.label);
+
+  double ds(NbOutlet o) {
+    var v = 0.0;
+    o.sku.forEach((k, x) {
+      if (skus.contains(k)) v += x;
+    });
+    return v;
+  }
+
+  bool hit(NbOutlet o) => missing ? ds(o) <= 0 : ds(o) > 0;
 }
 
 class GeoFix {
@@ -225,6 +244,8 @@ class _NearbyPageState extends State<NearbyPage> {
   double _radius = 300;
   String? _focus; // CH đang chọn trên bản đồ
   final Set<String> _l1 = {}; // lọc L1 (rỗng = tất cả)
+  NbProdFilter? _prod; // lọc SP mang từ ô 🔍
+  VoidCallback? _back; // ← quay lại ô 🔍
   final _map = MapController();
   bool _mapReady = false;
 
@@ -238,6 +259,8 @@ class _NearbyPageState extends State<NearbyPage> {
       _centerLabel = pd.label;
       _radius = pd.radius;
       _l1.addAll(pd.l1);
+      _prod = pd.prod;
+      _back = pd.back;
       final g = NearbyGeo.last;
       if (pd.label == 'Vị trí của bạn' && g != null) {
         _me = g.pos;
@@ -322,6 +345,7 @@ class _NearbyPageState extends State<NearbyPage> {
       if ((o.pos.longitude - c.longitude).abs() * 111000 * math.cos(c.latitude * math.pi / 180) > _radius) {
         continue;
       }
+      if (_prod != null && !_prod!.hit(o)) continue;
       final m = meters(c, o.pos);
       if (m <= _radius) out.add((o, m));
     }
@@ -360,7 +384,13 @@ class _NearbyPageState extends State<NearbyPage> {
   Widget build(BuildContext context) {
     return Scaffold(
       appBar: AppBar(
-        leading: widget.leading,
+        leading: _back != null
+            ? IconButton(
+                tooltip: 'Quay lại Tìm kiếm',
+                icon: const Icon(Icons.arrow_back),
+                onPressed: _back,
+              )
+            : widget.leading,
         title: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
@@ -490,6 +520,18 @@ class _NearbyPageState extends State<NearbyPage> {
                 ),
             ]),
           ],
+          if (_prod != null) ...[
+            const SizedBox(height: 6),
+            Align(
+              alignment: Alignment.centerLeft,
+              child: InputChip(
+                avatar: Icon(Icons.filter_alt, size: 18, color: _prod!.missing ? const Color(0xFFC53030) : Brand.blue),
+                label: Text('${_prod!.missing ? 'CHƯA nhập' : 'Có nhập'} ${_prod!.label}'),
+                onDeleted: () => setState(() => _prod = null),
+                deleteButtonTooltipMessage: 'Bỏ lọc SP',
+              ),
+            ),
+          ],
           const SizedBox(height: 6),
           Text(
             _center == null
@@ -604,7 +646,8 @@ class _NearbyPageState extends State<NearbyPage> {
           subtitle: Text(
             '${o.nv}${o.thu.isNotEmpty ? ' · Thứ ${o.thu}' : ''}${o.vip.isNotEmpty ? ' · ${o.vip}' : ''}'
             '${o.l1.isNotEmpty ? ' · ${o.l1Short}' : ''}\n'
-            'DS 3 tháng: ${fmtMoney(o.total)} · ${o.sku.length} SKU${o.addr.isNotEmpty ? ' · ${o.addr}' : ''}',
+            '${_prod != null && !_prod!.missing ? 'DS ${_prod!.label} 3T: ${fmtMoney(_prod!.ds(o))}' : 'DS 3 tháng: ${fmtMoney(o.total)} · ${o.sku.length} SKU'}'
+            '${o.addr.isNotEmpty ? ' · ${o.addr}' : ''}',
             maxLines: 2,
             overflow: TextOverflow.ellipsis,
           ),

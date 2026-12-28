@@ -11,6 +11,7 @@ import 'package:latlong2/latlong.dart';
 
 import 'nearby_page.dart';
 import 'qa_engine.dart';
+import 'search_panel.dart' show SearchNav;
 import 'theme.dart';
 
 class NbQuery {
@@ -19,11 +20,25 @@ class NbQuery {
   final bool missing; // hỏi CH CHƯA nhập
   final List<String> nums; // các số trong câu (dò Mã KH làm tâm)
   final Set<String> l1; // 'off' / 'on'
-  final ({Set<String> brands, Set<String> groups, String label, bool single, String phrase})? prod;
-  NbQuery(this.radius, this.radiusSaid, this.missing, this.nums, this.l1, this.prod);
+  final ({Set<String> brands, Set<String> groups, String label, bool single, String phrase, bool alias})? prod;
+  final List<String> extra; // chữ còn lại trong câu (dò thêm tên SKU, vd "cà phê CHẤT")
+  NbQuery(this.radius, this.radiusSaid, this.missing, this.nums, this.l1, this.prod, this.extra);
 
-  String get sig => '$radius|$missing|${nums.join(',')}|${l1.join(',')}|${prod?.phrase}';
+  String get sig => '$radius|$missing|${nums.join(',')}|${l1.join(',')}|${prod?.phrase}|${extra.join(' ')}';
 }
+
+const _stopPhrases = [
+  'cua hang', 'tap hoa', 'ban kinh', 'xung quanh', 'quanh day', 'gan day', 'gan toi', 'gan nhat', 'lan can',
+  'dinh vi', 'off premise', 'on premise', 'kenh off', 'kenh on', 'san pham', 'nhan hang', 'co ban', 'da nhap',
+  'vi tri', 'khu vuc', 'danh sach', 'bao nhieu', 'nhung ch', 'cac ch',
+];
+const _stopWords = {
+  'trong', 'ch', 'kh', 'nao', 'co', 'ban', 'nhap', 'mua', 'lay', 'dat', 'chua', 'khong', 'ko', 'k', 'hong',
+  'quanh', 'gan', 'day', 'off', 'on', 'ai', 'cac', 'nhung', 'm', 'km', 'met', 'la', 'sp', 'sku', 'nhan', 'cua',
+  'hang', 'o', 'tai', 'toi', 'minh', 'cho', 'xem', 'tim', 'list', 'da', 've', 'voi', 'va', 'hay', 'thi', 'nhe',
+  'nha', 'bro', 'oi', 'di', 'chiu', 'loai', 'mat', 'nay', 'do', 'kia', 'quan', 'tiem', 'diem', 'nguoi', 'gi',
+  'duoc', 'nhieu', 'it', 'nhat', 'thang', 'xa', 'cach', 'vong', 'tren', 'duoi', 'hien',
+};
 
 const _near = ['ban kinh', 'xung quanh', 'quanh day', 'quanh', 'gan day', 'gan toi', 'gan nhat', 'lan can', 'dinh vi'];
 
@@ -54,12 +69,24 @@ NbQuery? parseNearbyQuery(String q, QaEngine qa) {
     if (t.contains(' off premise ') || t.contains(' kenh off ') || t.contains(' off ')) 'off',
     if (t.contains(' on premise ') || t.contains(' kenh on ')) 'on',
   };
-  return NbQuery(r ?? 300, r != null, missing, nums, l1, qa.productIn(q));
+  final prod = qa.productIn(q);
+  // chữ còn lại (bỏ cụm SP đã hiểu, cụm từ hỏi / vị trí, số) → dò thêm tên SKU
+  var rest = t;
+  if (prod != null) rest = rest.replaceFirst(' ${prod.phrase} ', ' ');
+  for (final ph in _stopPhrases) {
+    rest = rest.replaceAll(' $ph ', ' ');
+  }
+  final extra = [
+    for (final w in rest.split(' '))
+      if (w.isNotEmpty && !_stopWords.contains(w) && !RegExp(r'^\d+(m|km|met)?$').hasMatch(w)) w,
+  ];
+  return NbQuery(r ?? 300, r != null, missing, nums, l1, prod, extra);
 }
 
 class NearbyQaView extends StatefulWidget {
   final NbQuery q;
-  const NearbyQaView({super.key, required this.q});
+  final String query; // câu gốc — dựng lại khi bấm ← từ bản đồ lớn
+  const NearbyQaView({super.key, required this.q, this.query = ''});
 
   @override
   State<NearbyQaView> createState() => _NearbyQaViewState();
@@ -122,22 +149,7 @@ class _NearbyQaViewState extends State<NearbyQaView> {
     }
   }
 
-  /// SKU của mặt hàng được hỏi: 1 nhóm STD → SKU có đủ các chữ của tên nhóm; còn lại → mọi SKU thuộc nhãn.
-  Set<int>? _skus(NbData d) {
-    final p = widget.q.prod;
-    if (p == null) return null;
-    if (p.single) {
-      final w = qaNorm(p.groups.first).split(' ').where((x) => x.isNotEmpty).toList();
-      final hit = <int>{
-        for (var i = 0; i < d.skuName.length; i++)
-          if (w.every((x) => ' ${qaNorm(d.skuName[i])} '.contains(' $x '))) i,
-      };
-      if (hit.isNotEmpty) return hit;
-    }
-    final bs = {for (final b in p.brands) qaNorm(b)};
-    final bi = {for (var i = 0; i < d.brands.length; i++) if (bs.contains(qaNorm(d.brands[i]))) i};
-    return {for (var i = 0; i < d.skuName.length; i++) if (bi.contains(d.skuBrand[i])) i};
-  }
+  (Set<int>, String, List<String>)? _skus(NbData d) => nbSkus(widget.q, d);
 
   @override
   Widget build(BuildContext context) {
@@ -151,7 +163,8 @@ class _NearbyQaViewState extends State<NearbyQaView> {
             child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: ch),
           ),
         );
-    final prodLab = q.prod?.label;
+    final sk = d == null ? null : _skus(d);
+    final prodLab = sk?.$2 ?? q.prod?.label;
     final l1Lab = q.l1.isEmpty ? '' : ' (L1: ${q.l1.map((x) => x == 'off' ? 'Off Premise' : 'On Premise').join(', ')})';
     final what = prodLab == null ? '' : ' ${q.missing ? 'CHƯA nhập' : 'có nhập'} $prodLab';
     if (d == null || (_kh == null && _fix == null)) {
@@ -167,7 +180,8 @@ class _NearbyQaViewState extends State<NearbyQaView> {
     }
     final center = _kh?.pos ?? _fix!.pos;
     final cLab = _kh != null ? 'CH ${_kh!.name} (${_kh!.code})' : 'vị trí của bạn';
-    final skus = _skus(d);
+    final skus = sk?.$1;
+    final skuNames = sk?.$3 ?? const <String>[];
     final l1Full = {
       for (final o in d.outlets)
         if (o.l1.isNotEmpty && q.l1.any((x) => o.l1.toLowerCase().contains('$x premise'))) o.l1,
@@ -209,7 +223,7 @@ class _NearbyQaViewState extends State<NearbyQaView> {
             : prodLab == null
                 ? '${inR.length} CH trong bán kính.'
                 : '${rows.length}/${inR.length} CH trong bán kính ${q.missing ? 'chưa' : 'có'} nhập $prodLab'
-                    '${(skus?.length ?? 0) > 1 && q.prod!.single ? ' (${skus!.length} SKU)' : ''}.',
+                    '${skus != null && skuNames.length <= 6 ? ' · SKU: ${skuNames.join('; ')}' : ''}.',
         style: TextStyle(color: muted, fontWeight: FontWeight.w600),
       ),
       if (_kh == null && _fix != null)
@@ -226,6 +240,11 @@ class _NearbyQaViewState extends State<NearbyQaView> {
             _kh != null ? '${_kh!.name} (${_kh!.code})' : 'Vị trí của bạn',
             q.radius <= 300 ? 300 : (q.radius <= 500 ? 500 : 1000),
             l1: l1Full,
+            prod: skus == null || noItem ? null : NbProdFilter(skus, q.missing, prodLab ?? ''),
+            back: () {
+              SearchNav.restore = widget.query;
+              SearchNav.open?.call();
+            },
           ),
           icon: const Icon(Icons.map_outlined, size: 18),
           label: const Text('Mở trên bản đồ lớn'),
@@ -361,4 +380,60 @@ class _NearbyQaViewState extends State<NearbyQaView> {
       ),
     );
   }
+}
+
+/// SKU của mặt hàng được hỏi + nhãn hiển thị. 1 nhóm STD → SKU có đủ chữ của tên nhóm; còn lại → SKU thuộc
+/// nhãn / ngành. Câu còn chữ khớp tên SKU (vd "cà phê CHẤT", "Omachi ly bò") → chỉ giữ SKU có đủ các chữ đó.
+(Set<int>, String, List<String>)? nbSkus(NbQuery q, NbData d) {
+    final p = q.prod;
+    final extra = q.extra;
+    List<String> toks(int i) => qaNorm(d.skuName[i]).split(' ');
+    Set<int> cand;
+    var lab = p?.label ?? '';
+    if (p == null) {
+      if (extra.isEmpty) return null;
+      cand = {for (var i = 0; i < d.skuName.length; i++) i};
+    } else {
+      cand = {};
+      if (p.single) {
+        final w = qaNorm(p.groups.first).split(' ').where((x) => x.isNotEmpty).toList();
+        cand = {
+          for (var i = 0; i < d.skuName.length; i++)
+            if (w.every((x) => toks(i).contains(x))) i,
+        };
+      }
+      if (cand.isEmpty && p.alias) {
+        // tên gọi khác nhiều nhóm SP: SKU khớp chữ của 1 trong các nhóm (bỏ chữ đầu 'mì', 'nước'…)
+        final gw = [
+          for (final g in p.groups) qaNorm(g).split(' ').where((x) => x.isNotEmpty).skip(1).toList(),
+        ];
+        cand = {
+          for (var i = 0; i < d.skuName.length; i++)
+            if (gw.any((w) => w.isNotEmpty && w.every((x) => toks(i).contains(x)))) i,
+        };
+      }
+      if (cand.isEmpty) {
+        final bs = {for (final b in p.brands) qaNorm(b)};
+        final bi = {for (var i = 0; i < d.brands.length; i++) if (bs.contains(qaNorm(d.brands[i]))) i};
+        cand = {for (var i = 0; i < d.skuName.length; i++) if (bi.contains(d.skuBrand[i])) i};
+      }
+    }
+    // chữ thêm có trong tên SKU ứng viên → lọc SKU có ĐỦ các chữ đó
+    final known = <String>{for (final i in cand) ...toks(i)};
+    final ex = [for (final w in extra) if (known.contains(w)) w];
+    if (ex.isNotEmpty) {
+      final f = {for (final i in cand) if (ex.every((w) => toks(i).contains(w))) i};
+      if (f.isNotEmpty) {
+        cand = f;
+        final orig = [
+          for (final w in ex)
+            d.skuName[f.first].split(' ').firstWhere((x) => qaNorm(x) == w, orElse: () => w),
+        ].join(' ');
+        lab = p == null ? (f.length == 1 ? d.skuName[f.first] : orig) : '${p.label} $orig';
+      }
+    } else if (p == null) {
+      return null;
+    }
+    final names = [for (final i in cand) d.skuName[i]]..sort();
+    return (cand, lab, names);
 }
