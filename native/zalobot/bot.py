@@ -569,6 +569,8 @@ def send_mau(z, data, chat, kinds, mode, warn='', cao=False, hv=(), cap=()):
                     ok = False
                     z.text(chat, f'Dạ em xin lỗi Anh, ảnh {mau.KINDS[k]} gửi bị lỗi ạ.')
                     break
+            if k == 'PLAN' and getattr(c, 'tin_cuoi', ''):
+                z.text(chat, c.tin_cuoi)  # sau ảnh Plan từng NV: 5 NV chốt Đạt HV trong ngày thấp nhất (Tân chốt 29/12/2026)
         except mau.KhongCoSo as e:
             z.text(chat, f'{mau.KINDS[k]}: {e}')
         except Exception:  # noqa: BLE001  1 báo cáo lỗi không làm hỏng các báo cáo còn lại

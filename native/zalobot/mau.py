@@ -738,6 +738,19 @@ def plan_hv(c, nv_chon=(), chieu=None):
     order = sorted(chon, key=lambda n: db[n][4])  # % Sell Out dự báo thấp → cao
     tm = f'T{nay.month}'
     c.trang, c.nx, out = [], '', []
+    c.tin_cuoi = ''
+    if chieu and not nv_chon:  # tin cuối: 5 NV chốt Đạt HV trong ngày thấp nhất (Tân chốt 29/12/2026)
+        bxh = []
+        for n, g in kq.items():
+            chot = [x for x in g if _dat(x, 'a1') and not _dat(x, 'as')]
+            can = [x for x in g if x['in'] and not _dat(x, 'as')]
+            dsn = sum(ds_hn.get(x['ma'], 0) for x in g)
+            bxh.append((len(chot) / max(len(can), 1), dsn, n, len(chot), len(can)))
+        bxh.sort()
+        c.tin_cuoi = (f'📉 5 NV chốt Đạt HV hôm nay {nay:%d/%m} thấp nhất team (ĐH tới {moc:%H:%M}):\n'
+                      + '\n'.join(f'{i + 1}. {n} - chốt được {k}/{m} KH ({round(r * 100)}%) - DS HV {_trm(dsn)} tr'
+                                   for i, (r, dsn, n, k, m) in enumerate(bxh[:5]))
+                      + '\n(Tỷ lệ = KH lên Đạt HV hôm nay ÷ KH trong plan đầu ngày chưa đạt · DS HV = DS hôm nay của các HV)')
     for n in order:
         g, (hv, ngoai, so0, ct, pdb) = kq[n], db[n]
         dat0, dat1 = sum(x['dat0'] for x in g), sum(x['dat'] for x in g)
