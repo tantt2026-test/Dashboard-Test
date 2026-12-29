@@ -457,7 +457,7 @@ def send_report(z, data, chat, plan, rep, d, nv):
 
 
 # ---------- báo cáo theo mẫu ảnh ----------
-BO = ['TO', 'ASO', 'COMBO', 'HV']  # bộ báo cáo theo giờ; bộ sáng thêm CAP (send_mau)
+BO = ['TO', 'ASO', 'COMBO']  # bộ báo cáo theo giờ. Tân chốt 29/12/2026: từ 13:45 ngưng DS HV chưa đạt & Cap trần trong lịch (vẫn gọi tay được)
 
 
 TEN_BO = {'qua': 'MT đầu ngày', 'nay': 'Tracking giữa ngày'}  # tên Tân đặt 14/12/2026 (tên cũ: bộ sáng / bộ trưa)
@@ -484,7 +484,7 @@ def mau_ten(text):
     if not m:
         return None
     if m[0] is BO:
-        return f'{TEN_BO[m[1]]}{" • ẢNH HD" if hd else ""} ({" + ".join(mau.KINDS[k] for k in BO + (["CAP"] if m[1] == "qua" else []))})'
+        return f'{TEN_BO[m[1]]}{" • ẢNH HD" if hd else ""} ({" + ".join(mau.KINDS[k] for k in BO)})'
     return mau.KINDS[m[0][0]] + (' • ẢNH HD' if hd else '')
 
 
@@ -551,8 +551,6 @@ def send_mau(z, data, chat, kinds, mode, warn='', cao=False, hv=(), cap=()):
     if data.stale:
         warn = 'Mất mạng, chưa lấy được data mới'
     c, ok = mau.Ctx(data, plan, day, today, warn), True
-    if kinds is BO and mode == 'qua':  # mỗi sáng thêm bảng Cap trần theo từng NV (Tân chốt 25/12/2026)
-        kinds = BO + ['CAP']
     c.cao = cao
     for k in kinds:
         z.typing(chat)
