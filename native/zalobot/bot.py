@@ -30,7 +30,7 @@ ALLOWED, PAIR, SCHED, GROUPS = (os.path.join(HOME, f) for f in ('allowed.json', 
 CTX = ssl.create_default_context(cafile='/etc/ssl/cert.pem' if sys.platform == 'darwin' else None)
 FETCH_EVERY = 180  # giây
 CHO = 5  # phút chờ data đồng bộ; quá thì gửi luôn bằng data đang có (Tân cần báo cáo đúng giờ) và nói rõ data lúc mấy giờ
-SYNC = {False: [(6, 30), (13, 30), (17, 40), (18, 30), (21, 45)], True: [(13, 30), (18, 30)]}  # giờ Onetech Sync trên F-51C (True: Chủ nhật)
+SYNC = {False: [(6, 30), (13, 30), (15, 15), (17, 40), (18, 30), (21, 45)], True: [(13, 30), (18, 30)]}  # giờ Onetech Sync trên F-51C (True: Chủ nhật)
 DEPTH = '40'  # số commit giữ lại: đủ để tìm lần đổi data gần nhất (chỉ 1 commit thì mọi file bị coi là vừa đổi)
 sys.path[:0] = [HERE, os.path.join(REPO, 'native', 'pipeline')]
 
