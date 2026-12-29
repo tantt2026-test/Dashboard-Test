@@ -31,9 +31,9 @@ Bot chạy 24/7 trên điện thoại **F-51C** (Termux → Debian, Python 3.13,
 
 ### Lịch tự gửi (nhóm chính, T2–T7, CN nghỉ)
 - **07:30** bộ sáng (số đến hết hôm qua, mode `qua`): Turnover, ASO Focus Trận Xanh & Trận Vàng, ĐH Combo, **Plan HV & Sell Out** (mỗi NV 1 ảnh).
-- **13:45** và **18:00** (số trong ngày, mode `nay`): Turnover, ASO, Combo, Plan HV & Sell Out bản có khối **Thực hiện ngày** (DS ngày, DS MTD, Check Đạt/Rớt).
+- **13:45**, **15:30** và **18:00** (số trong ngày, mode `nay`): Turnover, ASO, Combo, Plan HV & Sell Out bản có khối **Thực hiện ngày** (DS ngày, DS MTD, Check Đạt/Rớt).
 - Từ 29/12/2026 đã NGƯNG gửi theo lịch DS HV chưa đạt & Cap trần (vẫn gọi tay: "ds hội viên", "cap trần").
-- Data Onetech tự sync lên repo: 06:30 · 13:30 · 17:40 · 18:30 · 21:45 (CN 13:30, 18:30). Data trễ → vẫn gửi đúng giờ bằng data gần nhất và ghi rõ.
+- Data Onetech tự sync lên repo (cron trên F-51C): 06:30 · 13:30 · 15:15 · 17:40 · 18:30 · 21:45 (CN 13:30, 18:30). Data trễ → vẫn gửi đúng giờ bằng data gần nhất và ghi rõ.
 - Nhóm thứ 2: không tự gửi, chỉ trả lời khi được tag.
 - Lịch nằm trong `schedule.json` trên máy bot (không có trong repo) — đổi giờ/nội dung lịch thì bro nhắn lệnh lịch cho bot, hoặc sửa code `run_sched`/`mau_req`.
 
