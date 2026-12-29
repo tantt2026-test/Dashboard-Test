@@ -785,8 +785,8 @@ def plan_hv(c, nv_chon=(), chieu=None):
         cot = ['STT', 'Mã KH', 'Tên KH', 'Nhóm', 'CT nền', 'DS hiện tại', '%', 'DS plan thêm', 'DS sau plan', '% sau plan', 'Đạt HV']
         if chieu:
             h += ('<table><tr>' + ''.join(f'<th rowspan=2>{x}</th>' for x in cot)
-                  + f'<th class="d" colspan=3>THỰC HIỆN NGÀY {nay:%d/%m} (tới {moc:%H:%M})</th><th class="cp" rowspan=2>Dư địa Cap<br>còn lại</th></tr><tr>'
-                  + ''.join(f'<th class="d">{x}</th>' for x in ('DS ngày', 'DS MTD', 'Check Đạt/Rớt')) + '</tr>')
+                  + f'<th class="d" colspan=4>THỰC HIỆN NGÀY {nay:%d/%m} (tới {moc:%H:%M})</th><th class="cp" rowspan=2>Dư địa Cap<br>còn lại</th></tr><tr>'
+                  + ''.join(f'<th class="d">{x}</th>' for x in ('DS ngày', 'DS MTD', '% MTD', 'Check Đạt/Rớt')) + '</tr>')
         else:
             h += '<table><tr>' + ''.join(f'<th>{x}</th>' for x in cot) + '<th class="cp">Dư địa Cap<br>còn lại</th></tr>'
         for i, x in enumerate(ds):
@@ -801,7 +801,9 @@ def plan_hv(c, nv_chon=(), chieu=None):
                   + td('✅' if x['dat'] else f'❌ Thiếu Cap {vn(x["thieu"])}' if x['thieu'] else '❌ NV2', 'ok' if x['dat'] else 'x'))
             if chieu:
                 dn = round(ds_hn.get(x['ma'], 0))
+                b3, c3 = _mau_p(_p1(x['a1'], x['t']))
                 h += (td(vn(dn) if dn else '–', 'r b', 'color:#2c875a') + td(vn(x['a1']), 'r b')
+                      + td(vp(_p1(x['a1'], x['t'])), 'p', f'background:{b3};color:{c3}')  # % MTD = DS MTD (gồm ĐH hôm nay) ÷ CT nền (Tân chốt 29/12/2026)
                       + _check(x, dn, nay))
             h += td(vn(x['cap1']) if x['cap1'] is not None else '–', 'r b', 'background:#fffaf0;color:#9c4221') + '</tr>'
         T0, A0, S0 = sum(x['t'] for x in ds), sum(x['a0'] for x in ds), sum(x['sau'] for x in ds)
@@ -809,7 +811,7 @@ def plan_hv(c, nv_chon=(), chieu=None):
               + td(vn(sum(x['plan'] for x in ds)), 'r') + td(vn(S0), 'r') + td(vp(_p1(S0, T0)))
               + td(sum(x['dat'] for x in ds)))
         if chieu:
-            h += (td(vn(sum(ds_hn.get(x['ma'], 0) for x in ds)), 'r') + td(vn(sum(x['a1'] for x in ds)), 'r')
+            h += (td(vn(sum(ds_hn.get(x['ma'], 0) for x in ds)), 'r') + td(vn(sum(x['a1'] for x in ds)), 'r') + td(vp(_p1(sum(x['a1'] for x in ds), T0)))
                   + td(f'{sum(_dat(x, "a1") for x in ds)} đạt · {sum(_dat(x, "a1") and not _dat(x, "as") for x in ds)} đạt ngày {nay:%d/%m}'))
         h += td(vn(sum(x['cap1'] or 0 for x in ds)), 'r') + '</tr></table>'
         note = (f'Nhóm ≥105% và <50% không đưa vào danh sách, dự báo theo TB 7 ngày × {n_con} · DS HV tính theo Tổng tiền (sau CK) · '
