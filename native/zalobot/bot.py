@@ -457,7 +457,7 @@ def send_report(z, data, chat, plan, rep, d, nv):
 
 
 # ---------- báo cáo theo mẫu ảnh ----------
-BO = ['TO', 'ASO', 'COMBO']  # bộ báo cáo theo giờ. Tân chốt 29/12/2026: từ 13:45 ngưng DS HV chưa đạt & Cap trần trong lịch (vẫn gọi tay được)
+BO = ['TO', 'ASO', 'COMBO', 'PLAN']  # PLAN = Plan HV & Sell Out mỗi NV 1 ảnh (Tân chốt 29/12/2026, từ 13:45). bộ báo cáo theo giờ. Tân chốt 29/12/2026: từ 13:45 ngưng DS HV chưa đạt & Cap trần trong lịch (vẫn gọi tay được)
 
 
 TEN_BO = {'qua': 'MT đầu ngày', 'nay': 'Tracking giữa ngày'}  # tên Tân đặt 14/12/2026 (tên cũ: bộ sáng / bộ trưa)
@@ -472,6 +472,8 @@ def mau_req(text):
         return BO, 'nay'
     if q in ('ds hoi vien', 'danh sach hoi vien', 'ds hv', 'danh sach hv', 'hv tuyen', 'hoi vien tuyen', 'hoi vien hom nay', 'hv hom nay'):
         return ['HV'], 'nay'
+    if q in ('plan hv', 'plan hoi vien', 'plan hv so', 'plan hv sell out', 'plan sell out', 'plan'):
+        return ['PLAN'], 'nay'
     if q in ('aso xanh vang', 'aso focus', 'xanh vang', 'tran xanh tran vang', 'aso focus tran xanh tran vang'):
         return ['ASO'], 'nay'
     return None
@@ -559,7 +561,7 @@ def send_mau(z, data, chat, kinds, mode, warn='', cao=False, hv=(), cap=()):
         try:
             pages = render.shoot(mau.MAKE[k](c, *hv) if k == 'HV' else mau.MAKE[k](c, cap) if k == 'CAP' else mau.MAKE[k](c), tmp)
             for i, p in enumerate(pages):
-                cu = (f'{mau.KINDS[k]} • {c.trang[i]}' if k == 'CAP' else  # mỗi ảnh 1 NV: ghi tên NV thay số trang (Tân chốt 25/12/2026)
+                cu = (c.trang[i] if k == 'PLAN' else f'{mau.KINDS[k]} • {c.trang[i]}' if k == 'CAP' else  # mỗi ảnh 1 NV: ghi tên NV thay số trang (Tân chốt 25/12/2026)
                        f'{mau.KINDS[k]} • {("chưa đạt " if len(hv) > 2 and hv[2] else "tuyến ") + format(today, "%d/%m") if k == "HV" else "ngày " + format(c.d, "%d/%m")}' + (f' • {i + 1}/{len(pages)}' if len(pages) > 1 else ''))
                 if i == 0 and c.nx:
                     cu += '\n\n' + c.nx

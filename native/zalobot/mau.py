@@ -9,7 +9,7 @@ import re
 import render
 import xep
 
-KINDS = {'TO': 'Turnover', 'ASO': 'ASO Focus Trận Xanh & Trận Vàng', 'COMBO': 'ĐH Combo', 'HV': 'DS Hội Viên', 'CAP': 'Cap trần HV'}
+KINDS = {'TO': 'Turnover', 'ASO': 'ASO Focus Trận Xanh & Trận Vàng', 'COMBO': 'ĐH Combo', 'HV': 'DS Hội Viên', 'CAP': 'Cap trần HV', 'PLAN': 'Plan HV'}
 THU = {0: {'2', '25'}, 1: {'3', '36'}, 2: {'4', '47'}, 3: {'5', '25'}, 4: {'6', '36'}, 5: {'7', '47'}}  # như App.py compute_hv_day_metrics
 HV_ROWS = 34  # dòng KH tối đa mỗi ảnh
 NAVY, BLUE, GREEN, GOLD = '#1b365d', '#2a6cb0', '#2c875a', '#b7791f'
@@ -490,10 +490,9 @@ def _thu_vt(t):
     return '–'.join(f'T{x}' for x in t) if t else ''
 
 
-def cap_tran(c, nv_chon=()):
-    """Mỗi NV 1 ảnh: số thùng HV còn nhập thêm được tới Cap trần T12 của 14 SKU.
-    Cap = max(CT tháng × % Cap, Mức sàn) (247 = 100% CT, không sàn); Số thùng = (Cap − Đã TH) ÷ giá thùng, làm tròn xuống.
-    Đã TH = Thành tiền trước CK các đơn trong tháng (gồm chờ giao, bỏ đơn hủy và dòng hàng KM). Chỉ tính SKU có CT > 0 với KH đó."""
+def _cap_bang(c, nv_chon=(), truoc=None):
+    """Phần tính chung của Cap trần → (bang {NV: [(mã KH, tên, thứ VT, [thùng còn từng SKU | None])]}, giá thùng {STD}, mốc ĐH, số KH loại, dùng file tháng trước?)."""
+    import numpy as np
     import pandas as pd
     ns = c.data.ns(c.plan, c.d)
     cwd = os.getcwd()
@@ -524,15 +523,22 @@ def cap_tran(c, nv_chon=()):
     if t.empty:
         raise KhongCoSo('Không có hội viên nào trong file Cap trần' + (f' của {", ".join(nv_chon)}.' if nv_chon else '.'))
     o = _don(c)
+    if truoc:  # chỉ tính đơn tạo trước ngày này (số đầu ngày)
+        o = o[o['_ng'] < truoc]
+    o = o.drop(columns=['_ng']).drop_duplicates().join(o['_ng'])  # 2 file ĐH ghép có dòng trùng → bỏ trùng (biên bản Cap trần 29/12/2026)
     so = lambda n: pd.to_numeric(o[n], errors='coerce').fillna(0.0)  # noqa: E731
-    x = pd.DataFrame({'ma': o['Mã CH'].map(_ma), 'std': o['Mã sản phẩm'].astype(str).str.strip().map(std), 'tien': so('Thành tiền trước CK'),
-                      'chan': so('SL Chẵn'), 'le': so('SL lẻ')})
+    ten = o['Tên sản phẩm'].astype(str)
+    sm = o['Mã sản phẩm'].astype(str).str.strip().map(std)
+    sm = sm.where(sm.notna(), np.where(ten.str.contains(r'Tương ớt.*QR.*250\s*gr', case=False), 48,
+                                       np.where(ten.str.contains(r'Tương ớt.*QR.*500\s*gr', case=False), 1141, np.nan)))  # TO QR khuyến mãi không có trong data.xlsx
+    x = pd.DataFrame({'ma': o['Mã CH'].map(_ma), 'std': sm, 'tien': so('Thành tiền trước CK'), 'gt': so('Đơn giá') * so('Hệ số quy đổi chẵn/lẻ')})
     if 'Hàng KM' in o:
         x = x[~o['Hàng KM'].astype(str).str.strip().str.upper().eq('Y').values]
+    x = x[x['tien'] > 0]  # bỏ dòng KM và dòng giá 0
     gia = {}
-    for s, *_ in CAP_SKU:
-        g = x[(x['std'] == s) & (x['chan'] > 0) & (x['le'] == 0) & (x['tien'] > 0)]
-        gia[s] = (g['tien'] / g['chan']).round(-2).mode().iloc[0] if len(g) else None
+    for s, *_ in CAP_SKU:  # giá thùng = trung vị Đơn giá × Hệ số quy đổi (247 cố định 192.000), làm tròn đồng để khỏi hụt 1 thùng
+        g = x.loc[x['std'] == s, 'gt']
+        gia[s] = 192000 if s == 166 else (round(float(g.median())) if len(g) else None)
     th = x.groupby(['ma', 'std'])['tien'].sum().to_dict()
     ct = {(a, int(b)): v for a, b, v in zip(t['ma'], t['std'], t['ct'])}
     moc = pd.to_datetime(o['Ngày tạo đơn hàng'], dayfirst=True, errors='coerce').max()
@@ -547,6 +553,14 @@ def cap_tran(c, nv_chon=()):
                 continue
             v.append(max(0, int((max(q * p, san) - th.get((ma, s), 0)) / gia[s] + 1e-9)))
         bang.setdefault(nv, []).append((ma, ten, _thu_vt(vt.get(ma, '')), v))
+    return bang, gia, moc, loai, cu
+
+
+def cap_tran(c, nv_chon=()):
+    """Mỗi NV 1 ảnh: số thùng HV còn nhập thêm được tới Cap trần T12 của 14 SKU.
+    Cap = max(CT tháng × % Cap, Mức sàn) (247 = 100% CT, không sàn); Số thùng = (Cap − Đã TH) ÷ giá thùng, làm tròn xuống.
+    Đã TH = Thành tiền trước CK các đơn trong tháng (gồm chờ giao, bỏ đơn hủy và dòng hàng KM). Chỉ tính SKU có CT > 0 với KH đó."""
+    bang, gia, moc, loai, cu = _cap_bang(c, nv_chon)
     tong = lambda r: sum(z or 0 for z in r[3])  # noqa: E731
     order = sorted(bang, key=lambda n: -sum(map(tong, bang[n])))
     c.trang, c.nx = [], ''  # chú thích từng ảnh: tên NV + số thùng còn lại từng SKU (Tân chốt 25/12/2026)
@@ -577,6 +591,262 @@ def cap_tran(c, nv_chon=()):
               + ''.join(f'<td class="k{" v" if dau else ""}">{vn(z) if z else "–"}</td>' for (_m, _l, dau), z in zip(mau_cot, s)) + '</tr></table>')
         out.append(page(c, f'HV T{c.d.month} CÒN NHẬP THÊM ĐƯỢC THEO CAP TRẦN (MIỀN HCM) — SỐ THÙNG', sub, h, note).replace('</style>', CAP_CSS + '</style>', 1))
     return out
+
+
+# ---------- Plan HV & Sell Out cuối tháng: mỗi NV 1 ảnh (Tân chốt 29/12/2026, theo ảnh mẫu NV Thủy) ----------
+PLAN_TU = {(2026, 12): dt.date(2026, 12, 29)}  # tháng → ngày chốt plan cuối tháng (không có → plan tính lại mỗi ngày)
+PLAN_NHOM = (  # khoá, nhãn, nền thẻ, viền, chữ
+    ('a', 'DS ≥105%', '#e9d8fd', '#805ad5', '#44337a'),
+    ('b', 'DS 95–105%', '#c6f6d5', '#38a169', '#22543d'),
+    ('c', 'DS 70–95%', '#feebc8', '#dd6b20', '#7b341e'),
+    ('d', 'DS 50–70%', '#fed7e2', '#d53f8c', '#702459'),
+    ('e', 'DS <50%', '#fed7d7', '#e53e3e', '#742a2a'),
+)
+PLAN_CSS = ('.tl{display:flex;gap:10px;margin-bottom:12px}.tl>div{flex:1;border:2px solid #1b365d;border-radius:8px;text-align:center;padding:8px 6px;font-size:14px;color:#2d3748}'
+            '.tl b{display:block;font-size:27px;color:#0b2a5b;margin:2px 0;white-space:nowrap}.tl b.s{font-size:22px;line-height:33px}.tl i{font-style:normal;font-size:13px;color:#4a5568}'
+            '.sec{background:#2a6cb0;color:#fff;font-weight:800;font-size:17px;padding:7px 12px;border-radius:6px;margin:6px 0 8px}'
+            '.gr{display:flex;gap:10px;margin-bottom:12px}.gr>div{flex:1;border:2px solid;border-radius:8px;padding:7px 10px;font-size:13px;line-height:1.5}'
+            '.gr h4{margin:0;text-align:center;font-size:15px}.gr h3{margin:0 0 4px;text-align:center;font-size:25px}'
+            'td.p{font-weight:800}span.pl{display:inline-block;border-radius:4px;padding:1px 6px;font-weight:700}'
+            'th.d{background:#2c875a}td.x{color:#c53030;font-weight:700;text-align:left;font-size:13.5px}td.ok{color:#22863a;font-weight:800}th.cp{background:#9c4221}')
+
+
+def _p1(a, t):
+    """% cắt (không làm tròn lên) 1 số lẻ, như ảnh mẫu: 94,99% → 94,9%."""
+    return int(a / t * 1000 + 1e-6) / 10 if t else 0.0
+
+
+def _ngay_ban(tu, den):
+    """Các ngày bán (bỏ Chủ nhật) từ `tu` tới `den`, gồm cả 2 đầu."""
+    out, d = [], tu
+    while d <= den:
+        if d.weekday() != 6:
+            out.append(d)
+        d += dt.timedelta(days=1)
+    return out
+
+
+def _mau_p(p):
+    return ('#e9d8fd', '#553c9a') if p >= 105 else ('#c6f6d5', '#22543d') if p >= 98 else ('#fefcbf', '#744210') if p >= 95 else ('#fed7d7', '#9b2c2c')
+
+
+def plan_hv(c, nv_chon=(), chieu=None):
+    """Plan HV & Sell Out cuối tháng, mỗi NV 1 ảnh.
+    Số đầu ngày = đơn tạo TRƯỚC hôm nay. Nhóm theo DS/CT nền: ≥105% giữ (TB7×N) · 95–105% kéo lên 105% (hết Cap thì dừng) ·
+    70–95%: ≥90% lên 100%, còn lại về 95% (tới hết Cap) · 50–70%: chọn ≥30% KH (gap nhỏ nhất, Cap đủ) về 95%, còn lại TB7×N · <50%: TB7×N.
+    TB7 = DS 7 ngày bán gần nhất (bỏ CN) ÷ 7; N = số ngày bán còn lại tính cả hôm nay. Đạt HV = DS ≥95% CT nền + đạt nhiệm vụ (NV2).
+    DS HV = Giá trị sau CK (= cột Actual của App); Sell Out = Thành tiền trước CK.
+    chieu=None: tự theo giờ (bản trưa/chiều có cột Thực hiện ngày khi c.d là hôm nay)."""
+    import math
+    import pandas as pd
+    nay = c.today
+    chieu = (c.d >= nay) if chieu is None else chieu
+    cuoi = (dt.date(nay.year, nay.month, 28) + dt.timedelta(days=4)).replace(day=1) - dt.timedelta(days=1)
+    bd = PLAN_TU.get((nay.year, nay.month))  # ngày chốt plan: giữ nguyên kế hoạch, TH cộng dồn từ ngày này (Tân chốt 29/12/2026)
+    bd = bd if bd and bd <= nay else nay
+    con = _ngay_ban(bd, cuoi)
+    n_con = len(con)
+    if not n_con:
+        raise KhongCoSo('Tháng này đã hết ngày bán.')
+    tb7 = [x for x in (bd - dt.timedelta(days=i) for i in range(1, 15)) if x.weekday() != 6][:7]  # 7 ngày bán gần nhất trước ngày chốt plan
+    o = _don(c)
+    o = o.assign(ma=o['Mã CH'].map(_ma), ds=pd.to_numeric(o['Giá trị sau CK'], errors='coerce').fillna(0.0),
+                 so=pd.to_numeric(o['Thành tiền trước CK'], errors='coerce').fillna(0.0), nv=o['Tên NVBH'].astype(str).str.strip())
+    truoc, hn, sau_bd = o[o['_ng'] < bd], o[o['_ng'] == nay], o[(o['_ng'] >= bd) & (o['_ng'] <= c.d)]
+    w = truoc[truoc['_ng'].isin(tb7)]
+    tb_ds = (w.groupby('ma')['ds'].sum() / 7 * n_con).to_dict()
+    tb_so = (w.groupby('ma')['so'].sum() / 7 * n_con).to_dict()
+    ds_hn = hn.groupby('ma')['ds'].sum().to_dict() if chieu else {}
+    ds_bd = sau_bd.groupby('ma')['ds'].sum().to_dict()
+    th_nv = sau_bd.groupby('nv')['so'].sum().to_dict()
+    so_mtd = truoc.groupby('nv')['so'].sum().to_dict()
+    kh_nv = truoc.groupby('ma')['nv'].agg(lambda s: s.value_counts().index[0]).to_dict()
+    moc = pd.to_datetime(o['Ngày tạo đơn hàng'], dayfirst=True, errors='coerce').max()
+    _, rt = grab(c.items('TURNOVER'), 'Tên NVBH', 'Chỉ Tiêu Doanh Số', 'Doanh Số MTD')
+    body, tot = split_total(rt)
+    if not c.ss:
+        set_ss(c, tot)
+    ct_nv = {r[1].strip(): num(r[2]) for r in body}
+    heads, rows = grab(c.items('MBS_BRAND'), 'Outlet Code', 'Tên CH', 'Tên NVBH', 'Actual', 'Target', 'Đạt nhiệm vụ')
+    rows = [dict(zip(heads, r)) for r in rows]
+    cap0 = cap1 = {}
+    try:
+        for k, truoc_ngay in (('0', bd), ('1', None)):
+            bang, gia, *_ = _cap_bang(c, (), truoc_ngay)
+            m = {ma: sum((z or 0) * (gia[s] or 0) for z, (s, *_x) in zip(v, CAP_SKU)) for g in bang.values() for ma, _t, _v, v in g}
+            if k == '0':
+                cap0 = m
+            else:
+                cap1 = m
+        co_cap = True
+    except KhongCoSo:
+        co_cap = False
+    nv_all = {}
+    for r in rows:
+        T, A = num(r['Target']), num(r['Actual'])
+        ma = _ma(r['Outlet Code'])
+        a0 = A - round(ds_bd.get(ma, 0))  # số lúc chốt plan (trừ đơn từ ngày chốt tới nay)
+        nv_all.setdefault(r['Tên NVBH'].strip(), []).append({
+            'ma': ma, 'ten': r['Tên CH'].strip(), 't': T, 'a0': a0, 'a1': A, 'as': A - round(ds_hn.get(ma, 0)), 'nv2': r['Đạt nhiệm vụ'].strip() == 'Có',
+            'cap': round(cap0.get(ma, 0)) if co_cap else None, 'cap1': round(cap1.get(ma, 0)) if co_cap else None})
+    hv_ma = {x['ma'] for g in nv_all.values() for x in g}
+
+    def lap(g):
+        """Gán nhóm + DS plan thêm cho từng HV của 1 NV."""
+        for x in g:
+            r = x['a0'] / x['t'] if x['t'] else (1.06 if x['a0'] > 0 else 0)
+            x['p0'] = _p1(x['a0'], x['t'])
+            x['k'] = 'a' if r >= 1.05 else 'b' if r >= .95 else 'c' if r >= .70 else 'd' if r >= .50 else 'e'
+            x['dat0'] = r >= .95 and x['nv2']
+            x['tb'] = tb_ds.get(x['ma'], 0)
+            x['in'], x['plan'], x['den'], x['thieu'] = False, 0, 0, 0
+            cap = x['cap'] if x['cap'] is not None else math.inf
+            if x['k'] in ('b', 'c'):
+                x['den'] = 1.05 if x['k'] == 'b' else 1.0 if r >= .90 else .95
+                can = x['t'] * x['den'] - x['a0']
+                x['in'], x['plan'] = True, max(0, min(can, cap))
+            else:
+                x['plan'] = x['tb']
+        d = [x for x in g if x['k'] == 'd']
+        if d:
+            for x in d:
+                x['can95'] = x['t'] * .95 - x['a0']
+            chon = sorted(d, key=lambda x: (x['cap'] is not None and x['can95'] > x['cap'], x['can95']))[:math.ceil(len(d) * .3)]
+            for x in chon:
+                x['in'], x['den'] = True, .95
+                x['plan'] = max(0, min(x['can95'], x['cap'] if x['cap'] is not None else math.inf))
+        for x in g:
+            x['sau'] = x['a0'] + x['plan']
+            x['ps'] = _p1(x['sau'], x['t'])
+            x['dat'] = x['t'] > 0 and x['sau'] >= x['t'] * .95 - .5 and x['nv2']
+            if x['in'] and x['sau'] < x['t'] * .95 - .5:
+                x['thieu'] = round(x['t'] * .95 - x['sau'])
+        return g
+
+    def du_bao(n, g):
+        hv = sum(x['plan'] if x['in'] else tb_so.get(x['ma'], 0) for x in g)
+        ngoai = sum(v for ma, v in tb_so.items() if kh_nv.get(ma) == n and ma not in hv_ma)
+        so0, ct = so_mtd.get(n, 0), ct_nv.get(n, 0)
+        return hv, ngoai, so0, ct, (so0 + hv + ngoai) / ct * 100 if ct else 0
+
+    kq = {n: lap(g) for n, g in nv_all.items()}
+    db = {n: du_bao(n, g) for n, g in kq.items()}
+    hang = {n: i + 1 for i, n in enumerate(sorted(db, key=lambda n: -db[n][4]))}
+    chon = [n for n in kq if not nv_chon or n in nv_chon]
+    if not chon:
+        raise KhongCoSo('Không có hội viên nào' + (f' của {", ".join(nv_chon)}.' if nv_chon else '.'))
+    order = sorted(chon, key=lambda n: db[n][4])  # % Sell Out dự báo thấp → cao
+    tm = f'T{nay.month}'
+    c.trang, c.nx, out = [], '', []
+    for n in order:
+        g, (hv, ngoai, so0, ct, pdb) = kq[n], db[n]
+        dat0, dat1 = sum(x['dat0'] for x in g), sum(x['dat'] for x in g)
+        kh = hv + ngoai
+        th = th_nv.get(n, 0)  # TH Sell Out cộng dồn từ ngày chốt plan
+        sub = (f'Data sync {c.sync[6:11]} {c.sync[:5]} · Plan chốt theo ĐH đến hết {bd - dt.timedelta(days=1):%d/%m} · {n_con} ngày bán {con[0]:%d}–{con[-1]:%d/%m} · '
+               f'Đạt HV = DS ≥95% CT nền + NV2 · Hạng {hang[n]}/{len(hang)} theo % Sell Out dự báo'
+               + (f' · TH ngày {nay:%d/%m} tính tới {moc:%H:%M}' if chieu else ''))
+        tiles = [('HV đạt', f'{dat0} → {dat1}', f'{vp(dat0 / len(g) * 100)} → {vp(dat1 / len(g) * 100)} / {len(g)} HV', '#bee3f8'),
+                 (f'Sell Out {tm}', f'{vp(so0 / ct * 100 if ct else 0)} → {vp(pdb)}', f'{so0 / 1e6:.1f} → {(so0 + kh) / 1e6:.1f} / CT {ct / 1e6:.1f} tr'.replace('.', ','), '#c6f6d5'),
+                 (f'Kế hoạch {n_con} ngày ({con[0]:%d}–{con[-1]:%d/%m})', f'{kh / 1e6:.1f} tr'.replace('.', ','),
+                  f'TH {_trm(th)} / {_trm(kh)} tr · {round(th / kh * 100) if kh else 0}%' if c.d >= bd else 'MT Sell Out các ngày còn lại', '#feebc8'),
+                 (f'Nguồn {n_con} ngày', f'HV {hv / 1e6:.1f} · Ngoài HV {ngoai / 1e6:.1f}'.replace('.', ','), 'tr (Sell Out)', '#fefcbf')]
+        if chieu:
+            th_ = [x for x in g if ds_hn.get(x['ma'])]
+            dat_nay = sum(x['a1'] / x['t'] >= .95 and x['nv2'] for x in g if x['t'])
+            tiles.append((f'HV hôm nay {nay:%d/%m}', f'{_trm(sum(ds_hn.get(x["ma"], 0) for x in g))} tr',
+                          f'{len(th_)} HV có ĐH · HV đạt {dat_nay}/{len(g)}', '#c6f6d5'))
+        h = '<div class="tl">' + ''.join(f'<div style="background:{bg}">{a}<b{" class=s" if len(b) > 16 else ""}>{b}</b><i>{i}</i></div>' for a, b, i, bg in tiles) + '</div>'
+        h += '<div class="sec">1. Các nhóm HV theo tiến độ</div><div class="gr">'
+        for k, nhan, bg, vien, chu in PLAN_NHOM:
+            gg = [x for x in g if x['k'] == k]
+            t_ = sum(x['t'] for x in gg) or 1
+            them = sum(x['plan'] for x in gg)
+            if k == 'a':
+                pl = [f'Giữ · TB7×{n_con}']
+            elif k == 'b':
+                pl = ['Kéo lên 105%/100% theo Cap', f'Lên ≥105%: {sum(x["ps"] >= 105 for x in gg)} · 100–105%: {sum(100 <= x["ps"] < 105 for x in gg)}'
+                      + (f' · Cap thiếu: {sum(x["ps"] < 100 for x in gg)}' if any(x['ps'] < 100 for x in gg) else '')]
+            elif k == 'c':
+                pl = ['≥90% lên 100%, còn lại về 95% (tới hết Cap)',
+                      f'90–95% → 100%: {sum(x["den"] == 1.0 and not x["thieu"] for x in gg)} · 70–90% → 95%: {sum(x["den"] == .95 and not x["thieu"] for x in gg)} · Cap thiếu: {sum(bool(x["thieu"]) for x in gg)}']
+            elif k == 'd':
+                pl = [f'≥30% KH về 95%, còn lại TB7×{n_con}', f'Chọn về 95%: {sum(x["in"] for x in gg)}/{len(gg)}']
+            else:
+                pl = [f'TB7×{n_con}']
+            h += (f'<div style="background:{bg};border-color:{vien};color:{chu}"><h4>{nhan}</h4><h3>{len(gg)} KH</h3>'
+                  f'<b>DS/CT:</b> {vp(sum(x["a0"] for x in gg) / t_ * 100)} → <b>{vp(sum(x["sau"] for x in gg) / t_ * 100)}</b><br>'
+                  f'<b>Đạt HV:</b> {sum(x["dat0"] for x in gg)} → <b>{sum(x["dat"] for x in gg)}</b><br>'
+                  f'<b>DS plan thêm:</b> {_trm(them)} tr<br>'
+                  f'<b>Plan:</b> {render._esc(pl[0])}' + ''.join(f'<br>{render._esc(p)}' for p in pl[1:]) + '</div>')
+        h += '</div>'
+        ds = sorted((x for x in g if x['in']), key=lambda x: ('bcd'.index(x['k']), -x['ps'], -x['plan']))
+        h += f'<div class="sec">2. Danh sách KH trong plan ({len(ds)} KH · DS plan thêm {vn(sum(x["plan"] for x in ds))}đ)</div>'
+        cot = ['STT', 'Mã KH', 'Tên KH', 'Nhóm', 'CT nền', 'DS hiện tại', '%', 'DS plan thêm', 'DS sau plan', '% sau plan', 'Đạt HV']
+        if chieu:
+            h += ('<table><tr>' + ''.join(f'<th rowspan=2>{x}</th>' for x in cot)
+                  + f'<th class="d" colspan=3>THỰC HIỆN NGÀY {nay:%d/%m} (tới {moc:%H:%M})</th><th class="cp" rowspan=2>Dư địa Cap<br>còn lại</th></tr><tr>'
+                  + ''.join(f'<th class="d">{x}</th>' for x in ('DS ngày', 'DS MTD', 'Check Đạt/Rớt')) + '</tr>')
+        else:
+            h += '<table><tr>' + ''.join(f'<th>{x}</th>' for x in cot) + '<th class="cp">Dư địa Cap<br>còn lại</th></tr>'
+        for i, x in enumerate(ds):
+            nb, nv_, nc = next((bg, vien, chu) for k, _n, bg, vien, chu in PLAN_NHOM if k == x['k'])
+            b1, c1 = _mau_p(x['p0'])
+            b2, c2 = _mau_p(x['ps'])
+            h += (f'<tr class="{"e" if i % 2 else ""}">' + td(i + 1) + td(x['ma']) + td(x['ten'], 'n')
+                  + f'<td style="background:{nb};color:{nc};font-weight:700">{nhan_nhom(x["k"])}</td>'
+                  + td(vn(x['t']), 'r') + td(vn(x['a0']), 'r') + td(vp(x['p0']), 'p', f'background:{b1};color:{c1}')
+                  + td(vn(round(x['plan'])), 'r b', 'color:#c53030;background:#fff5f5')
+                  + td(vn(x['sau']), 'r') + td(vp(x['ps']), 'p', f'background:{b2};color:{c2}')
+                  + td('✅' if x['dat'] else f'❌ Thiếu Cap {vn(x["thieu"])}' if x['thieu'] else '❌ NV2', 'ok' if x['dat'] else 'x'))
+            if chieu:
+                dn = round(ds_hn.get(x['ma'], 0))
+                h += (td(vn(dn) if dn else '–', 'r b', 'color:#2c875a') + td(vn(x['a1']), 'r b')
+                      + _check(x, dn, nay))
+            h += td(vn(x['cap1']) if x['cap1'] is not None else '–', 'r b', 'background:#fffaf0;color:#9c4221') + '</tr>'
+        T0, A0, S0 = sum(x['t'] for x in ds), sum(x['a0'] for x in ds), sum(x['sau'] for x in ds)
+        h += ('<tr class="t">' + td(f'TỔNG {len(ds)} KH plan', 'l', span=4) + td(vn(T0), 'r') + td(vn(A0), 'r') + td(vp(_p1(A0, T0)))
+              + td(vn(sum(x['plan'] for x in ds)), 'r') + td(vn(S0), 'r') + td(vp(_p1(S0, T0)))
+              + td(sum(x['dat'] for x in ds)))
+        if chieu:
+            h += (td(vn(sum(ds_hn.get(x['ma'], 0) for x in ds)), 'r') + td(vn(sum(x['a1'] for x in ds)), 'r')
+                  + td(f'{sum(_dat(x, "a1") for x in ds)} đạt · {sum(_dat(x, "a1") and not _dat(x, "as") for x in ds)} đạt ngày {nay:%d/%m}'))
+        h += td(vn(sum(x['cap1'] or 0 for x in ds)), 'r') + '</tr></table>'
+        note = (f'Nhóm ≥105% và <50% không đưa vào danh sách, dự báo theo TB 7 ngày × {n_con} · DS HV tính theo Tổng tiền (sau CK) · '
+                f'Nguồn {n_con} ngày tính theo Sell Out (Thành tiền trước CK) · Dư địa Cap còn lại (tính tới giờ data) = Σ từng SKU có CT: số thùng còn bán được tới Cap × giá thùng, Cap = max(CT × % Cap, Sàn), 247 = 100% CT · ❌ Thiếu Cap X = bán hết dư địa Cap vẫn còn thiếu X đ mới tới 95% (phần thiếu vượt Cap, không tính)'
+                + ('' if co_cap else ' · CHƯA CÓ FILE CAP TRẦN → không giới hạn theo Cap')
+                + (f' · Thực hiện ngày: ĐH tạo hôm nay {nay:%d/%m} (bỏ hủy) · Check Đạt/Rớt: "Đạt ngày {nay:%d/%m}" = nhờ ĐH hôm nay mới lên ≥95%; "Tăng x%" = ĐH hôm nay kéo thêm x% nhưng chưa tới 95%' if chieu else ''))
+        out.append(page(c, f'PLAN HV & SELL OUT {tm} — {n.upper()}', sub, f'<style>{PLAN_CSS}</style>' + h, note))
+        them = sum(_dat(x, 'a1') for x in g) - dat0  # HV đạt thêm từ lúc chốt plan (cộng dồn)
+        cap_ = (f'Plan HV - SO - {n}\n• SO ngày: {_trm(th)}/{_trm(kh)}/{round(th / kh * 100) if kh else 0}%\n'
+                f'• HV đạt: {"+" if them >= 0 else ""}{them}')  # chú thích ảnh (Tân chốt 29/12/2026)
+        c.trang.append(cap_)
+    return out
+
+
+def _dat(x, k):
+    return bool(x['t'] and x[k] >= x['t'] * .95 - .5 and x['nv2'])
+
+
+def _check(x, dn, nay):
+    """Cột 'Check Đạt/Rớt' (Tân chốt 29/12/2026): đạt sẵn · đạt nhờ ĐH ngày gửi · tăng bao nhiêu % nhưng chưa tới 95% · rớt."""
+    p = vp(_p1(x['a1'], x['t']))
+    tang = vp(dn / x['t'] * 100) if x['t'] and dn else ''
+    if _dat(x, 'a1'):
+        return td(f'✅ Đạt ngày {nay:%d/%m}', 'ok') if not _dat(x, 'as') else td('✅ Đạt', 'ok')
+    if _dat(x, 'as'):
+        return td(f'❌ Rớt ({p})', 'b', 'color:#c53030')
+    if not x['nv2'] and x['t'] and x['a1'] >= x['t'] * .95:
+        return td(f'⚠️ DS {p}, thiếu NV2', 'b', 'color:#b7791f')
+    return td(f'⬆️ Tăng {tang} → {p}' if tang else f'❌ {p}', 'b', 'color:#dd6b20' if tang else 'color:#c53030')
+
+
+def nhan_nhom(k):
+    return {'a': '≥105%', 'b': '95–105%', 'c': '70–95%', 'd': '50–70%', 'e': '<50%'}[k]
+
+
+def _trm(x):
+    return f'{x / 1e6:.1f}'.replace('.', ',')
 
 
 # ---------- mọi báo cáo khác: chỉ lấy bảng theo NV, cùng 1 khuôn (Tân chốt 16/12/2026, theo ảnh KPI lương 2, 3, 4, 7, 8) ----------
@@ -704,4 +974,4 @@ def chung(c, rep, items):
     return [page(c, tit + (f' — {i + 1}/{len(cum)}' if len(cum) > 1 else ''), sub, ''.join((f'<div class="ti" style="font-size:17px;margin-bottom:8px">{render._esc(d)}</div>' if d else '') + h for d, h in g), ghi) for i, g in enumerate(cum)]
 
 
-MAKE = {'TO': turnover, 'ASO': aso, 'COMBO': combo, 'HV': hoi_vien, 'CAP': cap_tran}
+MAKE = {'TO': turnover, 'ASO': aso, 'COMBO': combo, 'HV': hoi_vien, 'CAP': cap_tran, 'PLAN': plan_hv}
