@@ -474,6 +474,8 @@ def mau_req(text):
         return ['HV'], 'nay'
     if q in ('plan hv', 'plan hoi vien', 'plan hv so', 'plan hv sell out', 'plan sell out', 'plan'):
         return ['PLAN'], 'nay'
+    if q in ('thn', 'thn ke hoach chot', 'thn kh chot', 'ke hoach chot', 'kh chot', 'thn plan', 'thn chot', 'thuc hien ngay ke hoach chot', 'thn ke hoach chot sell out', 'ke hoach chot sell out'):
+        return ['THN'], 'nay'  # THN của kế hoạch chốt Sell Out (Tân chốt 30/12/2026)
     if q in ('aso xanh vang', 'aso focus', 'xanh vang', 'tran xanh tran vang', 'aso focus tran xanh tran vang'):
         return ['ASO'], 'nay'
     return None
@@ -561,7 +563,7 @@ def send_mau(z, data, chat, kinds, mode, warn='', cao=False, hv=(), cap=()):
         try:
             pages = render.shoot(mau.MAKE[k](c, *hv) if k == 'HV' else mau.MAKE[k](c, cap) if k == 'CAP' else mau.MAKE[k](c), tmp)
             for i, p in enumerate(pages):
-                cu = (c.trang[i] if k == 'PLAN' else f'{mau.KINDS[k]} • {c.trang[i]}' if k == 'CAP' else  # mỗi ảnh 1 NV: ghi tên NV thay số trang (Tân chốt 25/12/2026)
+                cu = (c.trang[i] if k in ('PLAN', 'THN') else f'{mau.KINDS[k]} • {c.trang[i]}' if k == 'CAP' else  # mỗi ảnh 1 NV: ghi tên NV thay số trang (Tân chốt 25/12/2026)
                        f'{mau.KINDS[k]} • {("chưa đạt " if len(hv) > 2 and hv[2] else "tuyến ") + format(today, "%d/%m") if k == "HV" else "ngày " + format(c.d, "%d/%m")}' + (f' • {i + 1}/{len(pages)}' if len(pages) > 1 else ''))
                 if i == 0 and c.nx:
                     cu += '\n\n' + c.nx
@@ -727,10 +729,44 @@ def lenh_quan_tri(z, data, chat, text):
     return True
 
 
+NHOM_CHINH = os.path.join(HOME, 'nhom_chinh.json')  # mã nhóm chính nằm trên máy bot, không để trong repo
+GUI_CU = {}  # chat riêng → mẫu vừa xem, để 'gửi nhóm' gửi lại đúng mẫu đó
+
+
+def gui_nhom(z, data, chat, text):
+    """Tân chốt 30/12/2026: ngưng lịch tự gửi; Tân nhắn riêng cho bot, thêm 'gửi nhóm' thì bot gửi báo cáo theo mẫu vào nhóm chính.
+    'THN' (không có 'gửi nhóm') → bot gửi trong chat đang hỏi để xem trước. 'gửi nhóm' đứng một mình → gửi mẫu vừa xem vào nhóm."""
+    q = query.norm(text)
+    vao = re.search(r'\b(gui|day|dua|chuyen)?\s*(vao|vo|len|trong|cho)?\s*(nhom|group|gr)\b( chinh)?', q) if not chat.startswith('zgr-') else None
+    con = re.sub(r'\b(gui|day|dua|chuyen)?\s*(vao|vo|len|trong|cho)?\s*(nhom|group|gr)\b( chinh)?|\b(nha|nhe|di|em|a|giup|dum|anh|bot)\b', ' ', q).strip() if vao else q
+    m = mau_req(con) if con else GUI_CU.get(chat)
+    if not m or (not vao and m[0] != ['THN']):
+        return False
+    if not vao:
+        GUI_CU[chat] = m
+        send_mau(z, data, chat, *m)
+        if not chat.startswith('zgr-'):
+            z.text(chat, 'Anh muốn gửi bản này vào nhóm thì nhắn "gửi nhóm" nha.')
+        return True
+    nhom = _load(NHOM_CHINH, '') or next(iter(_load(GROUPS, [])), '')
+    if not nhom:
+        z.text(chat, 'Dạ em chưa biết nhóm chính là nhóm nào ạ.')
+        return True
+    ten = mau_ten(con) if con else ' + '.join(mau.KINDS[k] for k in m[0])
+    z.text(chat, f'Dạ em đang gửi {ten} vào nhóm ạ.')
+    data.refresh()
+    ok = send_mau(z, data, nhom, *m)
+    log('gửi nhóm theo lệnh', ten, 'ok' if ok else 'lỗi')
+    z.text(chat, f'✅ Đã gửi {ten} vào nhóm.' if ok else f'⚠️ Gửi {ten} vào nhóm bị lỗi, Anh nhắn "nhật ký bot" để em xem nha.')
+    return True
+
+
 def tra_loi(z, data, chat, text, tep=()):
     """Trả lời tin Anh hỏi trực tiếp: như người nói chuyện, nhớ câu trước, xin lỗi khi gửi sai."""
     now, cu, ai_hong = time.time(), NHO.get(chat) or {}, False
     if not tep and lenh_quan_tri(z, data, chat, text):
+        return
+    if not tep and gui_nhom(z, data, chat, text):
         return
     m = None if tep else cap_cua(text, data)
     if m is not None:  # bảng Cap trần theo NV: gửi thẳng mẫu chuẩn, khỏi qua AI

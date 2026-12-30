@@ -3,13 +3,14 @@
 Số lấy từ chính bảng báo cáo của App.py (KPI 1, 5, 6, 10, 13) → giống app. Riêng cột 'TH hôm nay' và 'Viếng thăm' của
 DS Hội viên đọc thẳng DanhSachChiTietDonHang / DanhSachLichViengTham (app không có sẵn bảng này)."""
 import datetime as dt
+import json
 import os
 import re
 
 import render
 import xep
 
-KINDS = {'TO': 'Turnover', 'ASO': 'ASO Focus Trận Xanh & Trận Vàng', 'COMBO': 'ĐH Combo', 'HV': 'DS Hội Viên', 'CAP': 'Cap trần HV', 'PLAN': 'Plan HV'}
+KINDS = {'TO': 'Turnover', 'ASO': 'ASO Focus Trận Xanh & Trận Vàng', 'COMBO': 'ĐH Combo', 'HV': 'DS Hội Viên', 'CAP': 'Cap trần HV', 'PLAN': 'Plan HV', 'THN': 'THN Kế hoạch chốt'}
 THU = {0: {'2', '25'}, 1: {'3', '36'}, 2: {'4', '47'}, 3: {'5', '25'}, 4: {'6', '36'}, 5: {'7', '47'}}  # như App.py compute_hv_day_metrics
 HV_ROWS = 34  # dòng KH tối đa mỗi ảnh
 NAVY, BLUE, GREEN, GOLD = '#1b365d', '#2a6cb0', '#2c875a', '#b7791f'
@@ -998,4 +999,148 @@ def chung(c, rep, items):
     return [page(c, tit + (f' — {i + 1}/{len(cum)}' if len(cum) > 1 else ''), sub, ''.join((f'<div class="ti" style="font-size:17px;margin-bottom:8px">{render._esc(d)}</div>' if d else '') + h for d, h in g), ghi) for i, g in enumerate(cum)]
 
 
-MAKE = {'TO': turnover, 'ASO': aso, 'COMBO': combo, 'HV': hoi_vien, 'CAP': cap_tran, 'PLAN': plan_hv}
+
+
+# ---------- THN Kế hoạch chốt Sell Out ngày (Tân chốt 30/12/2026) ----------
+# Danh sách KH chốt chính + Backup của từng NV khoá cứng trong ke_hoach_chot.json (chép từ bộ ảnh "KẾ HOẠCH CHỐT 31/12" Tân gửi).
+# Bot chỉ thêm phần thực hiện: THN (Thành tiền trước CK, đơn tạo trong ngày chốt, bỏ hủy), DS MTD & % MTD/CT (HV = Actual ÷ Target như cột % DS HV; KH lẻ không có CT).
+KH_CHOT = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'ke_hoach_chot.json')
+THN_CSS = ('th.d{background:#2c875a}td.g{color:#22543d;background:#c6f6d5;font-weight:800}td.o{color:#b7791f;background:#fffaf0;font-weight:800}'
+           'td.z{color:#c53030;font-weight:800}td.c{color:#c53030;background:#fffaf0;font-weight:800;font-size:17px}td.nt{text-align:left;font-size:13px}td.nt.r{color:#c53030;font-weight:700}'
+           'td.vt{background:#c6f6d5;font-weight:800}tr.t td{background:#1b365d;color:#fff;font-weight:800}')
+
+
+def _so(s):
+    """'1.428,4' / '2,4' / '–' → số (triệu) hoặc None."""
+    s = str(s).replace('%', '').replace('tr', '').strip()
+    if s in ('', '–', '-'):
+        return None
+    return float(s.replace('.', '').replace(',', '.'))
+
+
+def _hoa(s):
+    import unicodedata
+    return unicodedata.normalize('NFC', str(s)).strip().upper()
+
+
+def _tr1(x):
+    return f'{x / 1e6:,.1f}'.replace(',', ' ').replace('.', ',').replace(' ', '.')
+
+
+def thn_chot(c):
+    """Mỗi NV 1 ảnh: KH chốt chính + Backup như kế hoạch đã chốt, thêm THN · DS MTD · % MTD/CT; ảnh cuối = tổng team."""
+    import pandas as pd
+    with open(KH_CHOT, encoding='utf-8') as f:
+        kh = json.load(f)
+    nd = dt.date.fromisoformat(kh['ngay'])
+    o = _don(c)
+    o = o.assign(ma=o['Mã CH'].map(_ma), so=pd.to_numeric(o['Thành tiền trước CK'], errors='coerce').fillna(0.0), nv=o['Tên NVBH'].astype(str).str.strip())
+    on = o[o['_ng'] == nd]
+    thn = on.groupby('ma')['so'].sum().to_dict()
+    thn_nv = {_hoa(k): v for k, v in on.groupby('nv')['so'].sum().items()}
+    so_mtd = o.groupby('ma')['so'].sum().to_dict()
+    moc = pd.to_datetime(on['Ngày tạo đơn hàng'], dayfirst=True, errors='coerce').max() if len(on) else None
+    heads, rows = grab(c.items('MBS_BRAND'), 'Outlet Code', 'Actual', 'Target')
+    hv = {}
+    for r in rows:
+        r = dict(zip(heads, r))
+        hv[_ma(r['Outlet Code'])] = (num(r['Actual']), num(r['Target']))
+    _, rt = grab(c.items('TURNOVER'), 'Tên NVBH', 'Chỉ Tiêu Doanh Số', 'Doanh Số MTD')
+    body, tot = split_total(rt)
+    if not c.ss:
+        set_ss(c, tot)
+    to = {_hoa(r[1]): (num(r[2]), num(r[4])) for r in body}  # NV → (CT, DS MTD) theo TURNOVER
+    tg = (f'tới {moc:%H:%M} {nd:%d/%m}' if moc is not None and not pd.isna(moc) else f'ngày {nd:%d/%m} chưa có đơn')
+    ten = f'{nd:%d/%m}'
+    c.trang, out = [], []
+
+    def cot_th(x):
+        """3 ô thực hiện của 1 KH."""
+        ma, chot = str(x['ma']), (_so(x['chot']) or 0) * 1e6
+        t = thn.get(ma, 0)
+        cls = 'g' if t and t >= chot - 5e4 else 'o' if t > 0 else 'z'
+        h = td(_tr1(t) if t else '–', f'r {cls}')
+        if ma in hv and hv[ma][1]:
+            a, tt = hv[ma]
+            b, cc = _mau_p(_p1(a, tt))
+            h += td(_tr1(a), 'r b') + td(vp(_p1(a, tt)), 'p', f'background:{b};color:{cc}')
+        else:
+            m = so_mtd.get(ma, 0)
+            h += td(_tr1(m) if m else '–', 'r b') + td('–', 'p')
+        return h, t, chot
+
+    def bang(ds, chinh, tong=''):
+        cot = ['STT', 'Mã KH', 'Tên KH', 'Nhóm', 'Thứ VT', '% DS HV', 'Cap còn (tr)', 'Đơn TB (tr)', 'CHỐT (tr)'] + (['Lũy kế (tr)'] if chinh else [])
+        h = ('<table><tr>' + ''.join(f'<th rowspan=2>{x}</th>' for x in cot)
+             + f'<th class="d" colspan=3>THỰC HIỆN {ten} ({tg})</th><th rowspan=2>Ghi chú</th></tr><tr>'
+             + ''.join(f'<th class="d">{x}</th>' for x in (f'THN {ten} (tr)', 'DS MTD (tr)', '% MTD/CT')) + '</tr>')
+        st = sc = 0
+        co = 0
+        for i, x in enumerate(ds):
+            nh = x['nhom']
+            nb = '#fed7d7' if '<95' in nh else '#c6f6d5' if 'đạt' in nh else '#ebf8ff'
+            th_, t, chot = cot_th(x)
+            st, sc, co = st + t, sc + chot, co + (t > 0)
+            vt = 'b vt' if '5' in str(x['thu']) else 'b'  # T2–T5 = tuyến thứ 2 & thứ 5 (ô MCP 25)
+            h += (f'<tr class="{"e" if i % 2 else ""}">' + td(x['stt']) + td(x['ma']) + td(x['ten'], 'n')
+                  + f'<td style="background:{nb};font-weight:700">{render._esc(nh)}</td>' + td(x['thu'], vt) + td(x['pct'])
+                  + td(x['cap'], 'r') + td(x['tb'], 'r') + td(x['chot'], 'r c') + (td(x.get('luy', ''), 'r') if chinh else '')
+                  + th_ + td(x['note'], 'nt' + (' r' if '⚠' in x['note'] else '')) + '</tr>')
+        n = len(cot)
+        h += ('<tr class="t">' + td(f'TỔNG {len(ds)} KH · {co} KH có đơn', 'l', span=n - 1 - (1 if chinh else 0))
+              + td(tong.replace(' tr', '') or _tr1(sc), 'r') + (td('', '') if chinh else '') + td(_tr1(st), 'r') + td(f'{round(st / sc * 100) if sc else 0}% CHỐT', '', span=2) + td('') + '</tr></table>')
+        return h, st, sc, co
+
+    tom = {}
+    for p in kh['nv']:
+        n = _hoa(p['nv'])
+        ti = p['tiles']
+        h_c, st1, sc1, co1 = bang(p['chinh'], True, ti['ke_hoach']) if p['chinh'] else ('', 0, 0, 0)
+        h_b, st2, sc2, co2 = bang(p['backup'], False, ti['backup']) if p['backup'] else ('', 0, 0, 0)
+        ct, mtd = to.get(n, (0, 0))
+        tn = thn_nv.get(n, 0)
+        can = (_so(ti['can_chot']) or 0) * 1e6
+        tom[n] = (tn, ct, mtd, st1 + st2)
+        tiles = [('Hiện tại (lúc chốt)', ti['hien_tai_pct'], ti['hien_tai_sub'], '#edf2f7'), ('Mục tiêu', ti['muc_tieu'], ti['muc_tieu_sub'], '#bee3f8'),
+                 (f'Cần chốt {ten}', ti['can_chot'], f'Kế hoạch chính {ti["ke_hoach"]} · Backup {ti["backup"]}', '#feebc8'),
+                 (f'THN {ten} cả NV', f'{_tr1(tn)} tr', f'{round(tn / can * 100) if can else 0}% Cần chốt · KH plan {_tr1(st1 + st2)} tr', '#c6f6d5'),
+                 ('MTD hiện tại', vp(_p1(mtd, ct)), f'{_tr1(mtd)} / {_tr1(ct)} tr', '#fefcbf')]
+        h = '<div class="tl">' + ''.join(f'<div style="background:{bg}">{a}<b>{render._esc(b)}</b><i>{render._esc(i)}</i></div>' for a, b, i, bg in tiles) + '</div>'
+        h += f'<div class="sec">1. KH chốt chính ({len(p["chinh"])} KH · {ti["ke_hoach"]}) · THN {_tr1(st1)} tr · {co1} KH có đơn</div>' + h_c
+        h += f'<div class="sec">2. Backup nếu KH rủi ro không nhập hàng ({len(p["backup"])} KH · {ti["backup"]}) · THN {_tr1(st2)} tr</div>'
+        h += h_b or f'<div class="wa">{render._esc(p.get("backup_msg") or "Không có KH backup")}</div>'
+        sub = f'Kế hoạch chốt theo data {kh["sync"]} · THN = Thành tiền trước CK đơn tạo {ten} (bỏ hủy) · DS MTD & % MTD/CT: HV theo Actual ÷ CT nền, KH lẻ theo Thành tiền trước CK · Data lúc {c.sync}'
+        note = ('Danh sách KH giữ nguyên như kế hoạch chốt · THN xanh = đủ CHỐT, cam = có đơn chưa đủ, đỏ "–" = chưa có đơn · Thứ VT tô xanh = tuyến T5 ngày chốt · '
+                'Cột Nhóm, % DS HV, Cap còn, Đơn TB, CHỐT, Lũy kế, Ghi chú là số lúc chốt kế hoạch')
+        out.append(page(c, f'THN KẾ HOẠCH CHỐT {ten} — {n}', sub, f'<style>{PLAN_CSS}{THN_CSS}</style>' + h, note))
+        c.trang.append(f'THN Kế hoạch chốt {ten} - {p["nv"].strip().title()}\n• THN KH plan: {_tr1(st1 + st2)}/{_tr1(can)} tr ({round((st1 + st2) / can * 100) if can else 0}%)\n'
+                       f'• THN cả NV: {_tr1(tn)} tr · MTD {vp(_p1(mtd, ct))}\n• KH chốt chính có đơn: {co1}/{len(p["chinh"])}')
+    t = kh.get('team')
+    if t:
+        cot = ['STT', 'NV', 'CT T12', 'DS lúc chốt', '% lúc chốt', 'Mục tiêu', 'Cần chốt', 'KH chốt chính', 'DS kế hoạch', 'KH Backup', 'DS Backup']
+        h = ('<table><tr>' + ''.join(f'<th rowspan=2>{x}</th>' for x in cot) + f'<th class="d" colspan=5>THỰC HIỆN {ten} ({tg})</th></tr><tr>'
+             + ''.join(f'<th class="d">{x}</th>' for x in ('THN KH plan', 'THN cả NV', '% THN/Cần chốt', 'DS MTD', '% MTD/CT')) + '</tr>')
+        S = [0, 0, 0, 0, 0]
+        for i, r in enumerate(t['rows']):
+            n = _hoa(r['nv'])
+            tn, ct, mtd, sp = tom.get(n, (0, 0, 0, 0))
+            can = (_so(r['can']) or 0) * 1e6
+            S = [S[0] + sp, S[1] + tn, S[2] + can, S[3] + mtd, S[4] + ct]
+            b, cc = _mau_p(_p1(mtd, ct))
+            pc = round(tn / can * 100) if can else 0
+            h += (f'<tr class="{"e" if i % 2 else ""}">' + td(r['stt']) + td(r['nv'], 'n') + td(r['ct'], 'r') + td(r['ds'], 'r') + td(r['pct'])
+                  + td(r['mt'], 'b') + td(r['can'], 'r c') + td(r['kh_chinh']) + td(r['ds_kh'], 'r') + td(r['kh_bk']) + td(r['ds_bk'], 'r')
+                  + td(_tr1(sp), 'r b') + td(_tr1(tn), 'r b') + td(f'{pc}%', 'g' if pc >= 100 else 'o' if pc > 0 else 'z')
+                  + td(_tr1(mtd), 'r b') + td(vp(_p1(mtd, ct)), 'p', f'background:{b};color:{cc}') + '</tr>')
+        g = t.get('tong', {})
+        h += ('<tr class="t">' + td('', '') + td('TỔNG TEAM', 'l') + td(g.get('ct', ''), 'r') + td(g.get('ds', ''), 'r') + td(g.get('pct', '')) + td(g.get('mt', ''))
+              + td(g.get('can', ''), 'r') + td(g.get('kh_chinh', '')) + td(g.get('ds_kh', ''), 'r') + td(g.get('kh_bk', '')) + td(g.get('ds_bk', ''), 'r')
+              + td(_tr1(S[0]), 'r') + td(_tr1(S[1]), 'r') + td(f'{round(S[1] / S[2] * 100) if S[2] else 0}%') + td(_tr1(S[3]), 'r') + td(vp(_p1(S[3], S[4]))) + '</tr></table>')
+        sub = f'Kế hoạch chốt theo data {kh["sync"]} · THN = Thành tiền trước CK đơn tạo {ten} (bỏ hủy) · DS MTD & % MTD/CT theo TURNOVER · Data lúc {c.sync}'
+        out.append(page(c, f'THN KẾ HOẠCH CHỐT SELL OUT {ten} — TEAM', sub, f'<style>{PLAN_CSS}{THN_CSS}</style>' + h,
+                        'Cột CT T12 → DS Backup là số lúc chốt kế hoạch · THN KH plan = THN các KH trong danh sách chốt chính + backup · THN cả NV = mọi đơn của NV ngày chốt · ĐVT: triệu đ'))
+        c.trang.append(f'THN Kế hoạch chốt Sell Out {ten} - Team\n• THN: {_tr1(S[1])}/{_tr1(S[2])} tr ({round(S[1] / S[2] * 100) if S[2] else 0}%)\n• MTD team: {vp(_p1(S[3], S[4]))}')
+    return out
+
+
+MAKE = {'TO': turnover, 'ASO': aso, 'COMBO': combo, 'HV': hoi_vien, 'CAP': cap_tran, 'PLAN': plan_hv, 'THN': thn_chot}
