@@ -1158,7 +1158,9 @@ def main():
         for u in ups if isinstance(ups, list) else [ups]:
             m = u.get('message') or {}
             if not m or m.get('message_id') in seen:
+                log('bỏ update', u.get('event_name') if isinstance(u, dict) else type(u).__name__, 'trùng' if m else 'không có message')
                 continue
+            log('nhận tin', (m.get('chat') or {}).get('chat_type'), f"{len(m.get('text') or '')} ký tự", f"trễ {time.time() - (m.get('date') or 0) / 1000:.0f}s")
             seen = (seen + [m.get('message_id')])[-200:]
             try:
                 on_message(z, data, m)
