@@ -324,7 +324,7 @@ class Luot:
     def __init__(self, bot, z, data, chat, hoi, tep=()):
         self.bot, self.z, self.data, self.chat, self.hoi, self.tep = bot, z, data, chat, hoi, list(tep)
         mail.CHO_ANH.pop(chat, None)  # ảnh mail chờ của lượt trước (lượt đó lỗi) thì bỏ
-        mail.CHO_CV.pop(chat, None)
+        mail.CHO_HOI.pop(chat, None)
         self.code, self.gui_tep, self.tmp = [], [], tempfile.mkdtemp(prefix='kpimay')
         self.het = False
         self.kq, self.anh, self.nguon, self.the, self.nguoc, self.chu = {}, [], [], {}, {}, {}
@@ -790,7 +790,7 @@ class Luot:
     # --- gửi ---
     def gui(self, loi_ra):
         self._gui(loi_ra)
-        if mail.CHO_ANH.get(self.chat) or mail.CHO_CV.get(self.chat):  # mail chưa đọc → mỗi mail 1 ảnh; công văn → mỗi trang 1 ảnh
+        if mail.CHO_ANH.get(self.chat) or mail.CHO_HOI.get(self.chat):  # mail chưa đọc → mỗi mail 1 ảnh; công văn → mỗi trang 1 ảnh
             if getattr(self, 'xong', None):
                 self.xong.set()
             try:

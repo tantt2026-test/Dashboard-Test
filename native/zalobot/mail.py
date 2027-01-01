@@ -415,7 +415,8 @@ def _nhan(z, m):
 MA = {}  # M1 → Id thư Outlook (mã ngắn cho AI gọi lại)
 CHO_ANH = {}  # chat → [Id thư] chờ chụp gửi sau câu trả lời của AI (Tân chốt 01/01/2027: mỗi mail chưa đọc gửi kèm ảnh chi tiết)
 MAX_ANH = 20
-CHO_CV = {}   # chat → [(file PDF, chú thích)] công văn chờ chụp từng trang gửi sau câu trả lời (Tân chốt 01/01/2027)
+CHO_HOI = {}  # chat → {'ds': [{'p','ten','trang'}], 'nhom', 'luc'} công văn chờ Anh chọn (sau câu trả lời AI mới hỏi)
+CHON = {}     # chat → danh sách đã hỏi, chờ Anh nhắn 'tất cả' / '1, 3' / 'bỏ'
 TEPMA = {}    # F1 → {'p': file PDF đã tải, 'ten': tên file, 'so': số CV, 'vv': dòng V/v, 'trang': số trang}
 MAX_TRANG_CV = 200  # 1 mail CV tháng ~27 file / ~160 trang
 SEL = '$select=Id,Subject,From,ReceivedDateTime,IsRead,HasAttachments,BodyPreview,Importance'
@@ -433,11 +434,12 @@ TOOLS = [
      'inputSchema': {'type': 'object', 'properties': {'ma': {'type': 'array', 'items': {'type': 'string'}}}, 'required': ['ma'], 'additionalProperties': False}},
     {'name': 'mail_tep', 'description': 'Liệt kê file PDF công văn đính kèm của 1 mail (mã M…): mã F1, F2…, tên file, số CV, dòng "V/v" (nội dung CV), số trang. Dùng trước mail_chup_cv.',
      'inputSchema': {'type': 'object', 'properties': {'ma': {'type': 'string'}}, 'required': ['ma'], 'additionalProperties': False}},
-    {'name': 'mail_chup_cv', 'description': 'Chụp công văn PDF đính kèm mail: MỖI TRANG 1 ẢNH, gửi ngay sau câu trả lời. LUÔN dùng khi Anh bảo gửi / chụp / xem công văn, CVKM, CV trưng bày… trong mail '
+    {'name': 'mail_chup_cv', 'description': 'Chuẩn bị chụp công văn PDF đính kèm mail (MỖI TRANG 1 ẢNH). Sau câu trả lời hệ thống hỏi Anh chọn gửi toàn bộ hay CV nào rồi mới gửi. LUÔN dùng khi Anh bảo gửi / chụp / xem công văn, CVKM, CV trưng bày… trong mail '
      '(KHÔNG tự dựng bảng tóm tắt bằng chay_python cho loại câu này). ten = chú thích ảnh theo NỘI DUNG CV, ngắn gọn, tiếng Việt có dấu: CV khuyến mại bắt đầu bằng "CVKM" (vd "CVKM Combo", '
      '"CVKM Mã Z SMVL"), loại khác bắt đầu bằng "CV" (vd "CV Trưng bày Kệ sắt Meat", "CV Thưởng ĐDKD Bia", "CV Sampling Vivant", "CV Cuộc thi ảnh Cà phê"). Bỏ trống tep = mọi file PDF của mail.',
      'inputSchema': {'type': 'object', 'properties': {'tep': {'type': 'array', 'items': {'type': 'object', 'properties': {'f': {'type': 'string', 'description': 'mã F… từ mail_tep'}, 'ten': {'type': 'string'}},
-                                                                                             'required': ['f', 'ten'], 'additionalProperties': False}}, 'ma': {'type': 'string', 'description': 'mã M… (khi lấy mọi file)'}},
+                                                                                             'required': ['f', 'ten'], 'additionalProperties': False}}, 'ma': {'type': 'string', 'description': 'mã M… (khi lấy mọi file)'},
+                                    'nhom': {'type': 'boolean', 'description': 'true khi Anh bảo gửi vào nhóm Công Văn (mặc định gửi riêng cho Anh)'}},
                      'additionalProperties': False}},
     {'name': 'mail_dua_duyet', 'description': 'Đưa 1 mail (mã M…) vào danh sách chờ duyệt gửi nhóm Công Văn: em tóm tắt + nhắn Anh "📩 Mail #N". KHÔNG tự gửi nhóm; '
      'Anh phải tự nhắn "duyệt N". Chỉ dùng khi Anh bảo gửi / chuyển mail đó vào nhóm Công Văn.',
@@ -449,7 +451,7 @@ MAIL OUTLOOK CỦA ANH (chỉ trong chat riêng này; công cụ mail_tim, mail_
 - Anh hỏi về mail / email / thư / công văn qua mail → gọi mail_tim (chưa đọc, từ khoá, số ngày hợp với câu hỏi), cần chi tiết thì mail_doc. Không đoán, không bịa nội dung thư.
 - Mỗi mail CHƯA ĐỌC trong kết quả mail_tim sẽ tự được chụp ảnh chi tiết gửi ngay sau câu trả lời (không cần gọi gui_anh); cuối câu trả lời ghi 1 dòng "Em gửi kèm ảnh N mail chưa đọc bên dưới ạ."
 - Trả lời ngắn, KHÔNG theo khuôn Bottom 3: dòng 1 nêu số thư; rồi mỗi thư 1 dòng "• HH:MM dd/mm – Người gửi – Tiêu đề: ý chính". Thư quan trọng (CTKM, giá, khoá sổ, lương thưởng, hạn chót) đưa lên đầu. Không cần ảnh.
-- Anh bảo gửi / chụp / xem CÔNG VĂN (CVKM, CV trưng bày, thưởng, sampling…) trong mail → mail_tim tìm mail, mail_tep lấy danh sách file, rồi mail_chup_cv với ten cho TỪNG file theo nội dung "V/v" (CVKM … / CV …). Ảnh từng trang tự gửi sau câu trả lời; câu trả lời chỉ 1–3 dòng: mail nào, bao nhiêu CV / trang, "Em gửi ảnh từng trang bên dưới ạ." KHÔNG dựng bảng tóm tắt, không gửi ảnh khác.
+- Anh bảo gửi / chụp / xem CÔNG VĂN (CVKM, CV trưng bày, thưởng, sampling…) trong mail → mail_tim tìm mail, mail_tep lấy danh sách file, rồi mail_chup_cv với ten cho TỪNG file theo nội dung "V/v" (CVKM … / CV …; Anh bảo gửi nhóm Công Văn thì nhom=true). KHÔNG tự gửi ảnh: hệ thống sẽ gửi danh sách đánh số và hỏi Anh chọn toàn bộ hay CV nào (Anh chốt 01/01/2027). Câu trả lời chỉ 1 dòng, vd "Dạ mail chị Tuyết 19:38 31/12 có 4 CVKM, Anh chọn giúp em bên dưới ạ." KHÔNG liệt kê lại, không dựng bảng tóm tắt, không gửi ảnh khác.
 - Anh bảo gửi mail nào vào nhóm Công Văn → mail_dua_duyet, rồi nhắc Anh nhắn "duyệt N". Em không tự gửi nhóm."""
 
 
@@ -536,7 +538,7 @@ def _cat_trang(png, cao=3600):
 def gui_anh_cho(z, chat):
     """Sau câu trả lời của AI: chụp + gửi từng mail đang chờ (mỗi mail 1 ảnh)."""
     ids = CHO_ANH.pop(chat, [])[:MAX_ANH]
-    if CHO_CV.get(chat):
+    if CHO_HOI.get(chat):
         ids = []  # Anh xin công văn → chỉ gửi ảnh từng trang CV, không gửi thêm ảnh thân mail
     out = os.path.join(DIR, 'chup')
     shutil.rmtree(out, ignore_errors=True)
@@ -549,13 +551,93 @@ def gui_anh_cho(z, chat):
         except Exception as e:  # noqa: BLE001
             _log('mail: chụp lỗi', type(e).__name__, str(e)[:120])
     shutil.rmtree(out, ignore_errors=True)
-    cv = CHO_CV.pop(chat, [])
-    if cv:
-        gui_trang_cv(z, chat, cv)
-    return len(ids) + len(cv)
+    h = CHO_HOI.pop(chat, None)
+    if h and h['ds']:
+        hoi_chon(z, chat, h['ds'], h['nhom'])
+    return len(ids)
 
 
-def gui_trang_cv(z, chat, cv):
+def ten_cv(p, ten_f):
+    """Tên CV tự đặt theo nội dung (khi không có AI đặt): 'CVKM Đơn Hàng Combo', 'CV Cuộc Thi Ảnh Ngành Hàng Mì', 'CV Thưởng ĐDKD (BIA)'…"""
+    so, vv = _vv(p)
+    km = re.search(r'khuy[eế]n m[aạ]i|ctkm', vv + ' ' + ten_f, re.I)
+    duoi = re.sub(r'\.pdf$', '', ten_f, flags=re.I)
+    duoi = re.split(r'_\d{4}-\d{4}_', duoi)[-1].replace('_', ' ').strip()  # phần sau mốc ngày 0101-3101: "CTKM COMBO", "DDKD BIA"
+    t = re.sub(r'(?i)^ch[uư][oơ]ng tr[iì]nh\s*', '', vv)
+    t = re.sub(r'(?i)[\s_–-]*(th[aá]ng|qu[yý])\s*\d{1,2}[./]\d{4}.*$', '', t)
+    t = re.sub(r'\s*[–_]\s*', ' ', re.sub(r'["“”]', '', t)).strip(' -')
+    if km:
+        t = re.sub(r'(?i)^khuy[eế]n m[aạ]i\s*', '', t).strip()
+    if t and sum(ch.isupper() for ch in t) > 0.6 * sum(ch.isalpha() for ch in t):
+        t = t.title()
+    t = re.sub(r'(?i)đại diện kinh doanh', 'ĐDKD', t)
+    if not t or re.search(r'(?i)ĐDKD$|khách hàng thường xuyên$', t):
+        d2 = re.sub(r'(?i)^(CTKM|DDKD)\s*', '', duoi) or (re.search(r'_(MBD|MSC|MCN)_', ten_f) or [None, ''])[1]
+        t = f'{t} ({d2})'.strip() if t and d2 else (t or d2)
+    return (('CVKM ' if km else 'CV ') + t).strip()[:100]
+
+
+def hoi_chon(z, chat, ds, nhom=False, x=None):
+    """Hỏi Anh gửi toàn bộ hay CV nào trước khi gửi ảnh (Tân chốt 01/01/2027: không tự gửi hết)."""
+    CHON[chat] = {'ds': ds, 'nhom': nhom, 'luc': time.time(), 'x': x}
+    z.text(chat, f"📎 {len(ds)} công văn ({sum(d['trang'] for d in ds)} trang)" + (' sẽ gửi vào NHÓM CÔNG VĂN' if nhom else '') + ':\n'
+           + '\n'.join(f"{k + 1}. {d['ten']} ({d['trang']} tr)" for k, d in enumerate(ds))
+           + '\n\n👉 Anh muốn gửi toàn bộ hay CV nào? Nhắn "tất cả", hoặc số CV (vd "1, 3" hay "2-4"); "bỏ" để thôi.'
+           + ('' if nhom else ' Thêm chữ "nhóm" (vd "tất cả nhóm") để gửi vào nhóm Công Văn.'))
+
+
+_CHU_CHON = {'gui', 'cv', 'so', 'va', 'voi', 'nha', 'nhe', 'anh', 'em', 'di', 'cho', 'toi', 'minh', 'thoi', 'cong', 'van', 'trang', 'vao', 'nhom', 'group', 'den', 'giup', 'la', 'ok', 'duoc', 'roi', 'ca', 'gui'}
+
+
+def chon(z, chat, text):
+    """Anh trả lời câu hỏi chọn CV → gửi đúng CV đã chọn. → True nếu tin này là câu chọn."""
+    c = CHON.get(chat)
+    if not c or time.time() - c['luc'] > 3600:
+        return False
+    q = query.norm(re.sub(r'\s*[-–]\s*', ' den ', text))
+    if q in ('bo', 'thoi', 'huy', 'khong', 'bo qua', 'khong gui', 'thoi khoi', 'khoi', 'dung'):
+        CHON.pop(chat, None)
+        z.text(chat, 'Dạ em không gửi nữa ạ.')
+        return True
+    tu = q.split()
+    nhom = c['nhom'] or 'nhom' in tu or 'group' in tu
+    n = len(c['ds'])
+    if re.search(r'(?<![a-z])(tat ca|het|toan bo|all|ca bo|full)(?![a-z])', q) and all(w in _CHU_CHON | {'tat', 'het', 'toan', 'bo', 'all', 'full'} for w in tu):
+        idx = list(range(n))
+    elif any(w.isdigit() for w in tu) and all(w.isdigit() or w in _CHU_CHON for w in tu):
+        idx = []
+        for k, w in enumerate(tu):
+            if w.isdigit():
+                if k >= 2 and tu[k - 1] == 'den' and tu[k - 2].isdigit():
+                    idx += range(int(tu[k - 2]), int(w) + 1)
+                else:
+                    idx.append(int(w))
+        idx = [i - 1 for i in dict.fromkeys(idx)]
+        if any(i < 0 or i >= n for i in idx):
+            z.text(chat, f'Dạ chỉ có CV số 1 đến {n} thôi Anh, Anh nhắn lại giúp em nha.')
+            return True
+    else:
+        return False
+    nc = cfg().get('nhom')
+    if nhom and not nc:
+        z.text(chat, 'Dạ em chưa biết nhóm Công Văn. Anh thêm bot vào nhóm, tag bot nhắn "đặt nhóm công văn" rồi nhắn lại lựa chọn giúp em nha.')
+        return True
+    CHON.pop(chat, None)
+    ds = [c['ds'][i] for i in idx]
+    z.text(chat, f"Dạ em gửi {len(ds)} CV ({sum(d['trang'] for d in ds)} trang)" + (' vào nhóm Công Văn' if nhom else '') + '…')
+    gui_trang_cv(z, nc if nhom else chat, [(d['p'], d['ten']) for d in ds], bao=chat)
+    if nhom:
+        if c.get('x'):
+            x = (cfg().get('ds') or {}).get(str(c['x']))
+            if x:
+                x.update(trang_thai='da', luc_gui=dt.datetime.now().strftime('%H:%M %d/%m'))
+                _luu_thu(x)
+        _log(f'mail: đã gửi {len(ds)} CV vào nhóm Công Văn')
+        z.text(chat, f'✅ Đã gửi {len(ds)} CV vào nhóm Công Văn.')
+    return True
+
+
+def gui_trang_cv(z, chat, cv, bao=None):
     """Mỗi trang công văn 1 ảnh, chú thích = tên CV theo nội dung (vd "CVKM Combo", "CV Trưng bày Kệ sắt Meat")."""
     import render
     out = os.path.join(DIR, 'cv_anh')
@@ -564,7 +646,7 @@ def gui_trang_cv(z, chat, cv):
     da = 0
     for k, (p, ten) in enumerate(cv):
         if da >= MAX_TRANG_CV:
-            z.text(chat, f'Dạ còn {len(cv) - k} công văn nữa em chưa chụp (quá {MAX_TRANG_CV} trang một lượt). Anh nhắn em gửi tiếp nha.')
+            z.text(bao or chat, f'Dạ còn {len(cv) - k} công văn nữa em chưa chụp (quá {MAX_TRANG_CV} trang một lượt). Anh nhắn em gửi tiếp nha.')
             break
         goc = os.path.join(out, f'{k:02d}')
         subprocess.run(['pdftoppm', '-png', '-r', '170', '-l', str(MAX_TRANG), p, goc], capture_output=True, timeout=300)
@@ -660,15 +742,16 @@ def ai(ten, a, z, chat):
         if not ds and a.get('ma'):
             ai('mail_tep', {'ma': a['ma']}, z, chat)
             ds = [{'f': k, 'ten': 'CV ' + (v['vv'] or v['ten'][:-4])[:90]} for k, v in TEPMA.items()]
-        cho = CHO_CV.setdefault(chat, [])
+        chon = []
         for x in ds:
             v = TEPMA.get(str(x.get('f') or '').upper())
             if not v:
                 raise ValueError(f"không có file {x.get('f')}; gọi mail_tep trước")
-            if all(v['p'] != c[0] for c in cho):
-                cho.append((v['p'], str(x.get('ten') or v['ten'])[:120]))
-        tong = sum(TEPMA[k]['trang'] or 1 for k in TEPMA if any(TEPMA[k]['p'] == c[0] for c in cho))
-        return f'Đã ghi nhận {len(cho)} công văn (~{tong} trang), ảnh từng trang sẽ tự gửi ngay sau câu trả lời. Viết câu trả lời ngắn.'
+            if all(v['p'] != c['p'] for c in chon):
+                chon.append({'p': v['p'], 'ten': str(x.get('ten') or ten_cv(v['p'], v['ten']))[:120], 'trang': v['trang'] or 1})
+        CHO_HOI[chat] = {'ds': chon, 'nhom': bool(a.get('nhom')), 'luc': time.time()}
+        return (f'Đã ghi nhận {len(chon)} công văn ({sum(c["trang"] for c in chon)} trang). CHƯA gửi ảnh: ngay sau câu trả lời, hệ thống tự gửi danh sách đánh số và hỏi Anh muốn gửi toàn bộ hay CV nào. '
+                'Câu trả lời chỉ 1 dòng (mail nào, bao nhiêu CV), KHÔNG liệt kê lại danh sách.')
     if ten == 'mail_dua_duyet':
         i = _id(a)
         m = _api(f'/me/messages/{i}?$select=Id,Subject,From,ReceivedDateTime,HasAttachments,Body')
@@ -776,6 +859,8 @@ def lenh(z, chat, text):
     """Lệnh mail trong chat riêng → True nếu đã xử lý."""
     if chat.startswith('zgr-'):
         return False
+    if chon(z, chat, text):
+        return True
     q, goc = query.norm(text), text.strip()
     c = cfg()
     if q in ('dang nhap mail', 'login mail', 'dang nhap outlook', 'ket noi mail', 'dang nhap lai mail'):
@@ -822,6 +907,10 @@ def lenh(z, chat, text):
         z.text(chat, f"Thư #{x['n']} đã gửi nhóm lúc {x.get('luc_gui', '')} rồi ạ. Nhắn \"duyệt {x['n']} lại\" nếu muốn gửi lần nữa.")
         if not q.endswith('lai'):
             return True
+    pdf = [t for t in x['tep'] if (t.get('p') or '').lower().endswith('.pdf') and os.path.exists(t['p'])]
+    if len(pdf) > 1:  # nhiều công văn → hỏi Anh gửi toàn bộ hay CV nào (Tân chốt 01/01/2027)
+        hoi_chon(z, chat, [{'p': t['p'], 'ten': ten_cv(t['p'], t['ten']), 'trang': t.get('trang') or so_trang(t['p']) or 1} for t in pdf], True, x['n'])
+        return True
     z.text(chat, f"Dạ em đang gửi thư #{x['n']} vào nhóm Công Văn…")
     a, k = gui_cv(z, chat, x, c['nhom'])
     x.update(trang_thai='da', luc_gui=dt.datetime.now().strftime('%H:%M %d/%m'))
