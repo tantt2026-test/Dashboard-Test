@@ -26,6 +26,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import hvnhan
 import loc
 import luong
+import mail
 import mau
 import may
 import nghe
@@ -157,6 +158,7 @@ TOOLS = [
     {'name': 'hen_lich', 'description': 'Hẹn giờ để em tự làm một việc rồi gửi vào Zalo. viec: câu lệnh đầy đủ như Anh nhắn (em sẽ đọc lại câu này lúc tới giờ, nên nêu rõ báo cáo, phạm vi, ngày dạng "hôm nay" / "hôm qua").',
      'inputSchema': {'type': 'object', 'properties': {'gio': {'type': 'array', 'items': {'type': 'string'}, 'description': 'vd ["07:30"]'}, 'thu': {'type': 'array', 'items': {'type': 'integer'}, 'description': '2..7 và 8 = Chủ nhật; bỏ trống = mỗi ngày'},
       'ngay': {'type': 'string', 'description': 'chỉ làm 1 lần vào ngày này, dạng yyyy-mm-dd'}, 'viec': {'type': 'string'}, 'rieng': {'type': 'boolean', 'description': 'true chỉ khi Anh bảo gửi riêng cho Anh; mặc định gửi vào nhóm'}}, 'required': ['gio', 'viec'], 'additionalProperties': False}},
+    *mail.TOOLS,
     {'name': 'xoa', 'description': 'Xoá khi Anh bảo: một điều đã nhớ (loai "nho", so), một mẫu (loai "mau", ten) hoặc một lịch (loai "lich", so = số lịch). Xoá lịch chuẩn 07:30 / 13:45 / 18:00 thì phải hỏi lại Anh trước.',
      'inputSchema': {'type': 'object', 'properties': {'loai': {'type': 'string', 'enum': ['nho', 'mau', 'lich']}, 'so': {'type': 'integer'}, 'ten': {'type': 'string'}}, 'required': ['loai'], 'additionalProperties': False}},
 ]
@@ -774,6 +776,10 @@ class Luot:
                 return self.hen_lich(a)
             if ten == 'xoa':
                 return self.xoa(a.get('loai'), a.get('so'), a.get('ten'))
+            if ten.startswith('mail_'):
+                ra = mail.ai(ten, a, self.z, self.chat)
+                self.nguon.append(ra)
+                return ra
             raise ValueError('không có công cụ này')
 
     def che_code(self, c):
@@ -971,7 +977,7 @@ def _he(l):
     return (LUAT + '\n\nBÁO CÁO CÓ SẴN\n' + '\n'.join('• ' + r['name'] for r in p['reports'] if r['group'] in ('kpi', 'sup'))
             + '\n\nNHÂN VIÊN TRONG TEAM\n' + ', '.join(p['nv'])
             + '\n\nNHÃN / NHÓM SẢN PHẨM HAY GỌI\n' + ', '.join(sorted(l.data.tim().ten_sp(p))[:260])
-            + f"\n\nDÙNG CHO loc_data\nTháng: {', '.join(d['thang'])} (cuối cùng là tháng này, số tới {d['asof']})\nNhãn: {', '.join(d['nhan'])}\nNgành: {', '.join(d['nganh'])}" + _hv(l) + _rieng(l))
+            + f"\n\nDÙNG CHO loc_data\nTháng: {', '.join(d['thang'])} (cuối cùng là tháng này, số tới {d['asof']})\nNhãn: {', '.join(d['nhan'])}\nNgành: {', '.join(d['nganh'])}" + _hv(l) + _rieng(l) + (mail.HUONG_DAN_AI if mail.co_the(l.chat) else ''))
 
 
 def _rieng(l):

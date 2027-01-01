@@ -5,6 +5,12 @@ Tân chốt 01/01/2027. Không gửi gì vào nhóm khi Anh chưa duyệt. Mọi
   owa_state.json   phiên Outlook Web (cookie) Anh đăng nhập trên Mac rồi chép sang — chmod 600, không bao giờ in ra
   mail_token.json  khoá truy cập Outlook lấy từ Outlook Web (~24h)
   mail/<N>/        file đính kèm + nội dung thư đã tải
+KHI BỊ OUT (cách làm đã chốt 01/01/2027):
+  1. Microsoft chỉ hỏi "Chọn tài khoản" / "Duy trì đăng nhập?" → bot TỰ BẤM (_tu_dang_nhap), Anh không phải làm gì.
+  2. Microsoft hỏi mật khẩu / xác thực 2 bước → bot nhắn riêng Anh. Anh cắm F-51C vào Mac, nhờ Claude chạy
+     ~/.kpi_work/owa_pw/bin/python ~/.kpi_work/tools/owa_login.py  → Chrome mở Outlook, Anh tự đăng nhập + bấm "Duy trì đăng nhập",
+     script chép phiên mới sang máy bot (owa_state.json). Bot không bao giờ lưu / gõ mật khẩu.
+Hỏi tự do trong chat riêng ("có mail mới chưa đọc không?") → não AI dùng công cụ mail_tim / mail_doc / mail_dua_duyet (TOOLS dưới đây).
 Lệnh (chat riêng): mail · đăng nhập mail · xem N · duyệt N · bỏ N · tắt mail · bật mail
 Lệnh (trong nhóm Công Văn, tag bot): đặt nhóm công văn
 """
@@ -119,10 +125,16 @@ def mo_owa():
                     tok.setdefault('t', a[7:])
             pg.on('request', bat)
             pg.goto('https://outlook.office.com/mail/', timeout=120000)
-            het = time.time() + 90
-            while 't' not in tok and time.time() < het and 'login' not in pg.url:
+            het, tu_bam = time.time() + 120, False
+            while 't' not in tok and time.time() < het:
+                if 'login.' in pg.url:
+                    tu_bam = True
+                    if not _tu_dang_nhap(pg):
+                        break
                 pg.wait_for_timeout(1000)
             url = pg.url
+            if tu_bam and tok:
+                _log('mail: Microsoft hỏi lại, em tự bấm chọn tài khoản / duy trì đăng nhập xong')
             if tok:
                 pg.wait_for_timeout(3000)
                 _save(STATE, ctx.storage_state())
@@ -133,6 +145,28 @@ def mo_owa():
     _save(TOK, {'access': tok['t'], 'exp': _het_han(tok['t']) - 1800, 'luc': time.time()})
     _log('mail: đã mở Outlook Web, lấy khoá mới')
     return tok['t']
+
+
+def _tu_dang_nhap(pg):
+    """Microsoft hỏi lại như lúc Onetech: màn 'Chọn tài khoản' / 'Duy trì đăng nhập?' → tự bấm (không cần mật khẩu).
+    Màn hỏi MẬT KHẨU hoặc XÁC THỰC 2 bước → False (dừng, nhắn Anh đăng nhập lại; bot không bao giờ gõ mật khẩu)."""
+    for _ in range(15):
+        if 'login.' not in pg.url:
+            return True
+        pg.wait_for_timeout(2500)
+        with contextlib.suppress(Exception):
+            if pg.locator('input[type=password]:visible, #idTxtBx_SAOTCC_OTC:visible, #idDiv_SAOTCAS_Title:visible, #idDiv_SAOTCC_Title:visible').count():
+                return False
+            the = pg.locator('#tilesHolder [data-test-id]:visible, #tilesHolder .table[role=button]:visible, [data-test-id$=".com"]:visible')
+            if the.count():
+                the.first.click()
+                continue
+            if pg.locator('#KmsiDescription, #KmsiCheckboxField, #idBtn_Back').count() and pg.locator('#idSIButton9:visible').count():
+                with contextlib.suppress(Exception):
+                    pg.locator('#KmsiCheckboxField').check(timeout=2000)
+                pg.locator('#idSIButton9').click()
+                continue
+    return 'login.' not in pg.url
 
 
 def _access(moi=False):
@@ -348,26 +382,134 @@ def xem_hop_thu(z):
     if len(moi) < len([m for m in ds if m['id'] not in da]):  # thư lịch họp (huỷ / chấp nhận…) bỏ qua, chỉ đánh dấu đã xem
         _sua(da_xem=((cfg().get('da_xem') or []) + [m['id'] for m in ds if _lich(m)])[-300:])
     for m in moi:
-        with KHOA:
-            c = cfg()
-            n = int(c.get('so', 0)) + 1
-            _sua(so=n)
-        tep = _tai(n, m)
-        noi = chu((m.get('body') or {}).get('content'))
-        tom = tom_tat(m, noi, tep) or ('(Em chưa tóm tắt được bằng AI, đây là đoạn đầu thư)\n' + noi[:600])
-        x = {'n': n, 'id': m['id'], 'gio': _gio(m), 'tu': _tu(m), 'tieu_de': (m.get('subject') or '(không tiêu đề)')[:300],
-             'tep': tep, 'tom': tom[:1400], 'trang_thai': 'cho'}
-        with KHOA:
-            c = cfg()
-            dsx = c.get('ds') or {}
-            dsx[str(n)] = x
-            for k in sorted(dsx, key=int)[:-GIU]:
-                dsx.pop(k)
-                shutil.rmtree(os.path.join(DIR, k), ignore_errors=True)
-            _sua(ds=dsx, moc=m['receivedDateTime'], da_xem=((c.get('da_xem') or []) + [m['id']])[-300:])
-        z.text(cfg()['chat'], tin(x))
-        _log(f'mail: thư mới #{n}')
+        _nhan(z, m)
     return len(moi)
+
+
+def _nhan(z, m):
+    """1 thư → tải file, AI tóm tắt, thêm vào danh sách chờ duyệt, nhắn riêng Anh → số #N."""
+    with KHOA:
+        c = cfg()
+        n = int(c.get('so', 0)) + 1
+        _sua(so=n)
+    tep = _tai(n, m)
+    noi = chu((m.get('body') or {}).get('content'))
+    tom = tom_tat(m, noi, tep) or ('(Em chưa tóm tắt được bằng AI, đây là đoạn đầu thư)\n' + noi[:600])
+    x = {'n': n, 'id': m['id'], 'gio': _gio(m), 'tu': _tu(m), 'tieu_de': (m.get('subject') or '(không tiêu đề)')[:300],
+         'tep': tep, 'tom': tom[:1400], 'trang_thai': 'cho'}
+    with KHOA:
+        c = cfg()
+        dsx = c.get('ds') or {}
+        dsx[str(n)] = x
+        for k in sorted(dsx, key=int)[:-GIU]:
+            dsx.pop(k)
+            shutil.rmtree(os.path.join(DIR, k), ignore_errors=True)
+        moc = max(c.get('moc') or '', m.get('receivedDateTime') or '')
+        _sua(ds=dsx, moc=moc, da_xem=((c.get('da_xem') or []) + [m['id']])[-300:])
+    z.text(cfg()['chat'], tin(x))
+    _log(f'mail: thư mới #{n}')
+    return x
+
+
+# ---------- công cụ cho não AI (chỉ chat riêng của Anh) ----------
+MA = {}  # M1 → Id thư Outlook (mã ngắn cho AI gọi lại)
+SEL = '$select=Id,Subject,From,ReceivedDateTime,IsRead,HasAttachments,BodyPreview,Importance'
+TOOLS = [
+    {'name': 'mail_tim', 'description': 'Tìm / liệt kê mail Outlook công ty của Anh (chỉ đọc). Dùng khi Anh hỏi về mail, email, thư, công văn gửi qua mail, "có mail mới không", '
+     '"mail nào chưa đọc", "ai gửi mail về ...", "tìm mail giá / CTKM / khoá sổ ...". Trả về danh sách có mã M1, M2… để đọc kỹ bằng mail_doc.',
+     'inputSchema': {'type': 'object', 'properties': {
+         'chua_doc': {'type': 'boolean', 'description': 'true = chỉ thư CHƯA ĐỌC trong Hộp thư đến'},
+         'tu_khoa': {'type': 'string', 'description': 'từ khoá tìm trong tiêu đề / nội dung / người gửi (vd "CTKM", "giá NET", "Tuyết"); bỏ trống = không lọc'},
+         'so_ngay': {'type': 'integer', 'description': 'chỉ thư trong N ngày gần đây (mặc định 7; "hôm nay" = 1)'},
+         'so_luong': {'type': 'integer', 'description': 'tối đa bao nhiêu thư (mặc định 10, tối đa 25)'}}, 'additionalProperties': False}},
+    {'name': 'mail_doc', 'description': 'Đọc đầy đủ 1 mail theo mã (M1…) từ mail_tim: người gửi, người nhận, nội dung, danh sách file đính kèm và chữ trong file PDF đính kèm.',
+     'inputSchema': {'type': 'object', 'properties': {'ma': {'type': 'string'}}, 'required': ['ma'], 'additionalProperties': False}},
+    {'name': 'mail_dua_duyet', 'description': 'Đưa 1 mail (mã M…) vào danh sách chờ duyệt gửi nhóm Công Văn: em tóm tắt + nhắn Anh "📩 Mail #N". KHÔNG tự gửi nhóm; '
+     'Anh phải tự nhắn "duyệt N". Chỉ dùng khi Anh bảo gửi / chuyển mail đó vào nhóm Công Văn.',
+     'inputSchema': {'type': 'object', 'properties': {'ma': {'type': 'string'}}, 'required': ['ma'], 'additionalProperties': False}},
+]
+HUONG_DAN_AI = """
+
+MAIL OUTLOOK CỦA ANH (chỉ trong chat riêng này; công cụ mail_tim, mail_doc, mail_dua_duyet)
+- Anh hỏi về mail / email / thư / công văn qua mail → gọi mail_tim (chưa đọc, từ khoá, số ngày hợp với câu hỏi), cần chi tiết thì mail_doc. Không đoán, không bịa nội dung thư.
+- Trả lời ngắn, KHÔNG theo khuôn Bottom 3: dòng 1 nêu số thư; rồi mỗi thư 1 dòng "• HH:MM dd/mm – Người gửi – Tiêu đề: ý chính". Thư quan trọng (CTKM, giá, khoá sổ, lương thưởng, hạn chót) đưa lên đầu. Không cần ảnh.
+- Anh bảo gửi mail nào vào nhóm Công Văn → mail_dua_duyet, rồi nhắc Anh nhắn "duyệt N". Em không tự gửi nhóm."""
+
+
+def co_the(chat):
+    c = cfg()
+    return bool(chat and chat == c.get('chat') and os.path.exists(STATE))
+
+
+def _ma(i):
+    for k, v in MA.items():
+        if v == i:
+            return k
+    k = f'M{len(MA) + 1}'
+    MA[k] = i
+    return k
+
+
+def _id(a):
+    k = str(a.get('ma') or '').strip().upper().lstrip('#')
+    if k not in MA:
+        raise ValueError(f'không có mã {k}; gọi mail_tim trước. Mã đang có: {", ".join(MA) or "chưa có"}')
+    return MA[k]
+
+
+def _pdf_chu(p, n=5000):
+    with contextlib.suppress(Exception):
+        r = subprocess.run(['pdftotext', '-layout', '-l', '6', p, '-'], capture_output=True, text=True, timeout=60)
+        return re.sub(r'[ \t]{3,}', '  ', r.stdout)[:n]
+    return ''
+
+
+def ai(ten, a, z, chat):
+    """Công cụ mail cho não AI → chữ kết quả."""
+    if not co_the(chat):
+        raise ValueError('mail chỉ dùng trong chat riêng của Anh Tân, và bot phải đang có phiên Outlook Web')
+    if ten == 'mail_tim':
+        n = max(1, min(int(a.get('so_luong') or 10), 25))
+        ngay = max(1, min(int(a.get('so_ngay') or 7), 60))
+        tu = (dt.datetime.now().astimezone().replace(hour=0, minute=0, second=0, microsecond=0) - dt.timedelta(days=ngay - 1)).astimezone(dt.timezone.utc).strftime('%Y-%m-%dT%H:%M:%SZ')
+        kw = re.sub(r'["\\]', ' ', str(a.get('tu_khoa') or '')).strip()
+        if kw:
+            ds = _api('/me/messages?$search=' + urllib.parse.quote(f'"{kw}"') + f'&$top=50&{SEL}').get('value', [])
+            ds = [m for m in ds if (m.get('receivedDateTime') or '') >= tu and (not a.get('chua_doc') or not m.get('isRead'))]
+            ds = sorted(ds, key=lambda m: m.get('receivedDateTime') or '', reverse=True)[:n]
+        else:
+            f = f'ReceivedDateTime ge {tu}' + (' and IsRead eq false' if a.get('chua_doc') else '')
+            ds = _api('/me/mailfolders/inbox/messages?$filter=' + urllib.parse.quote(f) + f'&$orderby=ReceivedDateTime%20desc&$top={n}&{SEL}').get('value', [])
+        hop = _api('/me/mailfolders/inbox?$select=UnreadItemCount,TotalItemCount')
+        dong = [f"{_ma(m['id'])} | {_gio(m)} | {_tu(m)} | {m.get('subject') or '(không tiêu đề)'} | {'CHƯA ĐỌC' if not m.get('isRead') else 'đã đọc'}"
+                + (' | có file đính kèm' if m.get('hasAttachments') else '') + (' | quan trọng' if m.get('importance') == 'High' else '')
+                + f" | {(m.get('bodyPreview') or '').strip()[:220]}" for m in ds]
+        return (f"Hộp thư đến: {hop.get('unreadItemCount', '?')} thư chưa đọc / {hop.get('totalItemCount', '?')} thư. "
+                f"Tìm {'từ khoá "' + kw + '", ' if kw else ''}{'chưa đọc, ' if a.get('chua_doc') else ''}{ngay} ngày gần đây: {len(ds)} thư\n" + ('\n'.join(dong) or '(không có thư nào)'))
+    if ten == 'mail_doc':
+        i = _id(a)
+        m = _api(f'/me/messages/{i}?$select=Id,Subject,From,ToRecipients,CcRecipients,ReceivedDateTime,HasAttachments,Body,IsRead')
+        ng = lambda k: ', '.join((x.get('emailAddress') or {}).get('name') or '' for x in m.get(k) or [])[:400]  # noqa: E731
+        ra = [f"Tiêu đề: {m.get('subject')}\nTừ: {_tu(m)} • {_gio(m)} • {'đã đọc' if m.get('isRead') else 'CHƯA ĐỌC'}\nGửi: {ng('toRecipients')}\nCC: {ng('ccRecipients')}",
+              'NỘI DUNG:\n' + chu((m.get('body') or {}).get('content'))[:7000]]
+        if m.get('hasAttachments'):
+            with tempfile.TemporaryDirectory() as d:
+                for k, at in enumerate(_api(f'/me/messages/{i}/attachments?$select=Id,Name,Size,IsInline').get('value', [])):
+                    if at.get('isInline'):
+                        continue
+                    ra.append(f"FILE ĐÍNH KÈM: {at.get('name')} ({(at.get('size') or 0) // 1024} KB)")
+                    if str(at.get('name', '')).lower().endswith('.pdf') and k < 4 and (at.get('size') or 0) < MAX_TEP:
+                        p = os.path.join(d, f'{k}.pdf')
+                        with open(p, 'wb') as f:
+                            f.write(base64.b64decode(_api(f"/me/messages/{i}/attachments/{at['id']}").get('contentBytes') or ''))
+                        ra.append('CHỮ TRONG PDF:\n' + _pdf_chu(p))
+        return '\n\n'.join(ra)
+    if ten == 'mail_dua_duyet':
+        i = _id(a)
+        m = _api(f'/me/messages/{i}?$select=Id,Subject,From,ReceivedDateTime,HasAttachments,Body')
+        x = next((v for v in (cfg().get('ds') or {}).values() if v.get('id') == i), None) or _nhan(z, m)
+        return f"Thư đã nằm trong danh sách chờ duyệt: #{x['n']} ({x['tieu_de'][:120]}). Anh nhắn \"duyệt {x['n']}\" để gửi nhóm Công Văn."
+    raise ValueError('không có công cụ này')
 
 
 def _chay(z):
