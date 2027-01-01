@@ -916,7 +916,7 @@ def tach_chuong_trinh(p, out, rong=1800, cao_max=5200):
         return im.crop((max(0, int(k[0] * s_) - 4), max(0, int(k[1] * s_) - 2), min(im.width, int(k[2] * s_) + 4), min(im.height, int(k[3] * s_) + 3)))
 
     f_ = None
-    for ff in ('/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf', '/System/Library/Fonts/Supplemental/Arial Bold.ttf', '/Library/Fonts/Arial Bold.ttf'):
+    for ff in ('/usr/share/fonts/opentype/inter/Inter-Bold.otf', '/usr/share/fonts/truetype/liberation/LiberationSans-Bold.ttf', '/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf', '/System/Library/Fonts/Supplemental/Arial Bold.ttf', '/Library/Fonts/Arial Bold.ttf'):
         if os.path.exists(ff):
             f_ = ff
             break
