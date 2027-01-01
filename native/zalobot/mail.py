@@ -536,6 +536,8 @@ def _cat_trang(png, cao=3600):
 def gui_anh_cho(z, chat):
     """Sau câu trả lời của AI: chụp + gửi từng mail đang chờ (mỗi mail 1 ảnh)."""
     ids = CHO_ANH.pop(chat, [])[:MAX_ANH]
+    if CHO_CV.get(chat):
+        ids = []  # Anh xin công văn → chỉ gửi ảnh từng trang CV, không gửi thêm ảnh thân mail
     out = os.path.join(DIR, 'chup')
     shutil.rmtree(out, ignore_errors=True)
     for k, i in enumerate(ids):

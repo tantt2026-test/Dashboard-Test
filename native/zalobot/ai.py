@@ -791,6 +791,8 @@ class Luot:
     def gui(self, loi_ra):
         self._gui(loi_ra)
         if mail.CHO_ANH.get(self.chat) or mail.CHO_CV.get(self.chat):  # mail chưa đọc → mỗi mail 1 ảnh; công văn → mỗi trang 1 ảnh
+            if getattr(self, 'xong', None):
+                self.xong.set()
             try:
                 mail.gui_anh_cho(self.z, self.chat)
             except Exception as e:  # noqa: BLE001
@@ -1045,6 +1047,7 @@ def tra_loi(bot, z, data, chat, hoi, tep=(), lich=False):
     kem = _kem([t for t in tep if t0 - t['luc'] < 1800 or t['loai'] != 'anh'])
     s, url = _may_chu(l)
     xong = threading.Event()
+    l.xong = xong  # gửi ảnh mail / công văn (lâu) thì tắt câu nhắc 'Anh chờ em xíu'
 
     def dang_go():  # Zalo tự tắt 'đang soạn tin' sau vài giây → nhắc lại tới khi có câu trả lời
         nhan = 0
