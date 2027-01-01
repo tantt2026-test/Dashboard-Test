@@ -654,7 +654,7 @@ def gui_trang_cv(z, chat, cv, bao=None):
             z.text(bao or chat, f'Dạ còn {len(cv) - k} công văn nữa em chưa chụp (quá {MAX_TRANG_CV} trang một lượt). Anh nhắn em gửi tiếp nha.')
             break
         goc = os.path.join(out, f'{k:02d}')
-        subprocess.run(['pdftoppm', '-png', '-r', '170', '-l', str(MAX_TRANG), p, goc], capture_output=True, timeout=300)
+        subprocess.run(['pdftoppm', '-png', '-r', '170', '-l', str(min(60, MAX_TRANG_CV - da)), p, goc], capture_output=True, timeout=600)  # CV dài (Visibility 35 tr) vẫn gửi đủ
         ds = sorted(f for f in os.listdir(out) if f.startswith(f'{k:02d}-') and f.endswith('.png'))
         for j, f in enumerate(ds):
             q = os.path.join(out, f)
