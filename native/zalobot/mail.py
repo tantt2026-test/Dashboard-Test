@@ -413,6 +413,8 @@ def _nhan(z, m):
 
 # ---------- công cụ cho não AI (chỉ chat riêng của Anh) ----------
 MA = {}  # M1 → Id thư Outlook (mã ngắn cho AI gọi lại)
+CHO_ANH = {}  # chat → [Id thư] chờ chụp gửi sau câu trả lời của AI (Tân chốt 01/01/2027: mỗi mail chưa đọc gửi kèm ảnh chi tiết)
+MAX_ANH = 20
 SEL = '$select=Id,Subject,From,ReceivedDateTime,IsRead,HasAttachments,BodyPreview,Importance'
 TOOLS = [
     {'name': 'mail_tim', 'description': 'Tìm / liệt kê mail Outlook công ty của Anh (chỉ đọc). Dùng khi Anh hỏi về mail, email, thư, công văn gửi qua mail, "có mail mới không", '
@@ -424,6 +426,8 @@ TOOLS = [
          'so_luong': {'type': 'integer', 'description': 'tối đa bao nhiêu thư (mặc định 10, tối đa 25)'}}, 'additionalProperties': False}},
     {'name': 'mail_doc', 'description': 'Đọc đầy đủ 1 mail theo mã (M1…) từ mail_tim: người gửi, người nhận, nội dung, danh sách file đính kèm và chữ trong file PDF đính kèm.',
      'inputSchema': {'type': 'object', 'properties': {'ma': {'type': 'string'}}, 'required': ['ma'], 'additionalProperties': False}},
+    {'name': 'mail_chup', 'description': 'Chụp ảnh chi tiết các mail (mã M…) gửi kèm sau câu trả lời. Mail CHƯA ĐỌC tìm bằng mail_tim đã tự được chụp, chỉ dùng thêm khi Anh muốn xem ảnh mail đã đọc.',
+     'inputSchema': {'type': 'object', 'properties': {'ma': {'type': 'array', 'items': {'type': 'string'}}}, 'required': ['ma'], 'additionalProperties': False}},
     {'name': 'mail_dua_duyet', 'description': 'Đưa 1 mail (mã M…) vào danh sách chờ duyệt gửi nhóm Công Văn: em tóm tắt + nhắn Anh "📩 Mail #N". KHÔNG tự gửi nhóm; '
      'Anh phải tự nhắn "duyệt N". Chỉ dùng khi Anh bảo gửi / chuyển mail đó vào nhóm Công Văn.',
      'inputSchema': {'type': 'object', 'properties': {'ma': {'type': 'string'}}, 'required': ['ma'], 'additionalProperties': False}},
@@ -432,6 +436,7 @@ HUONG_DAN_AI = """
 
 MAIL OUTLOOK CỦA ANH (chỉ trong chat riêng này; công cụ mail_tim, mail_doc, mail_dua_duyet)
 - Anh hỏi về mail / email / thư / công văn qua mail → gọi mail_tim (chưa đọc, từ khoá, số ngày hợp với câu hỏi), cần chi tiết thì mail_doc. Không đoán, không bịa nội dung thư.
+- Mỗi mail CHƯA ĐỌC trong kết quả mail_tim sẽ tự được chụp ảnh chi tiết gửi ngay sau câu trả lời (không cần gọi gui_anh); cuối câu trả lời ghi 1 dòng "Em gửi kèm ảnh N mail chưa đọc bên dưới ạ."
 - Trả lời ngắn, KHÔNG theo khuôn Bottom 3: dòng 1 nêu số thư; rồi mỗi thư 1 dòng "• HH:MM dd/mm – Người gửi – Tiêu đề: ý chính". Thư quan trọng (CTKM, giá, khoá sổ, lương thưởng, hạn chót) đưa lên đầu. Không cần ảnh.
 - Anh bảo gửi mail nào vào nhóm Công Văn → mail_dua_duyet, rồi nhắc Anh nhắn "duyệt N". Em không tự gửi nhóm."""
 
@@ -464,6 +469,75 @@ def _pdf_chu(p, n=5000):
     return ''
 
 
+THU_NHO = ("<script>var n=document.querySelector('.nd');if(n&&n.scrollWidth>n.clientWidth+4)"  # bảng trong thư rộng hơn khung → thu nhỏ cho vừa, không bị cắt cột
+           "{n.style.zoom=(n.clientWidth/n.scrollWidth).toFixed(3)}</script>")
+CSS_CT = """.tt{display:grid;grid-template-columns:110px 1fr;gap:4px 12px;font-size:19px;color:#333;margin-top:10px}.tt i{font-style:normal;color:#0b6b3a;font-weight:bold}
+.nd{max-height:4200px;overflow:hidden;overflow-wrap:break-word}#w{width:auto!important;min-width:1100px;max-width:1900px}.nd table{table-layout:auto!important;width:auto!important;max-width:100%!important}.nd td,.nd th{width:auto!important;min-width:70px;white-space:normal!important;font-size:16px;word-break:normal}.nd col,.nd colgroup{width:auto!important}.hd .moi{color:#fff}.nd *{box-sizing:border-box;white-space:normal!important}.nd img,.nd div,.nd p{max-width:100%!important}.het{margin-top:14px;padding:10px 14px;background:#f3f3f3;border-radius:8px;color:#555;font-size:18px}.moi{display:inline-block;background:#c8102e;color:#fff;border-radius:6px;padding:2px 10px;font-size:17px;margin-left:10px;vertical-align:middle}"""
+
+
+def _ds_nguoi(v, n=6):
+    ten = [(x.get('emailAddress') or {}).get('name') or (x.get('emailAddress') or {}).get('address') or '' for x in v or []]
+    return ', '.join(ten[:n]) + (f' và {len(ten) - n} người khác' if len(ten) > n else '')
+
+
+def chup(i, out):
+    """1 mail → 1 ảnh chi tiết (tiêu đề, người gửi, người nhận, file đính kèm, nội dung) → (đường dẫn PNG, thư)."""
+    import render
+    m = _api(f'/me/messages/{i}?$select=Id,Subject,From,ToRecipients,CcRecipients,ReceivedDateTime,Body,HasAttachments,IsRead,Importance')
+    tep = [a.get('name') for a in _api(f'/me/messages/{i}/attachments?$select=Name,IsInline').get('value', []) if not a.get('isInline')] if m.get('hasAttachments') else []
+    e = html.escape
+    o = [('Từ', _tu(m)), ('Lúc', _gio(m)), ('Gửi', _ds_nguoi(m.get('toRecipients'))), ('CC', _ds_nguoi(m.get('ccRecipients'))),
+         ('Đính kèm', ' • '.join(tep[:6]) + (f' … và {len(tep) - 6} file khác' if len(tep) > 6 else ''))]
+    nd = _sach((m.get('body') or {}).get('content'))
+    dai = len(chu(nd)) > 5000
+    doc = (f'<!doctype html><meta charset="utf-8">{render.CSP}<style>{CSS_THU}{CSS_CT}</style><div id="w"><div class="b">'
+           f'<div class="hd"><b>{e(m.get("subject") or "(không tiêu đề)")}{"<span class=moi>CHƯA ĐỌC</span>" if not m.get("isRead") else ""}</b>'
+           f'<div class="tt">{"".join(f"<i>{k}</i><span>{e(v)}</span>" for k, v in o if v)}</div></div>'
+           f'<div class="nd">{nd}</div>' + ('<div class="het">… Thư còn dài, Anh hỏi em đọc kỹ mail này hoặc mở Outlook để xem hết.</div>' if dai else '')
+           + f'</div></div>{THU_NHO}{render.MEASURE}')
+    os.makedirs(out, exist_ok=True)
+    d = tempfile.mkdtemp(dir=out)
+    return _cat_trang(render.shoot([doc], d)[0]), m
+
+
+def _cat_trang(png, cao=3600):
+    """Ảnh thư dài → cắt thành nhiều ảnh (mỗi ảnh ≤ cao px) để Zalo không bóp mờ."""
+    import render
+    try:
+        from PIL import Image
+        im = Image.open(render.goc(png))
+    except Exception:  # noqa: BLE001  thiếu Pillow: gửi nguyên ảnh
+        return [png]
+    if im.height <= cao * 1.15:
+        return [png]
+    ra = []
+    n = -(-im.height // cao)
+    buoc = -(-im.height // n)  # chia đều, không để mẩu cuối quá ngắn
+    for k, y in enumerate(range(0, im.height, buoc)):
+        q = png[:-4] + f'_{k + 1}.png'
+        im.crop((0, y, im.width, min(im.height, y + buoc))).save(q)
+        render.nhe(q)
+        ra.append(q)
+    return ra
+
+
+def gui_anh_cho(z, chat):
+    """Sau câu trả lời của AI: chụp + gửi từng mail đang chờ (mỗi mail 1 ảnh)."""
+    ids = CHO_ANH.pop(chat, [])[:MAX_ANH]
+    out = os.path.join(DIR, 'chup')
+    shutil.rmtree(out, ignore_errors=True)
+    for k, i in enumerate(ids):
+        try:
+            ps, m = chup(i, out)
+            for j, p in enumerate(ps):
+                z.photo(chat, p, (f"📧 Mail {k + 1}/{len(ids)} • {_gio(m)[:11]} • {_tu(m).split('<')[0].strip()}\n{(m.get('subject') or '')[:150]}" if j == 0 else '')
+                        + (f"{chr(10) if j == 0 else ''}Phần {j + 1}/{len(ps)}" if len(ps) > 1 else ''))
+        except Exception as e:  # noqa: BLE001
+            _log('mail: chụp lỗi', type(e).__name__, str(e)[:120])
+    shutil.rmtree(out, ignore_errors=True)
+    return len(ids)
+
+
 def ai(ten, a, z, chat):
     """Công cụ mail cho não AI → chữ kết quả."""
     if not co_the(chat):
@@ -481,6 +555,8 @@ def ai(ten, a, z, chat):
             f = f'ReceivedDateTime ge {tu}' + (' and IsRead eq false' if a.get('chua_doc') else '')
             ds = _api('/me/mailfolders/inbox/messages?$filter=' + urllib.parse.quote(f) + f'&$orderby=ReceivedDateTime%20desc&$top={n}&{SEL}').get('value', [])
         hop = _api('/me/mailfolders/inbox?$select=UnreadItemCount,TotalItemCount')
+        cho = CHO_ANH.setdefault(chat, [])
+        cho += [m['id'] for m in ds if not m.get('isRead') and m['id'] not in cho]  # thư chưa đọc → chụp gửi kèm sau câu trả lời
         dong = [f"{_ma(m['id'])} | {_gio(m)} | {_tu(m)} | {m.get('subject') or '(không tiêu đề)'} | {'CHƯA ĐỌC' if not m.get('isRead') else 'đã đọc'}"
                 + (' | có file đính kèm' if m.get('hasAttachments') else '') + (' | quan trọng' if m.get('importance') == 'High' else '')
                 + f" | {(m.get('bodyPreview') or '').strip()[:220]}" for m in ds]
@@ -504,6 +580,13 @@ def ai(ten, a, z, chat):
                             f.write(base64.b64decode(_api(f"/me/messages/{i}/attachments/{at['id']}").get('contentBytes') or ''))
                         ra.append('CHỮ TRONG PDF:\n' + _pdf_chu(p))
         return '\n\n'.join(ra)
+    if ten == 'mail_chup':
+        cho = CHO_ANH.setdefault(chat, [])
+        for k in a.get('ma') or []:
+            i = _id({'ma': k})
+            if i not in cho:
+                cho.append(i)
+        return f'Đã ghi nhận, {len(cho)} mail sẽ được chụp gửi kèm ngay sau câu trả lời. Viết câu trả lời đầy đủ.'
     if ten == 'mail_dua_duyet':
         i = _id(a)
         m = _api(f'/me/messages/{i}?$select=Id,Subject,From,ReceivedDateTime,HasAttachments,Body')
