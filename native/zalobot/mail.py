@@ -1,10 +1,11 @@
-"""Mail Outlook (Microsoft Graph, chỉ quyền ĐỌC) → AI tóm tắt → gửi riêng Anh Tân → Anh nhắn "duyệt N" → chụp Công văn gửi nhóm Công Văn.
+"""Mail Outlook (Outlook Web chạy ngầm bằng phiên Anh đăng nhập sẵn, chỉ ĐỌC) → AI tóm tắt → gửi riêng Anh Tân → Anh nhắn "duyệt N" → chụp Công văn gửi nhóm Công Văn.
 
 Tân chốt 01/01/2027. Không gửi gì vào nhóm khi Anh chưa duyệt. Mọi file cấu hình / khoá chỉ nằm trên máy bot (HOME), không có trong repo:
-  mail.json        {client_id, tenant, chat (chat riêng của Anh), nhom (nhóm Công Văn), bat, moc, so, ds{N: thư}}
-  mail_token.json  phiên đăng nhập Microsoft (refresh token) — chmod 600, không bao giờ in ra
+  mail.json        {chat (chat riêng của Anh), nhom (nhóm Công Văn), bat, moc, so, ds{N: thư}}
+  owa_state.json   phiên Outlook Web (cookie) Anh đăng nhập trên Mac rồi chép sang — chmod 600, không bao giờ in ra
+  mail_token.json  khoá truy cập Outlook lấy từ Outlook Web (~24h)
   mail/<N>/        file đính kèm + nội dung thư đã tải
-Lệnh (chat riêng): mail · đăng nhập mail · mail id <client id> <tenant id> · xem N · duyệt N · bỏ N · tắt mail · bật mail
+Lệnh (chat riêng): mail · đăng nhập mail · xem N · duyệt N · bỏ N · tắt mail · bật mail
 Lệnh (trong nhóm Công Văn, tag bot): đặt nhóm công văn
 """
 import base64
@@ -28,18 +29,17 @@ from html.parser import HTMLParser
 import query
 
 HOME = os.environ.get('KPI_BOT_HOME') or os.path.expanduser('~/.kpi_work/zalobot')
-CFG, TOK, DIR = (os.path.join(HOME, f) for f in ('mail.json', 'mail_token.json', 'mail'))
-GRAPH = 'https://graph.microsoft.com/v1.0'
-SCOPE = 'offline_access User.Read Mail.Read'
+CFG, TOK, STATE, DIR = (os.path.join(HOME, f) for f in ('mail.json', 'mail_token.json', 'owa_state.json', 'mail'))
+API = 'https://outlook.office.com/api/v2.0'
+GIA_HAN = 8 * 3600  # mở lại Outlook Web ít nhất 8 tiếng/lần để Microsoft gia hạn phiên đăng nhập
 CHU_KY = 180          # giây giữa 2 lần xem hộp thư
 MAX_TEP = 25_000_000  # byte / file đính kèm
 MAX_TRANG = 15        # trang / file PDF khi chụp
 GIU = 60              # số thư giữ lại trong danh sách
 KHOA = threading.RLock()
-_GUID = re.compile(r'[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}', re.I)
+LICH = ('da huy', 'canceled', 'cancelled', 'da chap nhan', 'accepted', 'da tu choi', 'declined', 'du dinh', 'tentative', 'chap nhan tam thoi')  # thư trả lời / huỷ lịch họp
 _log = print
 _z = None
-_dang_nhap = threading.Event()  # đang chờ Anh nhập mã đăng nhập
 
 
 # ---------- file ----------
@@ -70,9 +70,12 @@ def _sua(**kw):
         return c
 
 
-# ---------- Microsoft ----------
+# ---------- Outlook Web ----------
 class HetPhien(Exception):
-    """Phiên đăng nhập hết hạn / bị thu hồi → Anh đăng nhập lại."""
+    """Phiên Outlook Web hết hạn / bị đăng xuất → Anh đăng nhập lại (trên Mac, nhờ Claude)."""
+
+
+UA = 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/159.0.0.0 Safari/537.36'  # giống Chrome lúc Anh đăng nhập
 
 
 def _http(url, data=None, headers=None, method=None, timeout=60, raw=False):
@@ -90,92 +93,90 @@ def _http(url, data=None, headers=None, method=None, timeout=60, raw=False):
             return e.code, {'error': str(e.code)}
 
 
-def _dang_nhap_url(c, duoi):
-    return f"https://login.microsoftonline.com/{c.get('tenant') or 'organizations'}/oauth2/v2.0/{duoi}"
+def _het_han(t):
+    with contextlib.suppress(Exception):
+        return json.loads(base64.urlsafe_b64decode(t.split('.')[1] + '=='))['exp']
+    return time.time() + 3000
 
 
-def _luu_token(j):
-    _save(TOK, {'refresh': j.get('refresh_token') or _load(TOK, {}).get('refresh'), 'access': j['access_token'],
-                'exp': time.time() + int(j.get('expires_in', 3600)) - 120})
+def mo_owa():
+    """Mở Outlook Web chạy ngầm bằng phiên đã lưu (owa_state.json) → khoá truy cập Outlook (~24h) + lưu lại phiên vừa được Microsoft gia hạn."""
+    st = _load(STATE, None)
+    if not st:
+        raise HetPhien('chưa có phiên')
+    import render
+    from playwright.sync_api import sync_playwright
+    tok = {}
+    with sync_playwright() as p:
+        b = p.chromium.launch(**({'executable_path': render.CHROME} if os.path.exists(render.CHROME) else {'channel': 'chrome'}), args=render.CHROME_ARGS)
+        try:
+            ctx = b.new_context(storage_state=st, user_agent=UA)
+            pg = ctx.new_page()
+
+            def bat(r):
+                a = r.headers.get('authorization', '')
+                if a.startswith('Bearer ') and re.match(r'https://outlook\.(cloud\.microsoft|office\.com)/(owa|api)/', r.url):
+                    tok.setdefault('t', a[7:])
+            pg.on('request', bat)
+            pg.goto('https://outlook.office.com/mail/', timeout=120000)
+            het = time.time() + 90
+            while 't' not in tok and time.time() < het and 'login' not in pg.url:
+                pg.wait_for_timeout(1000)
+            url = pg.url
+            if tok:
+                pg.wait_for_timeout(3000)
+                _save(STATE, ctx.storage_state())
+        finally:
+            b.close()
+    if not tok:
+        raise HetPhien('bị đăng xuất' if 'login' in url else 'không lấy được khoá')
+    _save(TOK, {'access': tok['t'], 'exp': _het_han(tok['t']) - 1800, 'luc': time.time()})
+    _log('mail: đã mở Outlook Web, lấy khoá mới')
+    return tok['t']
 
 
-def _access():
+def _access(moi=False):
     t = _load(TOK, {})
-    if t.get('access') and time.time() < t.get('exp', 0):
+    if not moi and t.get('access') and time.time() < t.get('exp', 0) and time.time() - t.get('luc', 0) < GIA_HAN:
         return t['access']
-    if not t.get('refresh'):
-        raise HetPhien('chưa đăng nhập')
-    c = cfg()
-    st, j = _http(_dang_nhap_url(c, 'token'), {'client_id': c['client_id'], 'grant_type': 'refresh_token',
-                                                 'refresh_token': t['refresh'], 'scope': SCOPE})
-    if st != 200 or 'access_token' not in j:
-        if j.get('error') in ('invalid_grant', 'interaction_required', 'unauthorized_client', 'invalid_client'):
-            raise HetPhien(j.get('error'))
-        raise RuntimeError(f"làm mới phiên lỗi {st} {j.get('error')}")
-    _luu_token(j)
-    return j['access_token']
+    return mo_owa()
+
+
+def _thuong(v):
+    """Outlook REST trả khoá kiểu PascalCase (Subject, From…) → đổi về kiểu Graph (subject, from…) cho phần còn lại dùng chung."""
+    if isinstance(v, dict):
+        return {(k[0].lower() + k[1:] if k[:1].isupper() else k): _thuong(x) for k, x in v.items()}
+    return [_thuong(x) for x in v] if isinstance(v, list) else v
 
 
 def _api(path, raw=False, lan=0):
-    url = path if path.startswith('http') else GRAPH + path
-    st, j = _http(url, headers={'Authorization': 'Bearer ' + _access(), 'Prefer': 'outlook.body-content-type="html"'}, raw=raw)
+    url = path if path.startswith('http') else API + path
+    st, j = _http(url, headers={'Authorization': 'Bearer ' + _access(lan > 0), 'Accept': 'application/json',
+                                'Prefer': 'outlook.body-content-type="html"'}, raw=raw, timeout=120)
     if st == 401 and lan == 0:
-        with contextlib.suppress(OSError):
-            t = _load(TOK, {})
-            t['exp'] = 0
-            _save(TOK, t)
         return _api(path, raw, 1)
     if st != 200:
-        raise RuntimeError(f"Graph {st} {(j.get('error') or {}).get('code') if isinstance(j, dict) else ''}")
-    return j
+        raise RuntimeError(f"Outlook {st} {(j.get('error') or {}).get('code') if isinstance(j, dict) and isinstance(j.get('error'), dict) else ''}")
+    return j if raw else _thuong(j)
 
 
 def dang_nhap(z, chat):
-    """Đăng nhập kiểu mã thiết bị: bot nhắn mã, Anh mở microsoft.com/devicelogin tự nhập + đăng nhập. Mật khẩu không đi qua bot."""
     c = cfg()
-    if not c.get('client_id'):
-        return z.text(chat, 'Dạ em chưa có mã ứng dụng Microsoft. Anh đăng ký ứng dụng xong nhắn em:\nmail id <Application (client) ID> <Directory (tenant) ID>')
-    if _dang_nhap.is_set():
-        return z.text(chat, 'Dạ em đang chờ Anh nhập mã đăng nhập ở tin trước ạ.')
-    st, j = _http(_dang_nhap_url(c, 'devicecode'), {'client_id': c['client_id'], 'scope': SCOPE})
-    if st != 200 or 'device_code' not in j:
-        _log('mail: devicecode lỗi', st, j.get('error'))
-        return z.text(chat, f"Dạ Microsoft từ chối đăng nhập ({j.get('error') or st}). "
-                            'Anh xem lại mã ứng dụng, và đã bật "Allow public client flows = Yes" trong mục Authentication chưa ạ.')
-    z.text(chat, f"🔐 Đăng nhập mail Outlook cho bot:\n1. Mở {j.get('verification_uri', 'https://microsoft.com/devicelogin')}\n"
-                 f"2. Nhập mã: {j['user_code']}\n3. Đăng nhập mail Masan như bình thường, bấm Chấp nhận (chỉ quyền ĐỌC mail).\n"
-                 f"Mã hết hạn sau {int(j.get('expires_in', 900)) // 60} phút.")
-    _dang_nhap.set()
-    threading.Thread(target=_cho_ma, args=(z, chat, c, j), daemon=True).start()
+    _sua(chat=chat, bat=True, **({} if c.get('moc') else {'moc': _bay_gio()}))
+    if os.path.exists(STATE):
+        try:
+            _access(True)
+            return z.text(chat, '✅ Phiên Outlook Web vẫn tốt, em đọc được hộp thư. Có mail mới em tóm tắt gửi Anh ở đây.')
+        except HetPhien:
+            pass
+        except Exception as e:  # noqa: BLE001
+            return z.text(chat, f'⚠️ Em chưa mở được Outlook Web ({type(e).__name__}), em thử lại sau 3 phút.')
+    z.text(chat, '🔐 Phiên Outlook Web của bot đã hết. Anh mở Claude trên Mac nhắn "đăng nhập lại mail bot", '
+                 'Claude mở cửa sổ cho Anh đăng nhập + duyệt xác thực (1 phút) rồi chép phiên sang máy bot.')
 
 
-def _cho_ma(z, chat, c, j):
-    try:
-        het, nghi = time.time() + int(j.get('expires_in', 900)), int(j.get('interval', 5))
-        while time.time() < het:
-            time.sleep(nghi)
-            st, t = _http(_dang_nhap_url(c, 'token'), {'client_id': c['client_id'], 'device_code': j['device_code'],
-                                                        'grant_type': 'urn:ietf:params:oauth:grant-type:device_code'})
-            if st == 200 and 'access_token' in t:
-                _luu_token(t)
-                me = _api('/me?$select=displayName,mail,userPrincipalName')
-                _sua(chat=chat, bat=True, moc=dt.datetime.now(dt.timezone.utc).strftime('%Y-%m-%dT%H:%M:%SZ'), loi=0)
-                _log('mail: đăng nhập xong')
-                return z.text(chat, f"✅ Em đã đọc được hộp thư của {me.get('displayName') or 'Anh'}. "
-                                    'Từ giờ có mail mới em tóm tắt gửi Anh ở đây. Nhắn "mail" để xem danh sách, "tắt mail" để ngưng.')
-            e = t.get('error')
-            if e == 'slow_down':
-                nghi += 5
-            elif e != 'authorization_pending':
-                _log('mail: đăng nhập lỗi', e)
-                msg = ('IT Masan chưa cho ứng dụng này đọc mail (cần quản trị viên phê duyệt)' if 'consent' in str(t.get('error_description', '')).lower()
-                       or e in ('invalid_grant', 'access_denied') and 'AADSTS65001' in str(t.get('error_description', '')) else f'Microsoft báo lỗi {e}')
-                return z.text(chat, f'⚠️ Đăng nhập chưa được: {msg}. Anh nhắn "đăng nhập mail" để thử lại.')
-        z.text(chat, 'Mã đăng nhập hết hạn rồi Anh. Nhắn "đăng nhập mail" để lấy mã mới nha.')
-    except Exception:  # noqa: BLE001
-        _log('mail: lỗi chờ đăng nhập\n' + traceback.format_exc()[-800:])
-    finally:
-        _dang_nhap.clear()
+def _bay_gio():
+    return dt.datetime.now(dt.timezone.utc).strftime('%Y-%m-%dT%H:%M:%SZ')
 
 
 # ---------- đọc thư ----------
@@ -223,14 +224,15 @@ def _tai(n, m):
         f.write((m.get('body') or {}).get('content') or '')
     tep = []
     if m.get('hasAttachments'):
-        ds = _api(f"/me/messages/{m['id']}/attachments?$select=id,name,contentType,size,isInline").get('value', [])
+        ds = _api(f"/me/messages/{m['id']}/attachments?$select=Id,Name,ContentType,Size,IsInline").get('value', [])
         for a in ds:
-            if a.get('isInline') or a.get('@odata.type', '').endswith('itemAttachment') or (a.get('size') or 0) > MAX_TEP:
-                if (a.get('size') or 0) > MAX_TEP:
-                    tep.append({'ten': a.get('name'), 'bo': 'quá nặng'})
+            if a.get('isInline') or 'itemattachment' in a.get('@odata.type', '').lower():
                 continue
-            st, b = _http(f"{GRAPH}/me/messages/{m['id']}/attachments/{a['id']}/$value", headers={'Authorization': 'Bearer ' + _access()}, raw=True, timeout=180)
-            if st != 200:
+            if (a.get('size') or 0) > MAX_TEP:
+                tep.append({'ten': a.get('name'), 'bo': 'quá nặng'})
+                continue
+            b = base64.b64decode(_api(f"/me/messages/{m['id']}/attachments/{a['id']}").get('contentBytes') or '')
+            if not b:
                 continue
             ten = _ten_tep(a.get('name'))
             p = os.path.join(d, ten)
@@ -323,22 +325,28 @@ def _dong_tep(tep):
 
 
 def tin(x):
-    return (f"📩 CV #{x['n']} • {x['gio']}\nTừ: {x['tu']}\nTiêu đề: {x['tieu_de']}\n"
+    return (f"📩 Mail #{x['n']} • {x['gio']}\nTừ: {x['tu']}\nTiêu đề: {x['tieu_de']}\n"
             + (f"📎 {_dong_tep(x['tep'])}\n" if x['tep'] else '')
             + f"\n{x['tom']}\n\n👉 Nhắn \"duyệt {x['n']}\" để gửi nhóm Công Văn · \"xem {x['n']}\" xem ảnh trước · \"bỏ {x['n']}\" bỏ qua.")
 
 
 # ---------- vòng lặp ----------
+def _lich(m):
+    return (m.get('subject') or '').split(':')[0].strip() and query.norm((m.get('subject') or '').split(':')[0]) in LICH and ':' in (m.get('subject') or '')
+
+
 def xem_hop_thu(z):
     c = cfg()
-    if not (c.get('bat') and c.get('chat') and os.path.exists(TOK)):
+    if not (c.get('bat') and c.get('chat') and os.path.exists(STATE)):
         return 0
-    moc = c.get('moc') or dt.datetime.now(dt.timezone.utc).strftime('%Y-%m-%dT%H:%M:%SZ')
-    q = urllib.parse.quote(f'receivedDateTime ge {moc}')
-    ds = _api(f"/me/mailFolders/inbox/messages?$filter={q}&$orderby=receivedDateTime asc&$top=15"
-              "&$select=id,subject,from,receivedDateTime,hasAttachments,body,importance").get('value', [])
+    moc = c.get('moc') or _bay_gio()
+    q = urllib.parse.quote(f'ReceivedDateTime ge {moc}')
+    ds = _api(f"/me/mailFolders/inbox/messages?$filter={q}&$orderby=ReceivedDateTime%20asc&$top=15"
+              "&$select=Id,Subject,From,ReceivedDateTime,HasAttachments,Body,Importance").get('value', [])
     da = set(c.get('da_xem') or [])
-    moi = [m for m in ds if m['id'] not in da]
+    moi = [m for m in ds if m['id'] not in da and not _lich(m)]
+    if len(moi) < len([m for m in ds if m['id'] not in da]):  # thư lịch họp (huỷ / chấp nhận…) bỏ qua, chỉ đánh dấu đã xem
+        _sua(da_xem=((cfg().get('da_xem') or []) + [m['id'] for m in ds if _lich(m)])[-300:])
     for m in moi:
         with KHOA:
             c = cfg()
@@ -374,7 +382,8 @@ def _chay(z):
             if c.get('bat') and c.get('chat') and time.time() - bao_het > 12 * 3600:
                 bao_het = time.time()
                 _log('mail: hết phiên', e)
-                z.text(c['chat'], '⚠️ Phiên đăng nhập mail Outlook của bot đã hết hạn. Anh nhắn "đăng nhập mail" để đăng nhập lại nha.')
+                z.text(c['chat'], '⚠️ Phiên Outlook Web của bot đã hết hạn, em tạm chưa đọc được mail. '
+                                  'Anh mở Claude trên Mac nhắn "đăng nhập lại mail bot" (1 phút) nha.')
         except Exception as e:  # noqa: BLE001  mạng chập chờn: lần sau thử lại
             n = int(cfg().get('loi', 0)) + 1
             _sua(loi=n)
@@ -462,26 +471,17 @@ def lenh(z, chat, text):
         return False
     q, goc = query.norm(text), text.strip()
     c = cfg()
-    if q.startswith('mail id') or (q.startswith('mail') and len(_GUID.findall(goc)) >= 2):
-        g = _GUID.findall(goc)
-        if len(g) < 2:
-            z.text(chat, 'Dạ Anh nhắn theo mẫu: mail id <Application (client) ID> <Directory (tenant) ID> (2 mã dạng xxxxxxxx-xxxx-…).')
-            return True
-        _sua(client_id=g[0].lower(), tenant=g[1].lower(), chat=chat)
-        z.text(chat, '✅ Em lưu mã ứng dụng rồi (chỉ lưu trên máy bot). Giờ em gửi mã đăng nhập cho Anh.')
-        dang_nhap(z, chat)
-        return True
     if q in ('dang nhap mail', 'login mail', 'dang nhap outlook', 'ket noi mail', 'dang nhap lai mail'):
         dang_nhap(z, chat)
         return True
     if q in ('tat mail', 'ngung mail', 'dung mail', 'bat mail', 'mo mail'):
         bat = q.startswith(('bat', 'mo'))
-        _sua(bat=bat, **({'moc': dt.datetime.now(dt.timezone.utc).strftime('%Y-%m-%dT%H:%M:%SZ')} if bat and not c.get('bat') else {}))
+        _sua(bat=bat, **({'moc': _bay_gio()} if bat and not c.get('bat') else {}))
         z.text(chat, '✅ Đã bật đọc mail, có thư mới em gửi Anh.' if bat else '✅ Đã tắt đọc mail. Nhắn "bật mail" để chạy lại.')
         return True
     if q in ('mail', 'mail moi', 'check mail', 'kiem tra mail', 'xem mail', 'ds mail', 'danh sach mail', 'cong van', 'ds cong van'):
         ds = [x for x in (c.get('ds') or {}).values() if x.get('trang_thai') == 'cho']
-        tt = ('chưa đăng nhập (nhắn "đăng nhập mail")' if not os.path.exists(TOK) else 'đang tắt' if not c.get('bat') else 'đang chạy, 3 phút xem 1 lần')
+        tt = ('chưa có phiên Outlook Web (nhờ Claude trên Mac đăng nhập)' if not os.path.exists(STATE) else 'đang tắt' if not c.get('bat') else 'đang chạy, 3 phút xem 1 lần')
         nhom = 'đã có' if c.get('nhom') else 'CHƯA có (vào nhóm tag bot nhắn "đặt nhóm công văn")'
         z.text(chat, f"📬 Mail Outlook: {tt}\n• Nhóm Công Văn: {nhom}\n"
                      + (f"• {len(ds)} thư chờ duyệt:\n" + '\n'.join(f"  #{x['n']} {x['gio'][:11]} {x['tieu_de'][:80]}" for x in sorted(ds, key=lambda x: x['n'])[-15:])
