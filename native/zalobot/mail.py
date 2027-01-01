@@ -934,13 +934,12 @@ def tach_chuong_trinh(p, out, rong=1800, cao_max=5200):
         for loai, nhan, _ in PHAN_CT:
             if not v.get(loai):
                 continue
-            khoi.append(thanh(nhan, (200, 16, 46), 70, 34))
+            khoi.append(Image.new('RGB', (rong, 16), 'white'))  # Tân 01/01/2027: bỏ thanh tiêu đề đỏ từng phần
             da_dau = False
             for pn, kd, kr in v[loai]:
                 for c in ([cat(pn, kd)] if not da_dau else []) + [cat(pn, kr)]:
                     khoi.append(c.resize((rong, max(1, round(c.height * rong / c.width))), Image.LANCZOS))
                 da_dau = True
-            khoi.append(Image.new('RGB', (rong, 24), 'white'))
         phan, cur, h = [], [], 0
         for b in khoi:
             if cur and h + b.height > cao_max and len(cur) > 2:
