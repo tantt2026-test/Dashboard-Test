@@ -825,6 +825,16 @@ def gui_trang_cv(z, chat, cv, bao=None):
         if da >= MAX_TRANG_CV:
             z.text(bao or chat, f'Dạ còn {len(cv) - k} công văn nữa em chưa chụp (quá {MAX_TRANG_CV} trang một lượt). Anh nhắn em gửi tiếp nha.')
             break
+        cts = []
+        with contextlib.suppress(Exception):
+            cts = tach_chuong_trinh(p, os.path.join(out, f'{k:02d}_ct'))
+        if cts:  # CV nhiều chương trình → mỗi chương trình 1 ảnh: thời gian đăng ký + nội dung + hình thức sắp xếp
+            for j, (ten_ct, anh) in enumerate(cts):
+                for a_, q in enumerate(anh):
+                    render.nhe(q)
+                    z.photo(chat, q, f'{ten} • CT {j + 1}/{len(cts)}: {ten_ct}' + (f' (phần {a_ + 1}/{len(anh)})' if len(anh) > 1 else ''))
+            da += len(cts)
+            continue
         goc = os.path.join(out, f'{k:02d}')
         subprocess.run(['pdftoppm', '-png', '-r', '170', '-l', str(min(60, MAX_TRANG_CV - da)), p, goc], capture_output=True, timeout=600)  # CV dài (Visibility 35 tr) vẫn gửi đủ
         ds = [os.path.join(out, f) for f in sorted(f for f in os.listdir(out) if f.startswith(f'{k:02d}-') and f.endswith('.png'))]
@@ -834,6 +844,123 @@ def gui_trang_cv(z, chat, cv, bao=None):
             z.photo(chat, q, ten + (f' • Phần {j + 1}/{len(phan)} (tr {a}–{b}/{len(ds)})' if len(phan) > 1 else (f' • {len(ds)} trang' if len(ds) > 1 else '')))
         da += len(ds)
     shutil.rmtree(out, ignore_errors=True)
+
+
+PHAN_CT = (('dk', 'THỜI GIAN ĐĂNG KÝ', r'đăng ký|đăng kí|thời gian đại diện'), ('nd', 'NỘI DUNG CHƯƠNG TRÌNH', r'nội dung chương trình|nội dung khuyến|mức thưởng'),
+           ('sx', 'HÌNH THỨC SẮP XẾP', r'hình thức sắp xếp|hình thức trưng bày|cách sắp xếp'))
+
+
+def _ten_ct(t):
+    """'MSC_BEV_Chương trình TBTL_Tủ mát Trạm Dừng Chân_HCM_All2027_T01' → 'Tủ mát Trạm Dừng Chân'."""
+    t = re.sub(r'\s+', ' ', t or '').strip()
+    t = re.sub(r'(?i)^.*?ch[uư][oơ]ng\s*tr[iì]nh\s*', '', t) or t
+    t = re.sub(r'^(TBTL|TBTN|TBTA|TB|TL|KM)[_\s]+', '', t)
+    t = re.sub(r'[_\s]+(HCM|MIEN|MIỀN).*$', '', t)
+    return t.replace('_', ' ').strip() or '(chưa rõ tên)'
+
+
+def tach_chuong_trinh(p, out, rong=1800, cao_max=5200):
+    """CV có nhiều chương trình (bảng có cột STT) → mỗi chương trình 1 ảnh (dài quá thì vài phần) gồm đúng 3 phần:
+    thời gian đăng ký, nội dung chương trình, hình thức sắp xếp — cắt từ các bảng trong PDF (Tân chốt 01/01/2027).
+    → [(tên CT, [PNG])] ; [] nếu CV không theo mẫu này (gửi kiểu gom trang)."""
+    try:
+        import pdfplumber
+        from PIL import Image, ImageDraw, ImageFont
+    except ImportError:
+        return []
+    ct = {}  # STT → {'ten', 'dk'|'nd'|'sx': [(trang, khung đầu bảng, khung dòng)]}
+    with pdfplumber.open(p) as pdf:
+        for pn, pg in enumerate(pdf.pages):
+            for t in pg.find_tables():
+                rows, bx = t.extract(), t.rows
+                if not rows or len(rows[0]) < 4 or (t.bbox[2] - t.bbox[0]) < 0.6 * pg.width or not re.match(r'(?i)stt', (rows[0][0] or '').strip()):
+                    continue
+                dau = next((k for k, r in enumerate(rows) if re.fullmatch(r'\d{1,2}', (r[0] or '').strip())), None)
+                if dau is None:
+                    continue
+                chu_dau = ' '.join(' '.join(c or '' for c in r) for r in rows[:dau]).lower()
+                loai = next((k for k, _, m in PHAN_CT if re.search(m, chu_dau)), None)
+                if not loai:
+                    continue
+                khung_dau = (t.bbox[0], t.bbox[1], t.bbox[2], bx[dau].bbox[1])
+                stt, nhom = None, {}
+                for r, b in zip(rows[dau:], bx[dau:]):
+                    o = (r[0] or '').strip()
+                    if re.fullmatch(r'\d{1,2}', o):
+                        stt = int(o)
+                        ten = next((c for c in r[1:] if c and len(c.strip()) > 6), '')
+                        ct.setdefault(stt, {'ten': ''})
+                        if ten and not ct[stt]['ten']:
+                            ct[stt]['ten'] = ten
+                    if stt is None:
+                        continue
+                    y0, y1 = nhom.get(stt, (b.bbox[1], b.bbox[3]))
+                    nhom[stt] = (min(y0, b.bbox[1]), max(y1, b.bbox[3]))
+                for k, (y0, y1) in nhom.items():
+                    ct[k].setdefault(loai, []).append((pn, khung_dau, (t.bbox[0], y0, t.bbox[2], y1)))
+    ct = {k: v for k, v in ct.items() if sum(1 for x, *_ in PHAN_CT if v.get(x)) >= 2}
+    if len(ct) < 1:
+        return []
+    os.makedirs(out, exist_ok=True)
+    dpi, trang = 200, {}
+
+    def anh_trang(pn):
+        if pn not in trang:
+            goc = os.path.join(out, f'p{pn}')
+            subprocess.run(['pdftoppm', '-png', '-r', str(dpi), '-f', str(pn + 1), '-l', str(pn + 1), '-singlefile', p, goc], capture_output=True, timeout=120)
+            trang[pn] = Image.open(goc + '.png').convert('RGB')
+        return trang[pn]
+
+    def cat(pn, k):
+        im, s_ = anh_trang(pn), dpi / 72
+        return im.crop((max(0, int(k[0] * s_) - 4), max(0, int(k[1] * s_) - 2), min(im.width, int(k[2] * s_) + 4), min(im.height, int(k[3] * s_) + 3)))
+
+    f_ = None
+    for ff in ('/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf', '/System/Library/Fonts/Supplemental/Arial Bold.ttf', '/Library/Fonts/Arial Bold.ttf'):
+        if os.path.exists(ff):
+            f_ = ff
+            break
+    font = (lambda n: ImageFont.truetype(f_, n)) if f_ else (lambda n: ImageFont.load_default())
+
+    def thanh(chu, mau, cao, co):
+        im = Image.new('RGB', (rong, cao), mau)
+        ImageDraw.Draw(im).text((28, cao // 2), chu, fill='white', font=font(co), anchor='lm')
+        return im
+    ra = []
+    for k in sorted(ct):
+        v, khoi = ct[k], []
+        ten = _ten_ct(v['ten'])
+        khoi.append(thanh(f'{k}. {ten}'[:70], (11, 107, 58), 96, 46))
+        for loai, nhan, _ in PHAN_CT:
+            if not v.get(loai):
+                continue
+            khoi.append(thanh(nhan, (200, 16, 46), 70, 34))
+            da_dau = False
+            for pn, kd, kr in v[loai]:
+                for c in ([cat(pn, kd)] if not da_dau else []) + [cat(pn, kr)]:
+                    khoi.append(c.resize((rong, max(1, round(c.height * rong / c.width))), Image.LANCZOS))
+                da_dau = True
+            khoi.append(Image.new('RGB', (rong, 24), 'white'))
+        phan, cur, h = [], [], 0
+        for b in khoi:
+            if cur and h + b.height > cao_max and len(cur) > 2:
+                phan.append(cur)
+                cur, h = [khoi[0]], khoi[0].height
+            cur.append(b)
+            h += b.height
+        phan.append(cur)
+        anh = []
+        for j, ps in enumerate(phan):
+            im = Image.new('RGB', (rong, sum(b.height for b in ps)), 'white')
+            y = 0
+            for b in ps:
+                im.paste(b, (0, y))
+                y += b.height
+            q = os.path.join(out, f'ct{k}_{j + 1}.png')
+            im.save(q)
+            anh.append(q)
+        ra.append((ten, anh))
+    return ra
 
 
 def gom_trang(ds, goc, rong=1800, cao_max=4800):
