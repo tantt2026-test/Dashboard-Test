@@ -838,6 +838,12 @@ def gui_trang_cv(z, chat, cv, bao=None):
         goc = os.path.join(out, f'{k:02d}')
         subprocess.run(['pdftoppm', '-png', '-r', '170', '-l', str(min(60, MAX_TRANG_CV - da)), p, goc], capture_output=True, timeout=600)  # CV dài (Visibility 35 tr) vẫn gửi đủ
         ds = [os.path.join(out, f) for f in sorted(f for f in os.listdir(out) if f.startswith(f'{k:02d}-') and f.endswith('.png'))]
+        if la_slide(p):  # file trình chiếu (PPT xuất PDF): mỗi slide 1 ảnh (Tân chốt 01/01/2027)
+            for j, q in enumerate(ds):
+                render.nhe(q)
+                z.photo(chat, q, ten + (f' • Slide {j + 1}/{len(ds)}' if len(ds) > 1 else ''))
+            da += len(ds)
+            continue
         phan = gom_trang(ds, os.path.join(out, f'{k:02d}_gom'))  # Tân chốt 01/01/2027: gom các trang 1 CV thành 1 ảnh dài (CV dài thì vài phần)
         for j, (q, a, b) in enumerate(phan):
             render.nhe(q)
@@ -960,6 +966,18 @@ def tach_chuong_trinh(p, out, rong=1800, cao_max=5200):
             anh.append(q)
         ra.append((ten, anh))
     return ra
+
+
+def la_slide(p):
+    """PDF xuất từ PowerPoint / trang khổ ngang 16:9, 4:3 kiểu slide → True."""
+    with contextlib.suppress(Exception):
+        r = subprocess.run(['pdfinfo', p], capture_output=True, text=True, timeout=30).stdout
+        if re.search(r'(?im)^(creator|producer):.*power\s*point', r):
+            return True
+        m = re.search(r'Page size:\s*([\d.]+)\s*x\s*([\d.]+)', r)
+        if m and float(m.group(1)) / float(m.group(2)) > 1.5:  # A4 ngang = 1.41, slide 16:9 = 1.78
+            return True
+    return False
 
 
 def gom_trang(ds, goc, rong=1800, cao_max=4800):
