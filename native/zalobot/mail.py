@@ -836,7 +836,8 @@ def gui_trang_cv(z, chat, cv, bao=None):
             da += len(cts)
             continue
         goc = os.path.join(out, f'{k:02d}')
-        subprocess.run(['pdftoppm', '-png', '-r', '170', '-l', str(min(60, MAX_TRANG_CV - da)), p, goc], capture_output=True, timeout=600)  # CV dài (Visibility 35 tr) vẫn gửi đủ
+        het = trang_can_gui(p)  # CV lương KPI: chỉ tới hết phần MOQ, bỏ phần quy định chung / thanh toán (Tân chốt 01/01/2027)
+        subprocess.run(['pdftoppm', '-png', '-r', '170', '-l', str(min(60, MAX_TRANG_CV - da, het or 999)), p, goc], capture_output=True, timeout=600)  # CV dài (Visibility 35 tr) vẫn gửi đủ
         ds = [os.path.join(out, f) for f in sorted(f for f in os.listdir(out) if f.startswith(f'{k:02d}-') and f.endswith('.png'))]
         if la_slide(p):  # file trình chiếu (PPT xuất PDF): mỗi slide 1 ảnh (Tân chốt 01/01/2027)
             for j, q in enumerate(ds):
@@ -966,6 +967,24 @@ def tach_chuong_trinh(p, out, rong=1800, cao_max=5200):
             anh.append(q)
         ra.append((ten, anh))
     return ra
+
+
+CAT_LUONG = r'M[ỘO]T S[ỐO] QUY [ĐD][ỊI]NH CHUNG|QUY TR[ÌI]NH THANH TO[ÁA]N L[ƯU][ƠO]NG'
+
+
+def trang_can_gui(p):
+    """CV lương / xét KPI ĐDKD → số trang cuối cần gửi (trước mục 'Một số quy định chung'); CV khác → None (gửi hết)."""
+    with contextlib.suppress(Exception):
+        so, vv = _vv(p)
+        if not re.search(r'(?i)l[ưu][ơo]ng|KPI', vv + ' ' + os.path.basename(p)):
+            return None
+        n = so_trang(p) or 0
+        for pg in range(2, n + 1):
+            t = subprocess.run(['pdftotext', '-f', str(pg), '-l', str(pg), p, '-'], capture_output=True, text=True, timeout=30).stdout
+            m = re.search(CAT_LUONG, t, re.I)
+            if m:
+                return pg - 1 if len(t[:m.start()].strip()) < 0.3 * len(t.strip()) else pg  # mục mới ở đầu trang → dừng ở trang trước
+    return None
 
 
 def la_slide(p):
