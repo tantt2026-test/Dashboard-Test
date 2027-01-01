@@ -674,50 +674,133 @@ def ten_cv(p, ten_f):
 def hoi_chon(z, chat, ds, nhom=False, x=None):
     """Hỏi Anh gửi toàn bộ hay CV nào trước khi gửi ảnh (Tân chốt 01/01/2027: không tự gửi hết)."""
     CHON[chat] = {'ds': ds, 'nhom': nhom, 'luc': time.time(), 'x': x}
+    _luu_chon()
     z.text(chat, f"📎 {len(ds)} công văn ({sum(d['trang'] for d in ds)} trang)" + (' sẽ gửi vào NHÓM CÔNG VĂN' if nhom else '') + ':\n'
            + '\n'.join(f"{k + 1}. {d['ten']} ({d['trang']} tr)" for k, d in enumerate(ds))
-           + '\n\n👉 Anh muốn gửi toàn bộ hay CV nào? Nhắn "tất cả", hoặc số CV (vd "1, 3" hay "2-4"); "bỏ" để thôi.'
-           + ('' if nhom else ' Thêm chữ "nhóm" (vd "tất cả nhóm") để gửi vào nhóm Công Văn.'))
+           + '\n\n👉 Anh muốn gửi toàn bộ hay CV nào? Nhắn "gửi tất cả", "gửi 1, 3", "gửi hết trừ CV 2"'
+           + ('' if nhom else '; thêm "nhóm" để gửi vào nhóm Công Văn (vd "gửi tất cả vào nhóm", "gửi nhóm bỏ CV 2")') + '; hẹn giờ: "gửi vào nhóm lúc 07:00 ngày mai"; "bỏ" để thôi.')
 
 
-_CHU_CHON = {'gui', 'cv', 'so', 'va', 'voi', 'nha', 'nhe', 'anh', 'em', 'di', 'cho', 'toi', 'minh', 'thoi', 'cong', 'van', 'trang', 'vao', 'nhom', 'group', 'den', 'giup', 'la', 'ok', 'duoc', 'roi', 'ca', 'gui'}
+_CHU_CHON = {'gui', 'cv', 'so', 'va', 'voi', 'nha', 'nhe', 'anh', 'em', 'di', 'cho', 'toi', 'minh', 'thoi', 'cong', 'van', 'trang', 'vao', 'nhom', 'group', 'den',
+             'giup', 'la', 'ok', 'duoc', 'roi', 'ca', 'lai', 'nay', 'chi', 'giu', 'de', 'dum', 'luon', 'nua', 'sang', 'qua', 'trong', 'danh', 'sach', 'ra', 'con'}
+_TAT_CA = r'(?<![a-z])(tat ca|het|toan bo|all|ca bo|full|moi cv|ca danh sach)(?![a-z])'
+_BO = r'(?<![a-z])(bo|tru|loai|ngoai tru|khong gui|khong lay|bo ra|loai ra|tru ra)(?![a-z])'
+
+
+def _so_chon(tu):
+    """Các số CV trong dãy chữ (hiểu '2 đến 4' = 2,3,4)."""
+    ra = []
+    for k, w in enumerate(tu):
+        if w.isdigit():
+            if k >= 2 and tu[k - 1] == 'den' and tu[k - 2].isdigit():
+                ra += range(int(tu[k - 2]) + 1, int(w) + 1)
+            else:
+                ra.append(int(w))
+    return list(dict.fromkeys(ra))
+
+
+_GIO = re.compile(r'(?:v[aà]o\s+)?(?:l[uú]c\s+)?(\d{1,2})\s*(?::|gi[oờ]|h|g)\s*(\d{2})?(?:\s*(?:ph[uú]t|p))?(?![\d/])', re.I)
+
+
+def _hen_gio(text):
+    """'lúc 07:00 ngày mai', '7h sáng mai', '15h30 hôm nay', '8:00 ngày 03/01' → (datetime | None, chữ còn lại đã bỏ phần giờ)."""
+    t = text
+    m = _GIO.search(t)
+    if not m:
+        return None, text
+    h, p = int(m.group(1)), int(m.group(2) or 0)
+    t = t[:m.start()] + ' ' + t[m.end():]
+    q = query.norm(t)
+    if re.search(r'\b(chieu|toi)\b', q) and h < 12:
+        h += 12
+    if h > 23 or p > 59:
+        return None, text
+    hom = dt.date.today()
+    d = re.search(r'(?:ng[aà]y\s+)?(\d{1,2})[/.-](\d{1,2})(?:[/.-](\d{2,4}))?', t)
+    if d:
+        nam = int(d.group(3)) if d.group(3) else hom.year
+        nam += 2000 if nam < 100 else 0
+        with contextlib.suppress(ValueError):
+            hom = dt.date(nam, int(d.group(2)), int(d.group(1)))
+        t = t[:d.start()] + ' ' + t[d.end():]
+    elif re.search(r'\b(ngay mai|sang mai|chieu mai|toi mai|mai)\b', q):
+        hom += dt.timedelta(days=1)
+    elif re.search(r'\b(ngay kia|mot)\b', q):
+        hom += dt.timedelta(days=2)
+    t = re.sub(r'(?i)\b(ngày mai|sáng mai|chiều mai|tối mai|hôm nay|ngày kia|ngày|mai|sáng|chiều|tối|trưa)\b', ' ', t)
+    return dt.datetime.combine(hom, dt.time(h, p)), t
+
+
+def _luu_chon():
+    with contextlib.suppress(Exception):
+        _sua(chon=CHON)  # khởi động lại bot (cập nhật code) vẫn nhớ danh sách đang chờ Anh chọn
 
 
 def chon(z, chat, text):
-    """Anh trả lời câu hỏi chọn CV → gửi đúng CV đã chọn. → True nếu tin này là câu chọn."""
+    """Anh trả lời câu hỏi chọn CV → gửi đúng CV đã chọn. → True nếu tin này là câu chọn.
+    Hiểu (Tân chốt 01/01/2027): "gửi tất cả / gửi hết / gửi all", "1, 3", "2-4", "gửi CV 3",
+    "gửi tất cả bỏ CV số 2", "gửi hết trừ CV 2", "gửi tất cả vào nhóm", "gửi nhóm trừ CV 1", "gửi nhóm loại CV số 3", "bỏ" = thôi."""
+    if not CHON and cfg().get('chon'):
+        CHON.update(cfg()['chon'])
     c = CHON.get(chat)
     if not c or time.time() - c['luc'] > 3600:
         return False
+    luc, text = _hen_gio(text)
     q = query.norm(re.sub(r'\s*[-–]\s*', ' den ', text))
-    if q in ('bo', 'thoi', 'huy', 'khong', 'bo qua', 'khong gui', 'thoi khoi', 'khoi', 'dung'):
+    if q in ('bo', 'thoi', 'huy', 'khong', 'bo qua', 'khong gui', 'thoi khoi', 'khoi', 'dung', 'thoi khong gui', 'huy bo', 'khong can'):
         CHON.pop(chat, None)
+        _luu_chon()
         z.text(chat, 'Dạ em không gửi nữa ạ.')
         return True
     tu = q.split()
+    la_chu = set(_CHU_CHON) | {'tat', 'het', 'toan', 'bo', 'all', 'full', 'moi', 'tru', 'loai', 'ngoai', 'khong', 'lay', 'luc', 'hen', 'gio', 'rieng', 'sau', 'hom', 'nay'}
+    if luc and not tu:
+        tu, q = ['gui', 'tat', 'ca'], 'gui tat ca'  # chỉ nói giờ ("gửi lúc 7h mai") → cả danh sách
+    if not tu or not all(w.isdigit() or w in la_chu for w in tu):
+        return False  # câu khác (hỏi số, hỏi mail…) → để bot hiểu như thường
     nhom = c['nhom'] or 'nhom' in tu or 'group' in tu
     n = len(c['ds'])
-    if re.search(r'(?<![a-z])(tat ca|het|toan bo|all|ca bo|full)(?![a-z])', q) and all(w in _CHU_CHON | {'tat', 'het', 'toan', 'bo', 'all', 'full'} for w in tu):
-        idx = list(range(n))
-    elif any(w.isdigit() for w in tu) and all(w.isdigit() or w in _CHU_CHON for w in tu):
-        idx = []
-        for k, w in enumerate(tu):
-            if w.isdigit():
-                if k >= 2 and tu[k - 1] == 'den' and tu[k - 2].isdigit():
-                    idx += range(int(tu[k - 2]), int(w) + 1)
-                else:
-                    idx.append(int(w))
-        idx = [i - 1 for i in dict.fromkeys(idx)]
-        if any(i < 0 or i >= n for i in idx):
-            z.text(chat, f'Dạ chỉ có CV số 1 đến {n} thôi Anh, Anh nhắn lại giúp em nha.')
-            return True
-    else:
+    m = re.search(_BO, q)
+    dau, sau = (q[:m.start()], q[m.end():]) if m else (q, '')
+    lay, bo = _so_chon(dau.split()), _so_chon(sau.split())
+    tat = re.search(_TAT_CA, dau) or (m and not lay) or (not lay and not bo and ('nhom' in tu or 'group' in tu) and 'gui' in tu) or (luc and not lay and not bo)
+    if m and not bo:
+        return False  # "bỏ" mà không nói bỏ CV nào → không đoán
+    if not tat and not lay:
         return False
+    chon_so = [k + 1 for k in range(n)] if tat else lay
+    chon_so = [k for k in chon_so if k not in bo]
+    sai = [k for k in lay + bo if k < 1 or k > n]
+    if sai or not chon_so:
+        z.text(chat, f'Dạ danh sách chỉ có CV số 1 đến {n} thôi Anh, Anh nhắn lại giúp em nha.' if sai else 'Dạ vậy là không còn CV nào để gửi ạ. Anh nhắn lại giúp em nha.')
+        return True
+    idx = [k - 1 for k in chon_so]
     nc = cfg().get('nhom')
+    if luc and not nhom and 'rieng' not in tu:
+        nhom = True  # hẹn giờ gửi thì hiểu là gửi vào nhóm Công Văn (gửi riêng Anh thì xem ngay được)
     if nhom and not nc:
         z.text(chat, 'Dạ em chưa biết nhóm Công Văn. Anh thêm bot vào nhóm, tag bot nhắn "đặt nhóm công văn" rồi nhắn lại lựa chọn giúp em nha.')
         return True
-    CHON.pop(chat, None)
     ds = [c['ds'][i] for i in idx]
+    if luc:
+        if luc <= dt.datetime.now():
+            z.text(chat, f'Dạ {luc:%H:%M %d/%m} đã qua rồi Anh, Anh nhắn lại giờ khác giúp em nha.')
+            return True
+        CHON.pop(chat, None)
+        _luu_chon()
+        with KHOA:
+            hen = cfg().get('hen') or []
+            so = max([h['so'] for h in hen] + [0]) + 1
+            hen.append({'so': so, 'luc': luc.isoformat(), 'nhom': bool(nhom), 'chat': chat, 'x': c.get('x'), 'ds': [{'p': d['p'], 'ten': d['ten'], 'trang': d['trang']} for d in ds]})
+            _sua(hen=hen)
+        thu = ('Thứ 2', 'Thứ 3', 'Thứ 4', 'Thứ 5', 'Thứ 6', 'Thứ 7', 'Chủ nhật')[luc.weekday()]
+        _log(f'mail: hẹn gửi {len(ds)} CV lúc {luc:%H:%M %d/%m}')
+        z.text(chat, f"⏰ Dạ em hẹn gửi {len(ds)} CV ({sum(d['trang'] for d in ds)} trang) " + ('vào nhóm Công Văn' if nhom else 'cho Anh')
+               + f" lúc {luc:%H:%M} {thu} {luc:%d/%m} (hẹn số {so}):\n" + '\n'.join(f"• {d['ten']}" for d in ds)
+               + '\nAnh nhắn "lịch CV" để xem, "huỷ hẹn ' + str(so) + '" để huỷ.')
+        return True
+    CHON.pop(chat, None)
+    _luu_chon()
     z.text(chat, f"Dạ em gửi {len(ds)} CV ({sum(d['trang'] for d in ds)} trang)" + (' vào nhóm Công Văn' if nhom else '') + '…')
     gui_trang_cv(z, nc if nhom else chat, [(d['p'], d['ten']) for d in ds], bao=chat)
     if nhom:
@@ -889,6 +972,60 @@ def ai(ten, a, z, chat):
     raise ValueError('không có công cụ này')
 
 
+def chay_hen(z):
+    """Tới giờ hẹn → gửi CV (gọi mỗi 30 giây từ luồng mail)."""
+    with KHOA:
+        hen = cfg().get('hen') or []
+        toi = [h for h in hen if dt.datetime.fromisoformat(h['luc']) <= dt.datetime.now()]
+        if not toi:
+            return
+        _sua(hen=[h for h in hen if h not in toi])  # xoá trước khi gửi: bot có chết giữa chừng cũng không gửi lặp
+    for h in toi:
+        try:
+            tre = (dt.datetime.now() - dt.datetime.fromisoformat(h['luc'])).total_seconds()
+            if tre > 6 * 3600:  # bot tắt quá lâu → không gửi muộn, báo Anh
+                z.text(h['chat'], f"⚠️ Hẹn số {h['so']} ({len(h['ds'])} CV lúc {h['luc'][11:16]} {h['luc'][8:10]}/{h['luc'][5:7]}) em lỡ giờ (bot tắt), chưa gửi. Anh nhắn lại giúp em nha.")
+                continue
+            nc = cfg().get('nhom')
+            ds = [d for d in h['ds'] if os.path.exists(d['p'])]
+            if h['nhom'] and not nc:
+                z.text(h['chat'], f"⚠️ Tới giờ hẹn số {h['so']} nhưng em chưa biết nhóm Công Văn, chưa gửi được ạ.")
+                continue
+            gui_trang_cv(z, nc if h['nhom'] else h['chat'], [(d['p'], d['ten']) for d in ds], bao=h['chat'])
+            _log(f"mail: đã gửi hẹn số {h['so']} ({len(ds)} CV)")
+            z.text(h['chat'], f"✅ Đã gửi {len(ds)} CV " + ('vào nhóm Công Văn' if h['nhom'] else '') + f" theo hẹn {h['luc'][11:16]}." + (f" ({len(h['ds']) - len(ds)} file không còn trên máy)" if len(ds) < len(h['ds']) else ''))
+            if h.get('x') and h['nhom']:
+                x = (cfg().get('ds') or {}).get(str(h['x']))
+                if x:
+                    x.update(trang_thai='da', luc_gui=dt.datetime.now().strftime('%H:%M %d/%m'))
+                    _luu_thu(x)
+        except Exception as e:  # noqa: BLE001
+            _log('mail: gửi hẹn lỗi', type(e).__name__, str(e)[:150])
+
+
+def lenh_hen(z, chat, q):
+    """'lịch CV' / 'huỷ hẹn 2' → True nếu đã xử lý."""
+    hen = cfg().get('hen') or []
+    if q in ('lich cv', 'lich cong van', 'hen cv', 'lich hen cv', 'xem hen', 'lich gui cv', 'ds hen'):
+        z.text(chat, ('⏰ Lịch gửi CV đã hẹn:\n' + '\n'.join(f"{h['so']}. {h['luc'][11:16]} {h['luc'][8:10]}/{h['luc'][5:7]} • {len(h['ds'])} CV • " + ('nhóm Công Văn' if h['nhom'] else 'riêng Anh')
+                                                          + ''.join(f"\n   – {d['ten']}" for d in h['ds'][:6]) for h in hen) + '\n\nHuỷ: nhắn "huỷ hẹn <số>".') if hen else 'Dạ hiện không có hẹn gửi CV nào ạ.')
+        return True
+    m = re.fullmatch(r'(?:huy|bo|xoa)\s+(?:hen|lich)(?:\s+(?:cv|so))*\s*(\d+|het|tat ca)?', q)
+    if not m:
+        return False
+    if not m.group(1):
+        z.text(chat, 'Dạ Anh muốn huỷ hẹn số mấy? Nhắn "lịch CV" để xem số hẹn ạ.') if len(hen) != 1 else None
+        if len(hen) != 1:
+            return True
+    bo = hen if m.group(1) in ('het', 'tat ca') else [h for h in hen if str(h['so']) == (m.group(1) or str(hen[0]['so']))]
+    if not bo:
+        z.text(chat, f'Dạ không có hẹn số {m.group(1)} ạ.')
+        return True
+    _sua(hen=[h for h in hen if h not in bo])
+    z.text(chat, f"✅ Đã huỷ {len(bo)} hẹn gửi CV.")
+    return True
+
+
 def _chay(z):
     bao_het = 0
     while True:
@@ -907,7 +1044,10 @@ def _chay(z):
             n = int(cfg().get('loi', 0)) + 1
             _sua(loi=n)
             _log('mail: lỗi', type(e).__name__, str(e)[:150])
-        time.sleep(CHU_KY)
+        for _ in range(CHU_KY // 30):  # giữa 2 lần xem hộp thư: 30 giây kiểm hẹn gửi CV 1 lần
+            with contextlib.suppress(Exception):
+                chay_hen(z)
+            time.sleep(30)
 
 
 def bat_dau(z, log):
@@ -989,6 +1129,8 @@ def lenh(z, chat, text):
     if chat.startswith('zgr-'):
         return False
     if chon(z, chat, text):
+        return True
+    if lenh_hen(z, chat, query.norm(text)):
         return True
     q, goc = query.norm(text), text.strip()
     c = cfg()

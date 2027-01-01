@@ -16,6 +16,7 @@ import ssl
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 import traceback
 import urllib.error
@@ -1033,6 +1034,18 @@ def try_pair(uid, text):
 def group_cmd(z, uid, gid, text):
     """Bật / tắt nhóm (người dùng đã ghép mới gọi được). → True nếu đã xử lý xong tin này."""
     q, groups, sch = query.norm(text), _load(GROUPS, []), _load(SCHED, [])
+    if re.search(r'\b(active|activate|kich hoat|bat|mo)\b.*\b(nhom|group|gr)\b', q) and len(q.split()) <= 10 and q not in ('bat nhom', 'bat group', 'mo nhom'):
+        # "Hi em, active nhóm này nhé!" (Tân chốt 01/01/2027): bật nhóm; chưa có nhóm Công Văn thì nhận nhóm này làm nhóm Công Văn
+        if gid not in groups:
+            _save(GROUPS, groups + [gid])
+        cv = not mail.cfg().get('nhom') or mail.cfg().get('nhom') == gid
+        if cv:
+            mail._sua(nhom=gid)
+        log('active nhóm' + (' (nhóm Công Văn)' if cv else ''))
+        z.text(gid, 'Dạ em đã active nhóm này rồi ạ ✅ Anh tag em rồi hỏi là em trả lời, cả nhóm cùng thấy.'
+               + ('\n📄 Đây là nhóm Công Văn: em chỉ gửi công văn vào đây khi Anh Tân duyệt.' if cv else '')
+               + '\nEm không tự gửi báo cáo theo giờ vào nhóm này.')
+        return True
     if q in ('bat nhom', 'bat group', 'mo nhom'):
         if gid not in groups:
             _save(GROUPS, groups + [gid])
@@ -1127,8 +1140,16 @@ def main():
             if r.get('error_code') == 408 and sec >= 30 and time.time() - data.checked > 600:  # rảnh, chưa tới giờ gửi → lấy data mới
                 with ai.KHOA:
                     data.refresh()
-                    if not data.restart:
-                        san_sang(data)
+                if not data.restart and not getattr(data, 'dang_tinh', False):  # tính sẵn data tìm kiếm ở luồng riêng: vẫn nhận tin Anh nhắn trong lúc tính (01/01/2027 bot im ~5 phút sau khởi động)
+                    data.dang_tinh = True
+
+                    def _tinh():
+                        try:
+                            with ai.KHOA:
+                                san_sang(data)
+                        finally:
+                            data.dang_tinh = False
+                    threading.Thread(target=_tinh, daemon=True).start()
             if r.get('error_code') != 408:  # 408: hết 30s không có tin
                 log('getUpdates', r.get('error_code'), str(r.get('description'))[:150])
                 time.sleep(10)
