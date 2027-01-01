@@ -827,13 +827,54 @@ def gui_trang_cv(z, chat, cv, bao=None):
             break
         goc = os.path.join(out, f'{k:02d}')
         subprocess.run(['pdftoppm', '-png', '-r', '170', '-l', str(min(60, MAX_TRANG_CV - da)), p, goc], capture_output=True, timeout=600)  # CV dài (Visibility 35 tr) vẫn gửi đủ
-        ds = sorted(f for f in os.listdir(out) if f.startswith(f'{k:02d}-') and f.endswith('.png'))
-        for j, f in enumerate(ds):
-            q = os.path.join(out, f)
+        ds = [os.path.join(out, f) for f in sorted(f for f in os.listdir(out) if f.startswith(f'{k:02d}-') and f.endswith('.png'))]
+        phan = gom_trang(ds, os.path.join(out, f'{k:02d}_gom'))  # Tân chốt 01/01/2027: gom các trang 1 CV thành 1 ảnh dài (CV dài thì vài phần)
+        for j, (q, a, b) in enumerate(phan):
             render.nhe(q)
-            z.photo(chat, q, ten + (f' • Trang {j + 1}/{len(ds)}' if len(ds) > 1 else ''))
-            da += 1
+            z.photo(chat, q, ten + (f' • Phần {j + 1}/{len(phan)} (tr {a}–{b}/{len(ds)})' if len(phan) > 1 else (f' • {len(ds)} trang' if len(ds) > 1 else '')))
+        da += len(ds)
     shutil.rmtree(out, ignore_errors=True)
+
+
+def gom_trang(ds, goc, rong=1800, cao_max=4800):
+    """Ảnh từng trang → ghép dọc thành ảnh dài (cắt lề trắng, vạch ngăn trang). Quá cao_max px thì tách phần để Zalo không làm mờ.
+    → [(file, trang đầu, trang cuối)]"""
+    from PIL import Image, ImageChops, ImageDraw
+    tr = []
+    for f in ds:
+        im = Image.open(f).convert('RGB')
+        nen = Image.new('RGB', im.size, (255, 255, 255))
+        hop = ImageChops.difference(im, nen).convert('L').point(lambda v: 255 if v > 18 else 0).getbbox()
+        if hop:
+            l, t, r, b = hop
+            im = im.crop((max(0, l - 24), max(0, t - 24), min(im.width, r + 24), min(im.height, b + 24)))
+        if im.width != rong:
+            im = im.resize((rong, max(1, round(im.height * rong / im.width))), Image.LANCZOS)
+        tr.append(im)
+    phan, cur = [], []
+    for k, im in enumerate(tr):
+        if cur and sum(x.height + 30 for _, x in cur) + im.height > cao_max:
+            phan.append(cur)
+            cur = []
+        cur.append((k + 1, im))
+    if cur:
+        phan.append(cur)
+    ra = []
+    for j, ps in enumerate(phan):
+        h = sum(x.height for _, x in ps) + 30 * (len(ps) - 1)
+        anh = Image.new('RGB', (rong, h), (255, 255, 255))
+        y = 0
+        ve = ImageDraw.Draw(anh)
+        for n, (_, x) in enumerate(ps):
+            anh.paste(x, (0, y))
+            y += x.height
+            if n < len(ps) - 1:
+                ve.rectangle((0, y + 12, rong, y + 17), fill=(200, 200, 200))
+                y += 30
+        q = f'{goc}_{j + 1}.png'
+        anh.save(q)
+        ra.append((q, ps[0][0], ps[-1][0]))
+    return ra
 
 
 def _vv(p):
