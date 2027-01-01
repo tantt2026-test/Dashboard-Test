@@ -228,8 +228,21 @@ class Data:
         return r
 
     def months(self):
+        """Tháng có data VÀ App.py đã cài cấu hình (đầu tháng mới Onetech đã đẩy data mà App.py chưa có tháng đó → coi như chưa có, dùng tháng trước; 01/01/2027 bot lỗi KeyError 'Thang01')."""
         d = os.path.join(REPO, 'data')
-        return sorted(x for x in os.listdir(d) if x.startswith('Thang') and os.path.isdir(os.path.join(d, x)))
+        co = self._thang_app()
+        return sorted(x for x in os.listdir(d) if x.startswith('Thang') and os.path.isdir(os.path.join(d, x)) and (not co or x in co))
+
+    def _thang_app(self):
+        f = os.path.join(REPO, 'App.py')
+        try:
+            m = os.path.getmtime(f)
+            if getattr(self, '_ta', (None,))[0] != m:
+                with open(f, encoding='utf-8') as h:
+                    self._ta = (m, set(re.findall(r"(?m)^    '(Thang\d\d)': \{", h.read())))
+            return self._ta[1]
+        except OSError:
+            return set()
 
     def plan(self, mk):
         if self.plan_day != dt.date.today():  # ngày mặc định của App.py đổi theo hôm nay
