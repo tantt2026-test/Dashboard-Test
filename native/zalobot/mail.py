@@ -430,10 +430,14 @@ TOOLS = [
          'so_luong': {'type': 'integer', 'description': 'tối đa bao nhiêu thư (mặc định 10, tối đa 25)'}}, 'additionalProperties': False}},
     {'name': 'mail_doc', 'description': 'Đọc đầy đủ 1 mail theo mã (M1…) từ mail_tim: người gửi, người nhận, nội dung, danh sách file đính kèm và chữ trong file PDF đính kèm.',
      'inputSchema': {'type': 'object', 'properties': {'ma': {'type': 'string'}}, 'required': ['ma'], 'additionalProperties': False}},
-    {'name': 'mail_chup', 'description': 'Chụp ảnh chi tiết các mail (mã M…) gửi kèm sau câu trả lời. Mail CHƯA ĐỌC tìm bằng mail_tim đã tự được chụp, chỉ dùng thêm khi Anh muốn xem ảnh mail đã đọc.',
+    {'name': 'mail_chup', 'description': 'Chụp ảnh chi tiết các mail (mã M…) gửi kèm sau câu trả lời. Mail CHƯA ĐỌC tìm bằng mail_tim (chua_doc=true) đã tự được chụp, chỉ dùng thêm khi Anh muốn xem ảnh mail đã đọc.',
      'inputSchema': {'type': 'object', 'properties': {'ma': {'type': 'array', 'items': {'type': 'string'}}}, 'required': ['ma'], 'additionalProperties': False}},
     {'name': 'mail_tep', 'description': 'Liệt kê file PDF công văn đính kèm của 1 mail (mã M…): mã F1, F2…, tên file, số CV, dòng "V/v" (nội dung CV), số trang. Dùng trước mail_chup_cv.',
      'inputSchema': {'type': 'object', 'properties': {'ma': {'type': 'string'}}, 'required': ['ma'], 'additionalProperties': False}},
+    {'name': 'mail_doc_tep', 'description': 'Đọc KỸ TOÀN BỘ 1 file PDF công văn (mã F… từ mail_tep): trả về đủ chữ cả file; file scan thì trả ảnh các trang để em nhìn. '
+     'Dùng khi Anh hỏi nội dung / điều kiện / mức thưởng / so sánh công văn.',
+     'inputSchema': {'type': 'object', 'properties': {'f': {'type': 'string'}, 'trang': {'type': 'array', 'items': {'type': 'integer'}, 'description': 'chỉ khi file scan: các trang cần xem'}},
+                     'required': ['f'], 'additionalProperties': False}},
     {'name': 'mail_chup_cv', 'description': 'Chuẩn bị chụp công văn PDF đính kèm mail (MỖI TRANG 1 ẢNH). Sau câu trả lời hệ thống hỏi Anh chọn gửi toàn bộ hay CV nào rồi mới gửi. LUÔN dùng khi Anh bảo gửi / chụp / xem công văn, CVKM, CV trưng bày… trong mail '
      '(KHÔNG tự dựng bảng tóm tắt bằng chay_python cho loại câu này). ten = chú thích ảnh theo NỘI DUNG CV, ngắn gọn, tiếng Việt có dấu: CV khuyến mại bắt đầu bằng "CVKM" (vd "CVKM Combo", '
      '"CVKM Mã Z SMVL"), loại khác bắt đầu bằng "CV" (vd "CV Trưng bày Kệ sắt Meat", "CV Thưởng ĐDKD Bia", "CV Sampling Vivant", "CV Cuộc thi ảnh Cà phê"). Bỏ trống tep = mọi file PDF của mail.',
@@ -449,9 +453,10 @@ HUONG_DAN_AI = """
 
 MAIL OUTLOOK CỦA ANH (chỉ trong chat riêng này; công cụ mail_tim, mail_doc, mail_dua_duyet)
 - Anh hỏi về mail / email / thư / công văn qua mail → gọi mail_tim (chưa đọc, từ khoá, số ngày hợp với câu hỏi), cần chi tiết thì mail_doc. Không đoán, không bịa nội dung thư.
-- Mỗi mail CHƯA ĐỌC trong kết quả mail_tim sẽ tự được chụp ảnh chi tiết gửi ngay sau câu trả lời (không cần gọi gui_anh); cuối câu trả lời ghi 1 dòng "Em gửi kèm ảnh N mail chưa đọc bên dưới ạ."
+- Anh hỏi mail CHƯA ĐỌC → mail_tim với chua_doc=true; mỗi mail CHƯA ĐỌC trong kết quả đó sẽ tự được chụp ảnh chi tiết gửi ngay sau câu trả lời (không cần gọi gui_anh); cuối câu trả lời ghi 1 dòng "Em gửi kèm ảnh N mail chưa đọc bên dưới ạ."
 - Trả lời ngắn, KHÔNG theo khuôn Bottom 3: dòng 1 nêu số thư; rồi mỗi thư 1 dòng "• HH:MM dd/mm – Người gửi – Tiêu đề: ý chính". Thư quan trọng (CTKM, giá, khoá sổ, lương thưởng, hạn chót) đưa lên đầu. Không cần ảnh.
 - Anh bảo gửi / chụp / xem CÔNG VĂN (CVKM, CV trưng bày, thưởng, sampling…) trong mail → mail_tim tìm mail, mail_tep lấy danh sách file, rồi mail_chup_cv với ten cho TỪNG file theo nội dung "V/v" (CVKM … / CV …; Anh bảo gửi nhóm Công Văn thì nhom=true). KHÔNG tự gửi ảnh: hệ thống sẽ gửi danh sách đánh số và hỏi Anh chọn toàn bộ hay CV nào (Anh chốt 01/01/2027). Câu trả lời chỉ 1 dòng, vd "Dạ mail chị Tuyết 19:38 31/12 có 4 CVKM, Anh chọn giúp em bên dưới ạ." KHÔNG liệt kê lại, không dựng bảng tóm tắt, không gửi ảnh khác.
+- Anh hỏi NỘI DUNG công văn (điều kiện, mức KM, thưởng, so sánh tháng…) → mail_tim, mail_tep, rồi mail_doc_tep từng file cần đọc; trả lời đúng số trong CV. Chỉ hỏi nội dung thì KHÔNG gọi mail_chup_cv (không gửi danh sách chọn ảnh), trừ khi Anh bảo gửi / chụp.
 - Anh bảo gửi mail nào vào nhóm Công Văn → mail_dua_duyet, rồi nhắc Anh nhắn "duyệt N". Em không tự gửi nhóm."""
 
 
@@ -668,6 +673,28 @@ def _vv(p):
     return (so.group(1).strip() if so else ''), (re.sub(r'\s+', ' ', vv.group(1)).strip()[:200] if vv else '')
 
 
+def _anh_trang(v, trang=None):
+    """PDF không có chữ (scan) → ảnh các trang (JPEG nhẹ) để AI tự đọc."""
+    import io
+    from PIL import Image
+    ds = [int(x) for x in (trang or [])][:6] or list(range(1, min(v['trang'] or 1, 5) + 1))
+    ra = [{'type': 'text', 'text': f"FILE {v['ten']} ({v['trang']} trang) là bản scan, không có lớp chữ. Đây là ảnh trang {', '.join(map(str, ds))}"
+                                   + (' (muốn xem trang khác thì gọi lại với trang=[…])' if (v['trang'] or 0) > len(ds) else '') + ':'}]
+    with tempfile.TemporaryDirectory() as d:
+        for n in ds:
+            subprocess.run(['pdftoppm', '-jpeg', '-r', '110', '-f', str(n), '-l', str(n), v['p'], os.path.join(d, 'x')], capture_output=True, timeout=120)
+            f = next((os.path.join(d, x) for x in sorted(os.listdir(d)) if x.startswith('x')), None)
+            if not f:
+                continue
+            im = Image.open(f).convert('RGB')
+            im.thumbnail((1600, 1600))
+            b = io.BytesIO()
+            im.save(b, 'JPEG', quality=80)
+            os.remove(f)
+            ra.append({'type': 'image', 'data': base64.b64encode(b.getvalue()).decode(), 'mimeType': 'image/jpeg'})
+    return ra
+
+
 def ai(ten, a, z, chat):
     """Công cụ mail cho não AI → chữ kết quả."""
     if not co_the(chat):
@@ -685,8 +712,9 @@ def ai(ten, a, z, chat):
             f = f'ReceivedDateTime ge {tu}' + (' and IsRead eq false' if a.get('chua_doc') else '')
             ds = _api('/me/mailfolders/inbox/messages?$filter=' + urllib.parse.quote(f) + f'&$orderby=ReceivedDateTime%20desc&$top={n}&{SEL}').get('value', [])
         hop = _api('/me/mailfolders/inbox?$select=UnreadItemCount,TotalItemCount')
-        cho = CHO_ANH.setdefault(chat, [])
-        cho += [m['id'] for m in ds if not m.get('isRead') and m['id'] not in cho]  # thư chưa đọc → chụp gửi kèm sau câu trả lời
+        if a.get('chua_doc'):  # Anh hỏi mail CHƯA ĐỌC → mỗi mail chưa đọc 1 ảnh gửi kèm sau câu trả lời (câu hỏi khác thì không)
+            cho = CHO_ANH.setdefault(chat, [])
+            cho += [m['id'] for m in ds if not m.get('isRead') and m['id'] not in cho]
         dong = [f"{_ma(m['id'])} | {_gio(m)} | {_tu(m)} | {m.get('subject') or '(không tiêu đề)'} | {'CHƯA ĐỌC' if not m.get('isRead') else 'đã đọc'}"
                 + (' | có file đính kèm' if m.get('hasAttachments') else '') + (' | quan trọng' if m.get('importance') == 'High' else '')
                 + f" | {(m.get('bodyPreview') or '').strip()[:220]}" for m in ds]
@@ -704,11 +732,12 @@ def ai(ten, a, z, chat):
                     if at.get('isInline'):
                         continue
                     ra.append(f"FILE ĐÍNH KÈM: {at.get('name')} ({(at.get('size') or 0) // 1024} KB)")
-                    if str(at.get('name', '')).lower().endswith('.pdf') and k < 4 and (at.get('size') or 0) < MAX_TEP:
+                    if str(at.get('name', '')).lower().endswith('.pdf') and k < 3 and (at.get('size') or 0) < MAX_TEP:
                         p = os.path.join(d, f'{k}.pdf')
                         with open(p, 'wb') as f:
                             f.write(base64.b64decode(_api(f"/me/messages/{i}/attachments/{at['id']}").get('contentBytes') or ''))
-                        ra.append('CHỮ TRONG PDF:\n' + _pdf_chu(p))
+                        ra.append('CHỮ TRONG PDF (đoạn đầu):\n' + _pdf_chu(p, 3000))
+            ra.append('Cần đọc kỹ 1 file PDF nào thì gọi mail_tep rồi mail_doc_tep (đọc đủ cả file).')
         return '\n\n'.join(ra)
     if ten == 'mail_chup':
         cho = CHO_ANH.setdefault(chat, [])
@@ -737,6 +766,15 @@ def ai(ten, a, z, chat):
             TEPMA[k] = {'p': p, 'ten': ten_f, 'so': so, 'vv': vv, 'trang': so_trang(p)}
             dong.append(f"{k} | {ten_f} | Số: {so or '?'} | V/v: {vv or '(không đọc được, đoán theo tên file)'} | {TEPMA[k]['trang'] or '?'} trang")
         return f'{len(dong)} file:\n' + '\n'.join(dong)
+    if ten == 'mail_doc_tep':
+        v = TEPMA.get(str(a.get('f') or '').upper().strip())
+        if not v:
+            raise ValueError(f"không có file {a.get('f')}; gọi mail_tep trước. Đang có: {', '.join(TEPMA) or 'chưa có'}")
+        t = subprocess.run(['pdftotext', '-layout', v['p'], '-'], capture_output=True, text=True, timeout=120).stdout
+        t = re.sub(r'[ \t]{3,}', '  ', t).strip()
+        if len(re.sub(r'\s', '', t)) > 200:
+            return f"FILE {v['ten']} ({v['trang']} trang) — toàn bộ chữ:\n" + t[:24000] + ('\n…(còn nữa)' if len(t) > 24000 else '')
+        return _anh_trang(v, a.get('trang'))  # PDF scan (không có lớp chữ) → đưa ảnh trang cho em đọc
     if ten == 'mail_chup_cv':
         ds = a.get('tep') or []
         if not ds and a.get('ma'):
@@ -749,7 +787,9 @@ def ai(ten, a, z, chat):
                 raise ValueError(f"không có file {x.get('f')}; gọi mail_tep trước")
             if all(v['p'] != c['p'] for c in chon):
                 chon.append({'p': v['p'], 'ten': str(x.get('ten') or ten_cv(v['p'], v['ten']))[:120], 'trang': v['trang'] or 1})
-        CHO_HOI[chat] = {'ds': chon, 'nhom': bool(a.get('nhom')), 'luc': time.time()}
+        cu = CHO_HOI.get(chat) or {'ds': [], 'nhom': False}  # gọi nhiều lần trong 1 lượt (nhiều mail) → gộp chung 1 danh sách
+        chon = cu['ds'] + [c for c in chon if all(c['p'] != d['p'] for d in cu['ds'])]
+        CHO_HOI[chat] = {'ds': chon, 'nhom': bool(a.get('nhom')) or cu['nhom'], 'luc': time.time()}
         return (f'Đã ghi nhận {len(chon)} công văn ({sum(c["trang"] for c in chon)} trang). CHƯA gửi ảnh: ngay sau câu trả lời, hệ thống tự gửi danh sách đánh số và hỏi Anh muốn gửi toàn bộ hay CV nào. '
                 'Câu trả lời chỉ 1 dòng (mail nào, bao nhiêu CV), KHÔNG liệt kê lại danh sách.')
     if ten == 'mail_dua_duyet':

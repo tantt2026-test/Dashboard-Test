@@ -780,7 +780,11 @@ class Luot:
                 return self.xoa(a.get('loai'), a.get('so'), a.get('ten'))
             if ten.startswith('mail_'):
                 ra = mail.ai(ten, a, self.z, self.chat)
-                self.nguon.append(ra)
+                if isinstance(ra, list):  # ảnh trang PDF scan: số em đọc từ ảnh không có trong chữ kết quả → không bắt soát số
+                    self.doc_anh = True
+                    self.nguon += [x['text'] for x in ra if x.get('type') == 'text']
+                else:
+                    self.nguon.append(ra)
                 return ra
             raise ValueError('không có công cụ này')
 
@@ -1072,7 +1076,7 @@ def tra_loi(bot, z, data, chat, hoi, tep=(), lich=False):
             return False
         the = ' '.join(re.findall(r'\[(?:DÀI|KHÔNG ẢNH)\]', ra))
         ra = re.sub(r'\s*\[(?:DÀI|KHÔNG ẢNH)\]\s*', '\n', ra).strip()
-        la = [] if web[0] and not l.kq or kem else so_la(ra, '\n'.join(l.nguon))  # số đọc từ ảnh Anh gửi / từ mạng không có trong kết quả tra
+        la = [] if web[0] and not l.kq or kem or getattr(l, 'doc_anh', False) else so_la(ra, '\n'.join(l.nguon))  # số đọc từ ảnh Anh gửi / từ mạng không có trong kết quả tra
         if la:
             bot.log('ai: số lạ', la[:8])
             anh0, l.anh = l.anh, []

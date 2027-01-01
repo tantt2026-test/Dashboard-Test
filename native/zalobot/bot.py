@@ -527,6 +527,8 @@ def cap_cua(text, data):
     q = query.norm(tach_hd(text)[0])
     if not re.search(r'\b(cap|con nhap them)\b', q) or re.search(r'\bvuot\b', q):  # 'vượt cap / vượt trần' → để AI trả lời
         return None
+    if re.search(r'\b(mail|email|e mail|thu|cong van|cv|outlook)\b', q):  # hỏi MAIL / công văn về cap → để AI tìm mail (01/01/2027)
+        return None
     mk = f'Thang{dt.date.today().month:02d}'
     plan = data.plan(mk) if mk in data.months() else next(iter(data.plans.values()))
     q, nvs = query.find_nv(q, plan['nv'])
