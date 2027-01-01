@@ -287,7 +287,7 @@ def so_trang(p):
 
 # ---------- AI tóm tắt ----------
 HE = """Em là trợ lý của Anh Tân (SS Trương Thanh Tân, Masan, team HCM4, NPP Minh Phát Thành). Em tóm tắt 1 email công việc (kèm file đính kèm nếu có) để Anh đọc nhanh trên Zalo.
-Viết tiếng Việt có dấu, câu ngắn kiểu "tác chiến", KHÔNG dùng markdown (không **, không #), tối đa 7 gạch đầu dòng "• ", mỗi dòng ≤ 160 ký tự:
+Viết tiếng Việt có dấu, câu ngắn kiểu "tác chiến", KHÔNG dùng markdown (không **, không #), tối đa 4 gạch đầu dòng "• ", mỗi dòng ≤ 140 ký tự (đi kèm ảnh chụp thư nên chỉ nêu ý chính):
 • Đây là gì (nếu là công văn: số CV, ngày, ai ban hành, áp dụng khu vực/kênh nào, thời gian hiệu lực)
 • Nội dung chính / thay đổi so với trước
 • Con số quan trọng (chỉ tiêu, mức thưởng, giá, % ...) — GIỮ ĐÚNG số trong mail/file, không tự tính, không bịa
@@ -386,6 +386,22 @@ def xem_hop_thu(z):
     return len(moi)
 
 
+def gui_thu_moi(z, chat, x):
+    """Thư mới → ảnh chụp giống Outlook (Tân chốt 01/01/2027) + chú thích ngắn: tóm tắt + lệnh duyệt / bỏ. Chụp lỗi → gửi chữ như cũ."""
+    out = os.path.join(DIR, 'moi')
+    try:
+        ps, _ = chup(x['id'], out)
+        cap = (f"📩 Mail #{x['n']} • {x['tu'].split('<')[0].strip()} • {x['gio'][:11]}\n{x['tom'][:700]}\n\n"
+               f"👉 \"duyệt {x['n']}\" gửi nhóm Công Văn · \"bỏ {x['n']}\" bỏ qua")
+        for k, p in enumerate(ps):
+            z.photo(chat, p, cap if k == len(ps) - 1 else f"📩 Mail #{x['n']} • Phần {k + 1}/{len(ps)}")
+    except Exception as e:  # noqa: BLE001
+        _log('mail: chụp thư mới lỗi', type(e).__name__, str(e)[:120])
+        z.text(chat, tin(x))
+    finally:
+        shutil.rmtree(out, ignore_errors=True)
+
+
 def _nhan(z, m):
     """1 thư → tải file, AI tóm tắt, thêm vào danh sách chờ duyệt, nhắn riêng Anh → số #N."""
     with KHOA:
@@ -406,7 +422,7 @@ def _nhan(z, m):
             shutil.rmtree(os.path.join(DIR, k), ignore_errors=True)
         moc = max(c.get('moc') or '', m.get('receivedDateTime') or '')
         _sua(ds=dsx, moc=moc, da_xem=((c.get('da_xem') or []) + [m['id']])[-300:])
-    z.text(cfg()['chat'], tin(x))
+    gui_thu_moi(z, cfg()['chat'], x)
     _log(f'mail: thư mới #{n}')
     return x
 
@@ -499,21 +515,94 @@ def _ds_nguoi(v, n=6):
     return ', '.join(ten[:n]) + (f' và {len(ten) - n} người khác' if len(ten) > n else '')
 
 
+OUT_CSS = """body{margin:0;background:#fff}#w{display:inline-block;min-width:1100px;max-width:1900px;font:20px/1.45 'Segoe UI',Arial,sans-serif;color:#242424}
+.b{padding:26px 34px 30px}.sj{font-size:29px;font-weight:600;color:#242424;margin:0 0 22px;line-height:1.3}
+.kh{border:1px solid #e1e1e1;border-radius:10px;padding:20px 24px 24px;box-shadow:0 1px 3px rgba(0,0,0,.08)}
+.ng{display:flex;align-items:center;gap:16px}.av{width:56px;height:56px;border-radius:50%;display:flex;align-items:center;justify-content:center;font-size:21px;font-weight:600;flex:none}
+.tn{flex:1;font-size:21px;font-weight:600;color:#0f6cbd}.tg{color:#616161;font-size:18px;white-space:nowrap}
+.dk{display:flex;flex-wrap:wrap;gap:12px;margin:22px 0 8px}.tp{display:flex;align-items:center;gap:12px;border:1px solid #e1e1e1;border-radius:8px;padding:10px 16px;min-width:260px;max-width:420px}
+.ic{width:30px;height:36px;border-radius:4px;color:#fff;font-size:11px;font-weight:700;display:flex;align-items:flex-end;justify-content:center;padding-bottom:4px;box-sizing:border-box;flex:none}
+.tf{overflow:hidden}.tf b{display:block;font-weight:400;font-size:18px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:360px}.tf span{font-size:14px;color:#616161}
+.sl{color:#616161;font-size:16px;margin:6px 0 0}.nd{margin-top:26px;max-height:4200px;overflow:hidden;overflow-wrap:break-word}
+.nd table{table-layout:auto!important;width:auto!important;max-width:100%!important}.nd td,.nd th{width:auto!important;min-width:60px;white-space:normal!important}
+.nd col,.nd colgroup{width:auto!important}.nd *{box-sizing:border-box;white-space:normal!important}.nd img,.nd div,.nd p{max-width:100%!important}
+.nd img[src^=http],.nd img[src^=cid]{display:none}.het{margin-top:14px;padding:10px 14px;background:#f3f3f3;border-radius:8px;color:#555;font-size:17px}"""
+CSP_THU = """<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src data:; style-src 'unsafe-inline'; script-src 'unsafe-inline'">"""  # chỉ ảnh nhúng sẵn, không tải gì từ ngoài
+_MAU_AV = ('#c7e0f4', '#f4d7c7', '#d4ecd4', '#eadcf4', '#f9e6b3', '#cfe9ec')
+_LOAI = {'pdf': ('#d13438', 'PDF'), 'xls': ('#107c41', 'XLS'), 'xlsx': ('#107c41', 'XLS'), 'csv': ('#107c41', 'CSV'), 'doc': ('#185abd', 'DOC'), 'docx': ('#185abd', 'DOC'),
+         'ppt': ('#c43e1c', 'PPT'), 'pptx': ('#c43e1c', 'PPT'), 'zip': ('#8a6a00', 'ZIP'), 'rar': ('#8a6a00', 'RAR'), 'png': ('#6b4fbb', 'IMG'), 'jpg': ('#6b4fbb', 'IMG'), 'jpeg': ('#6b4fbb', 'IMG')}
+
+
+def _anh_ngoai(nd, toi_da=6):
+    """Ảnh trong thư để trên mạng (logo chữ ký…) → tải về nhúng vào trang (Chrome chụp không tải gì từ ngoài). Ảnh lỗi / quá 1MB thì ẩn."""
+    da = {}
+    for u in list(dict.fromkeys(re.findall(r'src=["\'](https://[^"\'\s>]{10,2000})["\']', nd)))[:toi_da]:
+        with contextlib.suppress(Exception):
+            req = urllib.request.Request(html.unescape(u), headers={'User-Agent': UA})
+            with urllib.request.urlopen(req, timeout=8) as r:
+                loai = (r.headers.get('Content-Type') or '').split(';')[0]
+                b = r.read(1_000_001)
+            if loai.startswith('image/') and len(b) <= 1_000_000:
+                da[u] = f'data:{loai};base64,{base64.b64encode(b).decode()}'
+    for u, v in da.items():
+        nd = nd.replace(u, v)
+    return nd
+
+
+def _gio_vn(m):
+    """Giờ kiểu Outlook tiếng Việt: 'T6 01/01/2027 5:55 CH'."""
+    with contextlib.suppress(Exception):
+        t = dt.datetime.fromisoformat(m['receivedDateTime'].replace('Z', '+00:00')).astimezone()
+        thu = ('T2', 'T3', 'T4', 'T5', 'T6', 'T7', 'CN')[t.weekday()]
+        h = t.hour % 12 or 12
+        return f"{thu} {t:%d/%m/%Y} {h}:{t:%M} {'SA' if t.hour < 12 else 'CH'}"
+    return ''
+
+
+def _kb(n):
+    n = n or 0
+    return f'{n / 1048576:.1f} MB'.replace('.', ',') if n >= 1048576 else f'{max(1, round(n / 1024))} KB'
+
+
 def chup(i, out):
-    """1 mail → 1 ảnh chi tiết (tiêu đề, người gửi, người nhận, file đính kèm, nội dung) → (đường dẫn PNG, thư)."""
+    """1 mail → ảnh giống khung đọc thư của Outlook (tiêu đề, người gửi, giờ, file đính kèm, nội dung; ẨN dòng Tới / Cc — Tân chốt 01/01/2027) → ([PNG], thư)."""
     import render
-    m = _api(f'/me/messages/{i}?$select=Id,Subject,From,ToRecipients,CcRecipients,ReceivedDateTime,Body,HasAttachments,IsRead,Importance')
-    tep = [a.get('name') for a in _api(f'/me/messages/{i}/attachments?$select=Name,IsInline').get('value', []) if not a.get('isInline')] if m.get('hasAttachments') else []
+    m = _api(f'/me/messages/{i}?$select=Id,Subject,From,ReceivedDateTime,Body,HasAttachments,IsRead,Importance')
+    dk = _api(f'/me/messages/{i}/attachments?$select=Id,Name,Size,IsInline,ContentType').get('value', []) if m.get('hasAttachments') or 'cid:' in str(m.get('body')) else []
+    tep = [a for a in dk if not a.get('isInline')]
     e = html.escape
-    o = [('Từ', _tu(m)), ('Lúc', _gio(m)), ('Gửi', _ds_nguoi(m.get('toRecipients'))), ('CC', _ds_nguoi(m.get('ccRecipients'))),
-         ('Đính kèm', ' • '.join(tep[:6]) + (f' … và {len(tep) - 6} file khác' if len(tep) > 6 else ''))]
+    ng = (m.get('from') or {}).get('emailAddress') or {}
+    ten = ng.get('name') or ng.get('address') or ''
+    tu = [w for w in re.split(r'[\s._@-]+', ten) if w]
+    ky = ((tu[0][0] + tu[-1][0]) if len(tu) > 1 else ten[:2]).upper()
+    mau = _MAU_AV[sum(map(ord, ten)) % len(_MAU_AV)]
+
+    def the(a):
+        duoi = str(a.get('name') or '').rsplit('.', 1)[-1].lower()
+        c, nhan = _LOAI.get(duoi, ('#616161', duoi[:3].upper() or 'FILE'))
+        return (f'<div class="tp"><div class="ic" style="background:{c}">{e(nhan)}</div><div class="tf"><b>{e(a.get("name") or "")}</b>'
+                f'<span>{_kb(a.get("size"))}</span></div></div>')
+    ds_tep = ''
+    if tep:
+        ds_tep = (f'<div class="dk">{"".join(the(a) for a in tep[:8])}</div>'
+                  f'<div class="sl">{len(tep)} tệp đính kèm ({_kb(sum(a.get("size") or 0 for a in tep))})' + (f' • còn {len(tep) - 8} tệp khác' if len(tep) > 8 else '') + '</div>')
     nd = _sach((m.get('body') or {}).get('content'))
+    tong = 0
+    for a in dk:  # ảnh nhúng (logo, chữ ký, bảng dán ảnh) → nhúng thẳng vào trang như Outlook hiện
+        if a.get('isInline') and 'cid:' in nd and str(a.get('contentType') or '').startswith('image/') and tong + (a.get('size') or 0) < 4_000_000:
+            with contextlib.suppress(Exception):
+                x = _api(f"/me/messages/{i}/attachments/{a['id']}")
+                cid = str(x.get('contentId') or '').strip('<>')
+                if cid and f'cid:{cid}' in nd:
+                    nd = nd.replace(f'cid:{cid}', f"data:{a['contentType']};base64,{x.get('contentBytes') or ''}")
+                    tong += a.get('size') or 0
+    nd = _anh_ngoai(nd)
     dai = len(chu(nd)) > 5000
-    doc = (f'<!doctype html><meta charset="utf-8">{render.CSP}<style>{CSS_THU}{CSS_CT}</style><div id="w"><div class="b">'
-           f'<div class="hd"><b>{e(m.get("subject") or "(không tiêu đề)")}{"<span class=moi>CHƯA ĐỌC</span>" if not m.get("isRead") else ""}</b>'
-           f'<div class="tt">{"".join(f"<i>{k}</i><span>{e(v)}</span>" for k, v in o if v)}</div></div>'
-           f'<div class="nd">{nd}</div>' + ('<div class="het">… Thư còn dài, Anh hỏi em đọc kỹ mail này hoặc mở Outlook để xem hết.</div>' if dai else '')
-           + f'</div></div>{THU_NHO}{render.MEASURE}')
+    doc = (f'<!doctype html><meta charset="utf-8">{CSP_THU}<style>{OUT_CSS}</style><div id="w"><div class="b">'
+           f'<div class="sj">{e(m.get("subject") or "(không tiêu đề)")}</div><div class="kh">'
+           f'<div class="ng"><div class="av" style="background:{mau};color:#1f3b57">{e(ky)}</div><div class="tn">{e(ten)}</div><div class="tg">{e(_gio_vn(m))}</div></div>'
+           f'{ds_tep}<div class="nd">{nd}</div>' + ('<div class="het">… Thư còn dài, Anh hỏi em đọc kỹ mail này hoặc mở Outlook để xem hết.</div>' if dai else '')
+           + f'</div></div></div>{THU_NHO}{render.MEASURE}')
     os.makedirs(out, exist_ok=True)
     d = tempfile.mkdtemp(dir=out)
     return _cat_trang(render.shoot([doc], d)[0]), m
@@ -551,7 +640,7 @@ def gui_anh_cho(z, chat):
         try:
             ps, m = chup(i, out)
             for j, p in enumerate(ps):
-                z.photo(chat, p, (f"📧 Mail {k + 1}/{len(ids)} • {_gio(m)[:11]} • {_tu(m).split('<')[0].strip()}\n{(m.get('subject') or '')[:150]}" if j == 0 else '')
+                z.photo(chat, p, (f"📧 Mail {k + 1}/{len(ids)} • {_gio(m)[:11]} • {_tu(m).split('<')[0].strip()}" if j == 0 else '')
                         + (f"{chr(10) if j == 0 else ''}Phần {j + 1}/{len(ps)}" if len(ps) > 1 else ''))
         except Exception as e:  # noqa: BLE001
             _log('mail: chụp lỗi', type(e).__name__, str(e)[:120])
