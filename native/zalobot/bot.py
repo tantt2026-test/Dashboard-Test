@@ -37,6 +37,7 @@ sys.path[:0] = [HERE, os.path.join(REPO, 'native', 'pipeline')]
 import ai  # noqa: E402
 import loi  # noqa: E402
 import mau  # noqa: E402
+import mail  # noqa: E402
 import mtn  # noqa: E402
 import nghe  # noqa: E402
 import ngay  # noqa: E402
@@ -766,6 +767,8 @@ def tra_loi(z, data, chat, text, tep=()):
     now, cu, ai_hong = time.time(), NHO.get(chat) or {}, False
     if not tep and lenh_quan_tri(z, data, chat, text):
         return
+    if not tep and mail.lenh(z, chat, text):  # mail Outlook → tóm tắt → duyệt → nhóm Công Văn (Tân chốt 01/01/2027)
+        return
     if not tep and gui_nhom(z, data, chat, text):
         return
     m = None if tep else cap_cua(text, data)
@@ -1030,7 +1033,12 @@ def group_cmd(z, uid, gid, text):
         z.text(gid, 'Đã tắt nhóm này, bot không gửi báo cáo vào đây nữa.')
         log('tắt nhóm')
         return True
+    if mail.la_lenh_nhom(q):
+        mail.dat_nhom(z, gid)
+        return True
     if gid not in groups:
+        if gid == mail.cfg().get('nhom'):
+            return True  # nhóm Công Văn: chỉ nhận công văn Anh duyệt, không trả lời KPI
         z.text(gid, 'Nhóm này chưa bật. Tag bot rồi nhắn "bật nhóm" để nhận báo cáo.')
         return True
     return False
@@ -1081,6 +1089,7 @@ def on_message(z, data, msg):
 def main():
     z, data, seen = Zalo(), Data(), []
     log('bot chạy')
+    mail.bat_dau(z, log)
     while True:
         try:
             with ai.KHOA:
