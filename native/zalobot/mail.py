@@ -905,7 +905,13 @@ def tach_chuong_trinh(p, out, rong=1800, cao_max=5200):
                     nhom[stt] = (min(y0, b.bbox[1]), max(y1, b.bbox[3]))
                 for k, (y0, y1) in nhom.items():
                     ct[k].setdefault(loai, []).append((pn, khung_dau, (t.bbox[0], y0, t.bbox[2], y1)))
-    ct = {k: v for k, v in ct.items() if sum(1 for x, *_ in PHAN_CT if v.get(x)) >= 2}
+    # Tân chốt 01/01/2027: CV TB có mục nào trong 3 mục thì gửi đúng mục đó (chỉ 1 mục → 1, 2 mục → 2)
+    so_muc = {k: sum(1 for x, *_ in PHAN_CT if v.get(x)) for k, v in ct.items()}
+    la_tb = False
+    with contextlib.suppress(Exception):
+        f_ = os.path.basename(p)
+        la_tb = not re.search(r'(?i)_DDKD_|_MBTA_|cu[ộo]c thi', f_) and bool(re.search(r'(?i)_(TBTN|TBTL|MBTB)_', f_) or re.search(r'(?i)tr[ưu]ng\s*b[àa]y', _vv(p)[1]))
+    ct = {k: v for k, v in ct.items() if so_muc[k] >= (1 if la_tb or max(so_muc.values(), default=0) >= 2 else 2)}
     if len(ct) < 1:
         return []
     os.makedirs(out, exist_ok=True)
