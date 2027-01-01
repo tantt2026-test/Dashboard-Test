@@ -930,7 +930,7 @@ def tach_chuong_trinh(p, out, rong=1800, cao_max=5200):
     for k in sorted(ct):
         v, khoi = ct[k], []
         ten = _ten_ct(v['ten'])
-        khoi.append(thanh(f'{k}. {ten}'[:70], (11, 107, 58), 96, 46))
+        khoi.append(Image.new('RGB', (rong, 8), 'white'))  # Tân 01/01/2027: không thanh tiêu đề, tên CT nằm ở chú thích ảnh
         for loai, nhan, _ in PHAN_CT:
             if not v.get(loai):
                 continue
@@ -944,7 +944,7 @@ def tach_chuong_trinh(p, out, rong=1800, cao_max=5200):
         for b in khoi:
             if cur and h + b.height > cao_max and len(cur) > 2:
                 phan.append(cur)
-                cur, h = [khoi[0]], khoi[0].height
+                cur, h = [], 0
             cur.append(b)
             h += b.height
         phan.append(cur)
