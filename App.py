@@ -828,6 +828,51 @@ MONTH_OPTIONS = {
         },
         'holidays': set(),
     },
+    'Thang01': {
+        'label': 'Tháng 01/2027',
+        'year': 2027, 'month': 1,
+        'folder': 'Thang01',
+        # CV 01-010127 (T01/2027, thay CV 36): khóa mẫu số MCP ngày 25 tháng T-1
+        'mcp_lock_day': 25,
+        # Turnover, PC_BT, PC_ON, ASO_ALL, LPPC trừ Trà Phúc Long (Sub Division 'Tea'); Tea 365 vẫn tính
+        'exclude_phuclong': True,
+        # Turnover 3 mức chỉ tiêu E / HE / O (Target_KPI: Turnover_E/HE/O) — chỉ tiêu chính = E
+        'turnover_levels': (('E', 8200000), ('HE', 10200000), ('O', 10800000)),
+        # ASO_Focus Trận Xanh = Nước mắm Nam Ngư 500ml / 750ml / 900ml, MOQ từng SKU; L1 OFF & ON;
+        # chỉ tiêu theo file Target_KPI (CT ASO miền × tỷ trọng ASO bq T8–T10 của NV, tối thiểu 20)
+        'aso_focus_coffee': True,  # nhánh tính ASO theo dòng SP đạt MOQ (như T12)
+        'aso_focus_sel': {'group': ['Nước mắm Nam Ngư'], 'name': r'(?<!\d)(?:500|750|900)\s*ml'},
+        'aso_focus_pat': r'',
+        'aso_focus_name': 'ASO_Focus - Trận Xanh (Nước mắm Nam Ngư)',
+        'aso_focus_short': 'Nam Ngư',
+        'aso_focus_card': 'Nam Ngư',
+        # ASO_Focus_2 Trận Vàng = Nước khoáng Vivant chứa khoáng 490ml, 35 ASO/ĐDKD
+        'aso_focus2_codes': ['08VH00111'],
+        'aso_focus2_pat': r'',
+        'aso_focus2_name': 'ASO_Focus_2 - Trận Vàng (Vivant 490ml)',
+        'aso_focus2_short': 'Vivant 490ml',
+        'aso_focus2_card': 'Vivant',
+        'aso_focus2_target': 35,
+        'moq_match_group': True,
+        'no_mbs_cat': True,
+        'hide_reports': ('TEA_BATTLE',),
+        'pc_on_pat': r'b[uú]p\s*non|bup\s*non|tea\s*365|tea365',
+        'pc_on_name': 'PC_ON - Đơn hàng ≥1 line MOQ (L1 ON)',
+        'aso_all_name': 'ASO_ALL - Bao phủ tổng SP Masan (OFF & ON)',
+        'pc_bt_exclude_meat': False,
+        'lppc_moc': 4.7,
+        'salary': {
+            'TURNOVER': 'CT E: 8.200.000đ | CT HE: 10.200.000đ | CT O: 10.800.000đ (đạt 100% mức nào thưởng mức đó)',
+            'PC_BT': '100%: 1.100.000đ',
+            'LPPC': '4,7: 1.600.000đ',
+            'ASO_ALL': '100%: 1.000.000đ',
+            'ASO_FOCUS': '90%: 1.040.000đ | 100%: 1.300.000đ (Nước mắm Nam Ngư 500/750/900ml)',
+            'ASO_FOCUS_2': '90%: 880.000đ | 100%: 1.100.000đ (Vivant 490ml)',
+            'PC_ON': '100%: 1.000.000đ',
+            'LPPC_MEAT': '100%: 400.000đ',
+        },
+        'holidays': {1},
+    },
 }
 
 def _month_has_data(k):
@@ -1586,7 +1631,7 @@ def _get_turnover_targets_m(month_key):
       tgt = r['Target']
       if pd.isna(tgt):
         continue
-      if ktype == 'turnover':
+      if ktype in ('turnover', 'turnover_e'):  # T01/2027 (CV 01): 3 mức E/HE/O → E là chỉ tiêu chính
         targets[sm] = float(tgt)
     return targets
   except:
@@ -1626,7 +1671,7 @@ def get_turnover_targets_by_name(month_label=None):
     out = {}
     for _, r in kpi.iterrows():
       ktype = str(r.get('KPI type', '')).strip().lower()
-      if ktype != 'turnover':
+      if ktype not in ('turnover', 'turnover_e'):  # T01/2027: mức E là chỉ tiêu chính
         continue
       tgt = r['Target']
       if pd.isna(tgt):
@@ -3480,7 +3525,14 @@ def aso_coffee_moq(x):
   """CV 36 (T12) ASO_Focus Trận Xanh: dòng SP Coffee (Sub Division 'Coffee') đạt MOQ từng SKU (mục 8.1)."""
   if x is None or x.empty or 'Sub Division' not in x.columns:
     return pd.DataFrame()
-  c = x[x['Sub Division'].astype(str).str.strip().str.lower().eq('coffee')]
+  _sel = get_month_cfg().get('aso_focus_sel')
+  if _sel:
+    # T01/2027 (CV 01) Trận Xanh: Nước mắm Nam Ngư 500/750/900ml — Group STD SKU + dung tích trên tên SP
+    _g = x['Group STD SKU'].astype(str).str.strip().str.lower() if 'Group STD SKU' in x.columns else pd.Series('', index=x.index)
+    _nm = x['Tên sản phẩm'].astype(str) if 'Tên sản phẩm' in x.columns else pd.Series('', index=x.index)
+    c = x[_g.isin([str(v).lower() for v in _sel['group']]) & _nm.str.contains(_sel['name'], case=False, regex=True, na=False)]
+  else:
+    c = x[x['Sub Division'].astype(str).str.strip().str.lower().eq('coffee')]
   # CV 41 (T12): chỉ tính CH kênh L1 OFF
   if get_month_cfg().get('aso_focus_off_only') and 'L1' in c.columns:
     c = c[c['L1'].astype(str).str.contains('Off', case=False, na=False)]
@@ -6549,6 +6601,7 @@ def _working_days_in_month(year, month, as_of=None):
   holidays_by_month = {
       (2026, 9): {1, 2},
       (2026, 10): set(),
+      (2027, 1): {1},  # 01/01 Tết Dương lịch
   }
   holiday_days = holidays_by_month.get((year, month), set())
   end = last_day
@@ -6670,6 +6723,7 @@ def _count_call_days_in_month(freq, year, month, as_of=None):
   holidays_by_month = {
       (2026, 9): {1, 2},
       (2026, 10): set(),
+      (2027, 1): {1},  # 01/01 Tết Dương lịch
   }
   hol = holidays_by_month.get((year, month), set())
   cnt = 0
@@ -8987,7 +9041,7 @@ def build_turnover_vip_ds(df, mcp_df, report_date, filter_nv=None, full_month=Fa
     wds = _freq_to_weekdays(freq)
     if not wds:
       return 0
-    hol = {(2026, 9): {1, 2}}.get((y, mth), set())
+    hol = {(2026, 9): {1, 2}, (2027, 1): {1}}.get((y, mth), set())
     cur, n = date(y, mth, 1), 0
     while cur.month == mth:
       if cur.weekday() in wds and cur.day not in hol:
@@ -16972,7 +17026,7 @@ def hv_visits_left(mcp_df, report_date):
   c_w = find_col(mcp_df, ['ODD_WEEK', 'Odd_Week', 'Odd Week', 'WEEK_TYPE', 'Week Type'])
   rd = report_date if isinstance(report_date, date) else pd.Timestamp(report_date).date()
   y, m = rd.year, rd.month
-  hol = {(2026, 9): {1, 2}}.get((y, m), set())
+  hol = {(2026, 9): {1, 2}, (2027, 1): {1}}.get((y, m), set())
   days = []
   cur = rd + timedelta(days=1)
   while cur.month == m:
@@ -21476,6 +21530,8 @@ def _resolve_perf_sku_path():
       'TARGETACTUAL BY STD SKU -BY SM.xlsx',
       'TARGETACTUAL BY STD SKU -BY SM.xls',
       'TARGETACTUAL_BY_STD_SKU_BY_SM.xlsx',
+      # Từ T01/2027 Power BI tách Price Retailer thành 3 file E / HE / O → chỉ tiêu chính = mức E
+      'TARGETACTUAL BY STD SKU -BY SM - Retailer - E.xlsx',
   ]
   for n in names:
     p = os.path.join(get_data_dir(), n)
@@ -27841,6 +27897,7 @@ def get_timegone_stats(target_date):
   holidays_by_month = {
       (2026, 9): {1, 2},
       (2026, 10): set(),
+      (2027, 1): {1},  # 01/01 Tết Dương lịch
   }
   holiday_days = holidays_by_month.get((year, month), set())
 
@@ -34478,7 +34535,8 @@ def _sup_file(*names):
 def _sup_targets(sub_div, cats=None):
   """Chỉ tiêu lương tháng (đầu tháng) theo ngành của từng ĐDKD — TARGETACTUAL (TARGET SO).
   cats: chỉ lấy các nhóm SP (cột KPI_OBJ_CATLOG = Group STD SKU) trong danh sách."""
-  p = _sup_file('TARGETACTUAL BY STD SKU -BY SM.xlsx', 'TARGETACTUAL BY STD SKU -BY SM.xls')
+  p = _sup_file('TARGETACTUAL BY STD SKU -BY SM.xlsx', 'TARGETACTUAL BY STD SKU -BY SM.xls',
+                'TARGETACTUAL BY STD SKU -BY SM - Retailer - E.xlsx')
   if not p:
     return {}
   t = _sup_read_excel(p, os.path.getmtime(p), 2, ('month', 'sm name', 'target so'))
