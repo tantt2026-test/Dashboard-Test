@@ -189,8 +189,7 @@ def plan_month(app_path, mk, now_utc):
     y, m = cfg['year'], cfg['month']
     start = dt.date(y, m, 1)
     end = dt.date(y, m, calendar.monthrange(y, m)[1])
-    vn = (now_utc + dt.timedelta(hours=7)).date()
-    default = min(max(vn - dt.timedelta(days=1), start), end)
+    default = _default_date(y, m, now_utc, cfg.get('holidays'))
     df = ns.get('df')
     data_max = None
     if df is not None and 'date' in df.columns and df['date'].notna().any():
@@ -241,11 +240,27 @@ def run_now_utc():
     return dt.datetime.utcnow()
 
 
-def _default_date(y, m, now_utc):
+def _default_date(y, m, now_utc, holidays=None):
+    """Ngày mở mặc định = hôm qua (giờ VN), kẹp trong tháng. Hôm qua là ngày lễ (cfg 'holidays',
+    vd 01/01/2027) → lùi về ngày bán gần nhất; đầu tháng không còn ngày nào → lấy ngày bán đầu tiên
+    tới hôm nay (02/01/2027 mở 02/01 thay vì 01/01 toàn số 0)."""
     start = dt.date(y, m, 1)
     end = dt.date(y, m, calendar.monthrange(y, m)[1])
     vn = (now_utc + dt.timedelta(hours=7)).date()
-    return min(max(vn - dt.timedelta(days=1), start), end)
+    d = min(max(vn - dt.timedelta(days=1), start), end)
+    hol = set(holidays or ())
+    if d.day in hol:
+        back = d
+        while back >= start and back.day in hol:
+            back -= dt.timedelta(days=1)
+        if back >= start:
+            return back
+        fwd = d
+        while fwd <= min(vn, end) and fwd.day in hol:
+            fwd += dt.timedelta(days=1)
+        if fwd <= min(vn, end):
+            return fwd
+    return d
 
 
 def _split(tasks, shard, weights):
@@ -282,7 +297,7 @@ def export_month(app_path, mk, out_root, workers, prev_root=None, now_utc=None, 
     from app_logic import load as _load_ns  # đọc MONTH_OPTIONS
     cfg = _load_ns(app_path, log=lambda m: None)['MONTH_OPTIONS'][mk]
     fp = month_fingerprint(repo, app_path, cfg.get('folder', mk))
-    default = _default_date(cfg['year'], cfg['month'], now_utc).isoformat()
+    default = _default_date(cfg['year'], cfg['month'], now_utc, cfg.get('holidays')).isoformat()
     month_end = dt.date(cfg['year'], cfg['month'], calendar.monthrange(cfg['year'], cfg['month'])[1])
     past_month = month_end < (now_utc + dt.timedelta(hours=7)).date() - dt.timedelta(days=1)
 
