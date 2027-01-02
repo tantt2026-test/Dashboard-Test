@@ -1,0 +1,70 @@
+{
+ "schema": 1,
+ "generated_at": "2027-01-02T21:37:41+07:00",
+ "source_commit": "2fcd01c608357184a02ae8081c745be39b7143c9",
+ "team": "vy",
+ "data_sc": "9075fd8e9c8314f4b6f332ea0a61d8d110f195ae",
+ "months": [
+  {
+   "key": "Thang09",
+   "label": "Tháng 09/2026",
+   "year": 2026,
+   "month": 9
+  },
+  {
+   "key": "Thang10",
+   "label": "Tháng 10/2026",
+   "year": 2026,
+   "month": 10
+  },
+  {
+   "key": "Thang11",
+   "label": "Tháng 11/2026",
+   "year": 2026,
+   "month": 11
+  },
+  {
+   "key": "Thang12",
+   "label": "Tháng 12/2026",
+   "year": 2026,
+   "month": 12
+  },
+  {
+   "key": "Thang01",
+   "label": "Tháng 01/2027",
+   "year": 2027,
+   "month": 1
+  }
+ ],
+ "reports": [
+  "turnover",
+  "kpi"
+ ],
+ "kpi_months": [
+  {
+   "key": "Thang09",
+   "label": "Tháng 09/2026",
+   "default_date": "2026-09-30"
+  },
+  {
+   "key": "Thang10",
+   "label": "Tháng 10/2026",
+   "default_date": "2026-10-31"
+  },
+  {
+   "key": "Thang11",
+   "label": "Tháng 11/2026",
+   "default_date": "2026-11-30"
+  },
+  {
+   "key": "Thang12",
+   "label": "Tháng 12/2026",
+   "default_date": "2026-12-31"
+  },
+  {
+   "key": "Thang01",
+   "label": "Tháng 01/2027",
+   "default_date": "2027-01-02"
+  }
+ ]
+}
