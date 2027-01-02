@@ -856,6 +856,39 @@ MONTH_OPTIONS = {
         'moq_match_group': True,
         'no_mbs_cat': True,
         'hide_reports': ('TEA_BATTLE',),
+        'combo_rule': 'cv006',  # CV 006-311226 (CTKM ĐH Combo T01/2027) — xem _combo_t01_order_ok
+        # CV 006 STT 3–4 (01/01 – 31/01): ĐH ≥400K Bev, ≥94K Wake up Amazon 245ml, KH L3 Game Net / Karaoke, Bida → ly giữ nhiệt
+        'combo559': {'cv': 'CV 006-311226 (STT 3–4)', 'start': date(2027, 1, 1), 'end': date(2027, 1, 31),
+                     'l3': ('game net', 'karaoke'), 'l3_lab': 'L3 Game Net · L3 Karaoke, Bida..',
+                     'min_bev': 400000, 'min_wk': 94000, 'max_suat': 2},
+        'combo_recap': {
+            'cv': 'CV 006-311226', 'ky': '01/01 – 31/01/2027',
+            'items': [
+                ('Combo Omachi 500K', None, '01/01 – 31/01',
+                 'ĐH ≥ 500.000đ mọi SP, trong đó ≥ 200.000đ Mì Omachi (Tô, Ly, Ly thịt)',
+                 'Tặng 1% (tiền, đã gồm VAT)', 'Mọi KH · quà là tiền nên không cần dòng quà trên đơn'),
+                ('Combo Tea365 340K', None, '01/01 – 31/01',
+                 'ĐH ≥ 340.000đ Trà Búp Non Tea 365 các loại, trong đó ≥ 170.000đ Tea365 lài vị chanh',
+                 'Tặng 5.000đ (đã gồm VAT)', 'Mọi KH · quà là tiền nên không cần dòng quà trên đơn'),
+                ('Combo All Bev 400K – Wake up Amazon', 'ON', '01/01 – 31/01',
+                 'ĐH ≥ 400.000đ Bev, trong đó ≥ 94.000đ NTL Wake up 247 Amazon 245ml (08TL00086, hàng thường)',
+                 'Tặng 1 ly giữ nhiệt có ống hút NTL Wake up 247 · tối đa 2 suất/ĐH',
+                 'KH áp dụng: L3 Game Net · L3 Karaoke, Bida..'),
+                ('Combo MSC 900K – 5 nhãn (STT 5–34)', None, '01/01 – 31/01',
+                 'ĐH ≥ 900.000đ MSC (Food+Bev+Meat) + HPC (trừ NET), trong đó ≥ 100.000đ SP nhãn Nam Ngư / Vivant / '
+                 'Bupnon TEA365 / Heo cao bồi / Café Wake up (theo tổ hợp nhãn của DS KH)',
+                 'Tặng 1 chai Tương ớt Chinsu MN 250gr · tối đa 2 suất/ĐH',
+                 'KH áp dụng: DS TPM_KH mục tiêu mở mới theo tổ hợp nhãn _T1.27 (30 DS)'),
+                ('Combo Bev 250K – Tea 365 / Wake up Amazon', 'ON', '01/01 – 31/01',
+                 'ĐH ≥ 250.000đ Bev, trong đó ≥ 80.000đ Trà Búp Non Tea 365 hoặc ≥ 80.000đ NTL Wake up 247 Amazon 245ml',
+                 'Tặng 1 chai Wake up 247 330ml · tối đa 2 suất/ĐH', 'KH áp dụng: L1 On Premise'),
+                ('Combo Gia vị 400K / 800K – Nhị Ca / Nam Ngư STK', 'ON', '01/01 – 31/01',
+                 'ĐH Gia vị ≥ 400.000đ có ≥ 32.000đ TTT Nhị Ca hoặc ≥ 200.000đ Nam Ngư STK → 1 chai · '
+                 'ĐH ≥ 800.000đ có ≥ 64.000đ Nhị Ca hoặc ≥ 400.000đ NN STK → 2 chai',
+                 'Tặng Tương ớt Chinsu MN 250gr · tối đa 1 suất/ĐH', 'KH áp dụng: L2 Nhà hàng · L2 Quán ăn'),
+            ],
+            'note': 'NPP đóng đơn trước 22h ngày 02/02/2027 · Hết POSM/mã K hệ thống tự tạm ngưng KM · Tiền tặng đã gồm VAT',
+        },
         'pc_on_pat': r'b[uú]p\s*non|bup\s*non|tea\s*365|tea365',
         'pc_on_name': 'PC_ON - Đơn hàng ≥1 line MOQ (L1 ON)',
         'aso_all_name': 'ASO_ALL - Bao phủ tổng SP Masan (OFF & ON)',
@@ -10328,6 +10361,70 @@ def _combo_t12_order_ok(d):
   return (p1 | p23 | p4 | p5 | p559).fillna(False), p7m.fillna(False)
 
 
+def _combo_t01_order_ok(d):
+  """CV 006-311226 (T01/2027, 01/01 – 31/01) — ĐH Combo = ĐK chính + ĐK phụ của 1 chương trình:
+    • STT 1 Omachi: ĐH ≥500.000đ mọi SP, trong đó ≥200.000đ Mì Omachi (Tô, Ly, Ly thịt) → tặng 1% (tiền, mọi KH)
+    • STT 2 Tea365: ĐH ≥340.000đ Trà Búp Non Tea 365, trong đó ≥170.000đ Tea365 lài vị chanh → tặng 5.000đ (tiền, mọi KH)
+    • STT 3–4: ĐH ≥400.000đ Bev, trong đó ≥94.000đ NTL Wake up 247 Amazon 245ml (08TL00086) → ly giữ nhiệt (L3 Game Net / Karaoke, Bida)
+    • STT 5–34: ĐH ≥900.000đ MSC + HPC (trừ NET), trong đó ≥100.000đ nhãn Nam Ngư / Vivant / Bupnon TEA365 / Heo cao bồi /
+      Café Wake up (30 tổ hợp nhãn, mỗi tổ hợp 1 DS KH TPM mục tiêu mở mới — chưa có DS theo tổ hợp → nhận ≥100K của BẤT KỲ nhãn nào) → Chinsu 250
+    • STT 35–36 (L1 On Premise): ĐH ≥250.000đ Bev, trong đó ≥80.000đ Tea 365 hoặc ≥80.000đ Wake up Amazon → Wake up 247 330ml
+    • STT 37–44 (L2 Nhà hàng / Quán ăn): ĐH Gia vị ≥400.000đ có ≥32.000đ TTT Nhị Ca hoặc ≥200.000đ Nam Ngư STK → 1 chai;
+      ≥800.000đ có ≥64.000đ Nhị Ca hoặc ≥400.000đ NN STK → 2 chai (tối đa 1 suất/ĐH) → Chinsu 250
+  Trả về (ok_có_quà, ok_tặng_tiền) theo từng dòng."""
+  if d is None or d.empty or 'Mã đơn hàng' not in d.columns or '_line_sales' not in d.columns:
+    z = pd.Series(False, index=d.index if d is not None else None)
+    return z, z
+  sp = d['Tên SP lower'].astype(str) if 'Tên SP lower' in d.columns else pd.Series('', index=d.index)
+  sub = d['Sub Division'].astype(str) if 'Sub Division' in d.columns else pd.Series('', index=d.index)
+  grp = d['Group STD SKU'].astype(str).str.strip().str.lower() if 'Group STD SKU' in d.columns else pd.Series('', index=d.index)
+  code = d['Mã sản phẩm'].astype(str).str.strip().str.upper() if 'Mã sản phẩm' in d.columns else pd.Series('', index=d.index)
+  v = pd.to_numeric(d['_line_sales'], errors='coerce').fillna(0)
+  gift = d['_line_combo'].astype(bool) if '_line_combo' in d.columns else pd.Series(False, index=d.index)
+  is_gift_line = gift | (v <= 0)
+  is_net = sp.str.contains(r'\bnet\b', regex=True, na=False)
+  is_beer = sub.str.contains('Beer|Bia', case=False, na=False)
+  msc = ~is_net & ~is_beer
+  bev = sub.str.contains('Refreshment', case=False, na=False)
+  tea = sp.str.contains(r'b[uú]p\s*non|bupnon|tea\s*365', regex=True, na=False) | grp.eq('trà búp non tea 365')
+  tea_chanh = tea & sp.str.contains(r'l[aà]i', regex=True, na=False) & sp.str.contains('chanh', na=False)
+  omachi = grp.isin(['mì omachi tô', 'mì omachi ly', 'mì omachi ly thịt'])
+  wk_amz = (code == '08TL00086') | (
+      sp.str.contains('wake', na=False) & sp.str.contains('amazon', na=False) & sp.str.contains('245', na=False))
+  brand5 = (sp.str.contains(r'nam ng[uư]', regex=True, na=False) | sp.str.contains('vivant', na=False) | tea
+            | sp.str.contains(r'cao b[oồ]i', regex=True, na=False)
+            | (sub.str.contains('Coffee', case=False, na=False) & sp.str.contains('wake', na=False)))
+  season = sub.str.contains('Seasoning', case=False, na=False)
+  nn_stk = sp.str.contains(r'nam ng[uư]', regex=True, na=False) & sp.str.contains(r'si[eê]u\s*ti[eế]t\s*ki[eệ]m', regex=True, na=False)
+  ttt2 = sp.str.contains(r'tam\s*th[aá]i\s*t[uử]', regex=True, na=False) & sp.str.contains(r'nh[iị]\s*ca', regex=True, na=False)
+  chinsu_gift = gift & d.apply(_is_chinsu_250_gift, axis=1)
+  cup_gift = gift & d.apply(_is_cup559_gift, axis=1)
+  wk_gift = gift & ~chinsu_gift & ~cup_gift
+  sell = ~is_gift_line
+
+  o = d['Mã đơn hàng'].astype(str)
+  s = lambda m: (v * (m & sell)).groupby(o).transform('sum')
+  has = lambda m: m.groupby(o).transform('any')
+  if 'L1' in d.columns:
+    _l1 = d['L1'].astype(str).str.lower()
+    on_l1 = _l1.str.contains('on', na=False) & ~_l1.str.contains('off', na=False)
+  elif 'channel' in d.columns:
+    on_l1 = d['channel'].astype(str).str.upper().eq('ON')
+  else:
+    on_l1 = pd.Series(True, index=d.index)
+  p_msc = has(chinsu_gift) & (s(msc) >= 900000) & (s(msc & brand5) >= 100000)
+  p_bev = has(wk_gift) & (s(bev) >= 250000) & ((s(tea) >= 80000) | (s(wk_amz) >= 80000)) & on_l1
+  p_gv = has(chinsu_gift) & (s(season) >= 400000) & ((s(ttt2) >= 32000) | (s(nn_stk) >= 200000))
+  p_cup = pd.Series(False, index=d.index)
+  _c = get_month_cfg().get('combo559')
+  if _c and 'Mã CH' in d.columns and cup_gift.any():
+    _l3 = _cv559_l3_ok(d['Mã CH']).map(lambda x: True if x is None else bool(x))
+    p_cup = (has(cup_gift) & (s(bev) >= _c['min_bev']) & (s(wk_amz) >= _c['min_wk']) & _l3).fillna(False)
+  p_money = ((s(pd.Series(True, index=d.index)) >= 500000) & (s(omachi) >= 200000)) | (
+      (s(tea) >= 340000) & (s(tea_chanh) >= 170000))
+  return (p_msc | p_bev | p_gv | p_cup).fillna(False), p_money.fillna(False)
+
+
 def build_mcp_channel_map(mcp_df):
   """Map Mã CH → 'OFF' | 'ON' từ Data_MCP (L1 / Loại hình KD)."""
   ch_map = {}
@@ -10389,7 +10486,7 @@ def tag_combo_orders_t10(df_mtd, mcp_df=None):
     d['_line_combo'] = d.apply(_line_t09, axis=1)
   else:
     d['_line_combo'] = d.apply(
-        is_combo_line_t11 if (get_month_key() == 'Thang11' or get_month_cfg().get('combo_rule') == 'cv531')
+        is_combo_line_t11 if (get_month_key() == 'Thang11' or get_month_cfg().get('combo_rule') in ('cv531', 'cv006'))
         else is_combo_line_t10, axis=1)
 
   if 'Mã đơn hàng' not in d.columns:
@@ -10440,6 +10537,10 @@ def tag_combo_orders_t10(df_mtd, mcp_df=None):
       # CV 531 (T12): ĐK chính + ĐK phụ; Combo Bev 7 triệu (tặng tiền) không cần dòng quà
       _ok, _p7m = _combo_t12_order_ok(d)
       d['is_combo'] = (d['is_combo'] & _ok) | _p7m
+    elif get_month_cfg().get('combo_rule') == 'cv006':
+      # CV 006 (T01/2027): ĐK chính + ĐK phụ; Combo Omachi 1% / Tea365 5.000đ (tặng tiền) không cần dòng quà
+      _ok, _pm = _combo_t01_order_ok(d)
+      d['is_combo'] = (d['is_combo'] & _ok) | _pm
     else:
       min_req = np.where(is_on, 300000.0, 800000.0)
       d['is_combo'] = d['is_combo'] & (order_sales >= min_req)
@@ -10483,7 +10584,7 @@ def tag_all_orders_with_combo_flag(df_day, mcp_df=None):
     d['_line_combo'] = d.apply(_line_t09, axis=1)
   else:
     d['_line_combo'] = d.apply(
-        is_combo_line_t11 if (get_month_key() == 'Thang11' or get_month_cfg().get('combo_rule') == 'cv531')
+        is_combo_line_t11 if (get_month_key() == 'Thang11' or get_month_cfg().get('combo_rule') in ('cv531', 'cv006'))
         else is_combo_line_t10, axis=1)
 
   if 'Mã đơn hàng' not in d.columns:
@@ -24695,7 +24796,7 @@ def build_combo_miss_detail(df_rpt, report_date, df_master, channel, filter_nv=N
 
     # ĐK chính thấp nhất theo kênh: T10 OFF 800k / ON 300k | T11 (CV 482) OFF 800k / ON 250k
     min_sales = 800000.0 if str(channel).upper() == 'OFF' else (
-        250000.0 if (get_month_key() == 'Thang11' or get_month_cfg().get('combo_rule') == 'cv531') else 300000.0)
+        250000.0 if (get_month_key() == 'Thang11' or get_month_cfg().get('combo_rule') in ('cv531', 'cv006')) else 300000.0)
     rd = report_date.date() if hasattr(report_date, 'date') else report_date
     month_start = date(rd.year, rd.month, 1)
     # Chuẩn hoá cột date → date thuần để so sánh MTD
