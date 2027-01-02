@@ -19,7 +19,7 @@ import 'nearby_page.dart';
 /// Khung app: danh sách 18 báo cáo tab KPI (menu trượt trên điện thoại,
 /// thanh bên cố định trên Mac / màn hình rộng).
 /// Hiện ở cuối menu để biết đang dùng bản nào (tăng mỗi lần build bản mới).
-const appVersion = '1.9.7';
+const appVersion = '1.9.8';
 
 /// Icon theo từng chương trình thưởng SUP (thay ổ khoá 🔒) — áp ngay cả khi manifest GitHub còn tên cũ.
 const _supIcons = {
@@ -38,6 +38,11 @@ const _supIcons = {
 /// Manifest cũ còn '🔒 SUP · ...' → đổi tại máy theo mã báo cáo.
 String supName(String code, String name) {
   var rest = name.replaceFirst('🔒', '').trim();
+  // Từ T01/2027 tên báo cáo ghi rõ người nhận thưởng: NV · / Sup · / Vùng ASM · / Miền · → giữ nguyên tên gốc
+  for (final p in ['NV · ', 'Sup · ', 'Vùng ASM · ', 'Miền · ']) {
+    final i = rest.indexOf(p);
+    if (i >= 0 && i < 6) return rest;
+  }
   for (final p in ['ĐDKD · ', 'GSBH · ', 'SUP · ']) {
     final i = rest.indexOf(p);
     if (i >= 0 && i < 6) {

@@ -43,11 +43,11 @@ def app_sup_nav(app_path):
         pass
     return SUP_NAV
 SUP_PREFIX = 'SUP · '  # tên cũ: '<icon> SUP · ...'; tên mới: '<icon> ĐDKD · ...' / '<icon> GSBH · ...'
-SUP_PREFIXES = ('SUP · ', 'ĐDKD · ', 'GSBH · ')
+SUP_PREFIXES = ('SUP · ', 'ĐDKD · ', 'GSBH · ', 'NV · ', 'Sup · ', 'Vùng ASM · ', 'Miền · ')
 
 
 def is_sup(label):
-    head = str(label or '')[:12]
+    head = str(label or '')[:16]  # '🗺️ Vùng ASM · ' dài 14 ký tự
     return any(p in head for p in SUP_PREFIXES)
 
 

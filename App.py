@@ -856,6 +856,7 @@ MONTH_OPTIONS = {
         'moq_match_group': True,
         'no_mbs_cat': True,
         'hide_reports': ('TEA_BATTLE',),
+        'sup': 't01',  # tab 🎁 TRACKING THƯỞNG — CV 020 / 021 / 022 / 023 (MSC) · CV 002 (MBD Bia)
         'combo_rule': 'cv006',  # CV 006-311226 (CTKM ĐH Combo T01/2027) — xem _combo_t01_order_ok
         # CV 006 STT 3–4 (01/01 – 31/01): ĐH ≥400K Bev, ≥94K Wake up Amazon 245ml, KH L3 Game Net / Karaoke, Bida → ly giữ nhiệt
         'combo559': {'cv': 'CV 006-311226 (STT 3–4)', 'start': date(2027, 1, 1), 'end': date(2027, 1, 31),
@@ -35562,6 +35563,659 @@ def render_sup12(_prog, _d, _d_all):
     _sup_detail('CHI TIẾT CỬA HÀNG ĐỔI PHIẾU', _det, 'sup12_tlx_d', extra=[('Đạt', 'Kết quả')])
 
 
+# ---------- 🎁 TRACKING THƯỞNG T01/2027 — CV 020 · 021 · 022 · 023 (MSC) · 002 (MBD Bia) ----------
+SUP01_TONG = '🏆 NV · Tổng hợp thưởng NV T01'
+SUP01_MI = '🍜 NV · Thưởng DS ngành Mì & Omachi Tô/Ly (CV 020 · 1-2)'
+SUP01_NN = '🐟 NV · Thưởng ASO Nước mắm Nam Ngư NV & Chinsu CCBĐ (CV 020 · 3)'
+SUP01_TOP = '🥇 NV · TOP Nước mắm Nam Ngư NV & Chinsu CCBĐ (CV 020 · 4)'
+SUP01_VV = '💧 NV · Thưởng ASO Vivant 490ml (CV 020 · 5)'
+SUP01_MEAT = '🌭 NV · Thưởng đơn hàng Thịt chế biến (CV 020 · 6)'
+SUP01_VCF = '☕ NV · ASO mở mới Vinacafe Chất SG (CV 020 · 7)'
+SUP01_HPC = '🧴 NV · Thưởng đầu thùng Hóa mỹ phẩm (CV 020 · 8)'
+SUP01_BIA = '🍺 NV · Thưởng đầu thùng Bia (CV 002 MBD)'
+SUP01_TB = '🖼️ NV · Thưởng Trưng bày (CV 021 · 022 · 023)'
+_SUP01_CAP = 2340000  # trần thưởng mỗi ngành hàng / ĐDKD / tháng
+_SUP01_OMC = ['Mì Omachi Tô', 'Mì Omachi Ly', 'Mì Omachi Ly Thịt']
+_SUP01_NN = ['Nước mắm Nam Ngư Nhãn Vàng', 'Nước mắm Chinsu Cá Cơm Biển Đông']  # NV 650ml · CCBĐ 720ml
+_SUP01_NN_RX = r'nh[aã]n\s*v[aà]ng.*650\s*ml|c[aá]\s*c[oơ]m\s*bi[eể]n\s*[dđ][oô]ng.*720\s*ml'
+_SUP01_HPC = r'joins|homey|chant[eé]'
+# Trưng bày: (tên, regex tên CT, thưởng/CH, số CH tối thiểu, thưởng tối đa, số bộ ảnh đạt, thưởng cố định/ĐDKD)
+_SUP01_TB = [
+    ('TBTL Sáng tạo Omachi Xuân (CV 021)', r'tbtl.*s[aá]ng\s*t[aạ]o\s*omachi', 0, 1, 180000, 1, 180000),
+    ('TBTL Tăng cường hình ảnh Vivant, Bupnon (CV 023)', r'tbtl.*t[aă]ng\s*c[uư][oờ]ng.*vivant', 20000, 1, 400000, 2, 0),
+    ('TBTN Tủ mát NGK (CV 023)', r'tbtn.*t[uủ]\s*m[aá]t\s*n[uư][oớ]c\s*gi[aả]i\s*kh[aá]t', 20000, 5, 300000, 2, 0),
+]
+if get_month_cfg().get('sup') == 't01':
+  SUP_PROGRAMS = [
+      ('SUP_TONG', SUP01_TONG), ('SUP_MI', SUP01_MI), ('SUP_NN', SUP01_NN), ('SUP_TOP', SUP01_TOP),
+      ('SUP_VV', SUP01_VV), ('SUP_MEAT', SUP01_MEAT), ('SUP_VCF', SUP01_VCF), ('SUP_HPC', SUP01_HPC),
+      ('SUP_BIA', SUP01_BIA), ('SUP_TB', SUP01_TB),
+  ]
+
+
+def _sup01_done(n):
+  return int((n['Thưởng'] > 0).sum()) if n is not None and not n.empty else 0
+
+
+def sup01_calc_mi(d_all):
+  """CV 020 mục 1-2: NPP ≥100% chỉ tiêu lương (đầu tháng) tổng ngành Mì → 500.000đ/ĐDKD;
+  NPP đạt Omachi Tô/Ly/Ly thịt 100–<120% → 150.000đ · ≥120% → 300.000đ/ĐDKD (xét theo data của team)."""
+  tg_mi = _sup_targets('Convenience Foods')
+  tg_om = _sup_targets('Convenience Foods', cats=_SUP01_OMC)
+  d = d_all
+  a_mi = float(d[d['_sub'] == 'Convenience Foods']['_v'].sum()) if not d.empty else 0.0
+  oc = {c.lower() for c in _SUP01_OMC}
+  a_om = float(d[d['_grp'].str.lower().isin(oc)]['_v'].sum()) if not d.empty else 0.0
+  t_mi, t_om = float(sum(tg_mi.values())), float(sum(tg_om.values()))
+  p_mi, p_om = _sup_pct(a_mi, t_mi), _sup_pct(a_om, t_om)
+  m_mi = 500000 if t_mi and p_mi >= 100 else 0
+  m_om = 300000 if t_om and p_om >= 120 else (150000 if t_om and p_om >= 100 else 0)
+  d_nv = _sup_orders(df, report_date)
+  rows = []
+  for n in _sup_roster(d_nv, tg_mi):
+    rows.append({'Tên NVBH': n, 'Thưởng ngành Mì': m_mi, 'Thưởng Omachi Tô/Ly': m_om,
+                 'Thưởng': min(_SUP01_CAP, m_mi + m_om)})
+  info = {'t_mi': t_mi, 'a_mi': a_mi, 'p_mi': p_mi, 'm_mi': m_mi, 't_om': t_om, 'a_om': a_om, 'p_om': p_om, 'm_om': m_om}
+  return pd.DataFrame(rows), info
+
+
+def _sup01_nn_lines(d):
+  if d is None or d.empty:
+    return d
+  gc = {c.lower() for c in _SUP01_NN}
+  return d[d['_grp'].str.lower().isin(gc) & d['_name'].str.contains(_SUP01_NN_RX, regex=True, na=False)]
+
+
+def sup01_calc_nn(d):
+  """CV 020 mục 3: ASO = CH có đơn Nam Ngư Nhãn Vàng 650ml + Chinsu Cá Cơm Biển Đông 720ml ≥270.000đ/đơn;
+  ĐDKD ≥10 ASO → 10.000đ/ASO (tối đa 2.340.000đ)."""
+  x = _sup01_nn_lines(d)
+  det = pd.DataFrame(columns=['Tên NVBH', 'Mã KH', 'Tên KH', 'Số ĐH', 'DS ĐH lớn nhất', 'Đạt ASO'])
+  if x is not None and not x.empty:
+    o = x.groupby(['_nv', '_ma', '_ten', '_ord'])['_v'].sum().reset_index()
+    det = (o.groupby(['_nv', '_ma', '_ten']).agg(n=('_ord', 'nunique'), mx=('_v', 'max')).reset_index()
+           .rename(columns={'_nv': 'Tên NVBH', '_ma': 'Mã KH', '_ten': 'Tên KH', 'n': 'Số ĐH', 'mx': 'DS ĐH lớn nhất'}))
+    det['Đạt ASO'] = det['DS ĐH lớn nhất'].map(lambda v: 'Đạt' if v >= 270000 else 'Chưa đạt')
+  aso = det[det['Đạt ASO'] == 'Đạt'].groupby('Tên NVBH')['Mã KH'].nunique().to_dict() if not det.empty else {}
+  rows = []
+  for n in _sup_roster(d):
+    k = int(aso.get(n, 0))
+    rows.append({'Tên NVBH': n, 'ASO đạt': k, 'Thiếu (tối thiểu 10)': max(0, 10 - k),
+                 'Thưởng': min(_SUP01_CAP, k * 10000) if k >= 10 else 0})
+  return pd.DataFrame(rows), det
+
+
+def sup01_calc_top(d):
+  """CV 020 mục 4: ĐK1 ≥100% chỉ tiêu lương (đầu tháng) nhóm NM Nam Ngư Nhãn Vàng 650ml + Chinsu CCBĐ 720ml;
+  ĐK2 giá trị xét hạng = Hệ số % vượt chỉ tiêu × DS vượt chỉ tiêu nằm trong TOP khu vực ASM → 1 thùng NN Nhãn Vàng."""
+  tg = _sup_targets('Seasoning', cats=_SUP01_NN)
+  x = _sup01_nn_lines(d)
+  act = x.groupby('_nv')['_v'].sum().to_dict() if x is not None and not x.empty else {}
+  rows = []
+  for n in _sup_roster(d, tg):
+    t, a = float(tg.get(n, 0)), float(act.get(n, 0))
+    p = _sup_pct(a, t)
+    ok = t > 0 and a >= t
+    vuot = max(0.0, a - t)
+    hs = (a / t - 1) if t else 0.0
+    rows.append({'Tên NVBH': n, 'Chỉ tiêu NN NV + CCBĐ': t, 'Thực đạt': a, '% đạt': p,
+                 'Còn thiếu đến 100%': max(0.0, t - a), 'DS vượt': vuot,
+                 'Giá trị xét hạng': round(hs * vuot) if ok else 0, 'Đủ ĐK 1': 'Đạt' if ok else 'Chưa đạt'})
+  t_ = pd.DataFrame(rows)
+  if not t_.empty:
+    t_ = t_.sort_values('Giá trị xét hạng', ascending=False, kind='stable')
+    t_['Hạng team'] = [i + 1 if v > 0 else '-' for i, v in enumerate(t_['Giá trị xét hạng'])]
+  return t_
+
+
+def sup01_calc_vv(d):
+  """CV 020 mục 5: ASO Vivant chứa khoáng 490ml (đơn ≥1 thùng): 45–<50 ASO → 300.000đ · ≥50 ASO → 500.000đ/ĐDKD."""
+  x = d[d['_code'].eq('08VH00111') | (d['_name'].str.contains('vivant', na=False) & d['_name'].str.contains(r'490\s*ml', regex=True, na=False))] if not d.empty else d
+  det = pd.DataFrame(columns=['Tên NVBH', 'Mã KH', 'Tên KH', 'Số ĐH', 'Thùng ĐH lớn nhất', 'Đạt ASO'])
+  if not x.empty:
+    q = (x['_chan'] + x['_le'] / 24.0)
+    o = x.assign(_q=q).groupby(['_nv', '_ma', '_ten', '_ord'])['_q'].sum().reset_index()
+    det = (o.groupby(['_nv', '_ma', '_ten']).agg(n=('_ord', 'nunique'), mx=('_q', 'max')).reset_index()
+           .rename(columns={'_nv': 'Tên NVBH', '_ma': 'Mã KH', '_ten': 'Tên KH', 'n': 'Số ĐH', 'mx': 'Thùng ĐH lớn nhất'}))
+    det['Thùng ĐH lớn nhất'] = det['Thùng ĐH lớn nhất'].round(2)
+    det['Đạt ASO'] = det['Thùng ĐH lớn nhất'].map(lambda v: 'Đạt' if v >= 1 - 1e-9 else 'Chưa đạt')
+  aso = det[det['Đạt ASO'] == 'Đạt'].groupby('Tên NVBH')['Mã KH'].nunique().to_dict() if not det.empty else {}
+  rows = []
+  for n in _sup_roster(d):
+    k = int(aso.get(n, 0))
+    th = 500000 if k >= 50 else (300000 if k >= 45 else 0)
+    rows.append({'Tên NVBH': n, 'ASO Vivant 490ml': k, 'Thiếu lên Mức 1 (45)': max(0, 45 - k),
+                 'Thiếu lên Mức 2 (50)': max(0, 50 - k), 'Mức': 'Mức 2' if k >= 50 else ('Mức 1' if k >= 45 else '-'),
+                 'Thưởng': th})
+  return pd.DataFrame(rows), det
+
+
+def sup01_calc_meat(d):
+  """CV 020 mục 6: ĐDKD ≥100% chỉ tiêu lương Meat → thưởng theo đơn: 4–5 Standard SKU đạt MOQ (≥50.000đ/STD SKU/đơn)
+  5.000đ · 6–7 → 10.000đ · ≥8 → 25.000đ/đơn (tối đa 2.340.000đ)."""
+  tg = _sup_targets('Processed Meats')
+  m = d[d['_sub'] == 'Processed Meats'] if not d.empty else d
+  act = m.groupby('_nv')['_v'].sum().to_dict() if not m.empty else {}
+  det = pd.DataFrame(columns=['Tên NVBH', 'Mã KH', 'Tên KH', 'Mã ĐH', 'DS Meat', 'Số STD SKU đạt MOQ', 'Mức', 'Thưởng/ĐH'])
+  if not m.empty:
+    try:
+      imap = _item_std_map(_cap_data2_files(1900, 1))
+    except Exception:
+      imap = {}
+    std = m['_code'].map(lambda c: imap.get(c, imap.get(str(c).upper(), c)))
+    s = m.assign(_std=std).groupby(['_nv', '_ma', '_ten', '_ord', '_std'])['_v'].sum().reset_index()
+    s['_ok'] = s['_v'] >= 50000
+    o = s.groupby(['_nv', '_ma', '_ten', '_ord']).agg(ds=('_v', 'sum'), k=('_ok', 'sum')).reset_index()
+    o['Mức'] = o['k'].map(lambda k: 'Mức 3' if k >= 8 else ('Mức 2' if k >= 6 else ('Mức 1' if k >= 4 else '-')))
+    o['Thưởng/ĐH'] = o['k'].map(lambda k: 25000 if k >= 8 else (10000 if k >= 6 else (5000 if k >= 4 else 0)))
+    det = o.rename(columns={'_nv': 'Tên NVBH', '_ma': 'Mã KH', '_ten': 'Tên KH', '_ord': 'Mã ĐH', 'ds': 'DS Meat',
+                            'k': 'Số STD SKU đạt MOQ'})
+    det['Số STD SKU đạt MOQ'] = det['Số STD SKU đạt MOQ'].astype(int)
+  rows = []
+  for n in _sup_roster(d, tg):
+    t, a = float(tg.get(n, 0)), float(act.get(n, 0))
+    p = _sup_pct(a, t)
+    x = det[det['Tên NVBH'] == n] if not det.empty else det
+    c1, c2, c3 = [int((x['Mức'] == k).sum()) if not x.empty else 0 for k in ('Mức 1', 'Mức 2', 'Mức 3')]
+    du = c1 * 5000 + c2 * 10000 + c3 * 25000
+    ok = t > 0 and p >= 100
+    rows.append({'Tên NVBH': n, 'Chỉ tiêu Meat': t, 'Thực đạt Meat': a, '% đạt': p,
+                 'Còn thiếu đến 100%': max(0.0, t - a), 'ĐH Mức 1 (4-5 SKU)': c1, 'ĐH Mức 2 (6-7 SKU)': c2,
+                 'ĐH Mức 3 (≥8 SKU)': c3, 'Thưởng dự kiến nếu đạt CT': min(_SUP01_CAP, du),
+                 'Thưởng': min(_SUP01_CAP, du) if ok else 0})
+  return pd.DataFrame(rows), det
+
+
+def _sup01_vcf_hist():
+  """Mã CH đã phát sinh DS Vinacafe Chất SG 29gr (hộp / dây) tháng 06–11/2026 (file data-2 lịch sử)."""
+  try:
+    h = load_weekly_sales()
+  except Exception:
+    return set(), False
+  if h is None or h.empty:
+    return set(), False
+  c_m, c_o = find_col(h, ['Month']), find_col(h, ['OUTLET_CODE'])
+  c_s = find_col(h, ['STANDARD_SKU_DESC']); c_i = find_col(h, ['ITEM_DESC'])
+  c_v = find_col(h, ['Sales After Discount', 'Sales Before Discount'])
+  if not (c_m and c_o and (c_s or c_i)):
+    return set(), False
+  mon = h[c_m].astype(str).str.strip()
+  want = {f'{m:02d}/2026' for m in range(6, 12)}
+  have = set(mon.unique()) & want
+  nm = (h[c_s].astype(str) if c_s else '') + ' ' + (h[c_i].astype(str) if c_i else '')
+  sel = mon.isin(want) & nm.str.contains(r'ch[aấ]t', case=False, regex=True, na=False) & nm.str.contains(
+      r'vinacaf|vcf', case=False, regex=True, na=False)
+  if c_v:
+    sel &= pd.to_numeric(h[c_v], errors='coerce').fillna(0) > 0
+  ma = set(h.loc[sel, c_o].astype(str).str.strip().str.replace(r'\.0$', '', regex=True))
+  return ma, len(have) >= 6
+
+
+def sup01_calc_vcf(d):
+  """CV 020 mục 7: ASO mở mới Vinacafe 3in1 Chất SG 29gr (hộp + dây) = CH chưa phát sinh DS SP này tháng 06–11/2026
+  và có đơn T01 ≥378.000đ SP áp dụng. ĐDKD ≥5 ASO mở mới → 10.000đ/ASO, tối đa 500.000đ."""
+  x = d[d['_grp'].str.lower().eq('café vinacafé chất') | (d['_name'].str.contains(r'ch[aấ]t', regex=True, na=False)
+                                                          & d['_name'].str.contains(r'vcf|vinacaf', regex=True, na=False))] if not d.empty else d
+  old, full = _sup01_vcf_hist()
+  det = pd.DataFrame(columns=['Tên NVBH', 'Mã KH', 'Tên KH', 'DS ĐH lớn nhất', 'Đã mua T06–T11', 'Đạt ASO mở mới'])
+  if not x.empty:
+    o = x.groupby(['_nv', '_ma', '_ten', '_ord'])['_v'].sum().reset_index()
+    det = (o.groupby(['_nv', '_ma', '_ten'])['_v'].max().reset_index()
+           .rename(columns={'_nv': 'Tên NVBH', '_ma': 'Mã KH', '_ten': 'Tên KH', '_v': 'DS ĐH lớn nhất'}))
+    det['Đã mua T06–T11'] = det['Mã KH'].map(lambda k: 'Có' if k in old else 'Chưa')
+    det['Đạt ASO mở mới'] = [('Đạt' if (v >= 378000 and b == 'Chưa') else 'Chưa đạt')
+                             for v, b in zip(det['DS ĐH lớn nhất'], det['Đã mua T06–T11'])]
+  aso = det[det['Đạt ASO mở mới'] == 'Đạt'].groupby('Tên NVBH')['Mã KH'].nunique().to_dict() if not det.empty else {}
+  rows = []
+  for n in _sup_roster(d):
+    k = int(aso.get(n, 0))
+    rows.append({'Tên NVBH': n, 'ASO mở mới': k, 'Thiếu (tối thiểu 5)': max(0, 5 - k),
+                 'Thưởng': min(500000, k * 10000) if k >= 5 else 0})
+  return pd.DataFrame(rows), det, full
+
+
+def sup01_calc_hpc(d, d_all):
+  """CV 020 mục 8: NPP ≥90% & ĐDKD ≥100% chỉ tiêu lương (đầu tháng) SP HPC áp dụng (Joins, Homey, Chanté; trừ NET)
+  → 7.000đ/thùng bất kỳ (tối đa 2.340.000đ)."""
+  tg = _sup_targets('Home Care')
+
+  def _hpc(x):
+    if x is None or x.empty:
+      return x
+    return x[(x['_sub'] == 'Home Care') & ~x['_name'].str.contains(r'(?:^|\W)net(?:\W|$)', regex=True, na=False)]
+  h, ha = _hpc(d), _hpc(d_all)
+  act = h.groupby('_nv')['_v'].sum().to_dict() if h is not None and not h.empty else {}
+  thung = h.groupby('_nv')['_chan'].sum().to_dict() if h is not None and not h.empty else {}
+  npp_act = float(ha['_v'].sum()) if ha is not None and not ha.empty else 0.0
+  npp_tg = float(sum(tg.values()))
+  npp_p = _sup_pct(npp_act, npp_tg)
+  rows = []
+  for n in _sup_roster(d, tg):
+    t, a, th = float(tg.get(n, 0)), float(act.get(n, 0)), float(thung.get(n, 0))
+    p = _sup_pct(a, t)
+    ok = npp_p >= 90 and t > 0 and p >= 100
+    rows.append({'Tên NVBH': n, 'Chỉ tiêu HPC': t, 'Thực đạt HPC': a, '% đạt': p, 'Còn thiếu đến 100%': max(0.0, t - a),
+                 'Số thùng': round(th, 1), 'Thưởng': min(_SUP01_CAP, round(th * 7000)) if ok else 0})
+  return pd.DataFrame(rows), {'tg': npp_tg, 'act': npp_act, 'pct': npp_p}
+
+
+def sup01_calc_bia(d):
+  """CV 002 MBD: từ 20 thùng → (1) Red Ruby Cao cấp / Regular, Sư Tử Trắng các loại 4.000đ/thùng;
+  (2) Red Ruby Light / Maxwell 10.000đ/thùng — theo số thực đạt, tối đa 2.340.000đ/ĐDKD."""
+  b = d[d['_sub'] == 'Beer'] if not d.empty else d
+  det = pd.DataFrame(columns=['Tên NVBH', 'Nhóm', 'Mã KH', 'Tên KH', 'Số thùng'])
+  if not b.empty:
+    grp = b['_name'].map(lambda s: 'Light / Maxwell' if re.search(r'light|maxwell', s) else 'Red Ruby / Sư Tử Trắng')
+    det = (b.assign(_g=grp).groupby(['_nv', '_g', '_ma', '_ten'])['_chan'].sum().reset_index()
+           .rename(columns={'_nv': 'Tên NVBH', '_g': 'Nhóm', '_ma': 'Mã KH', '_ten': 'Tên KH', '_chan': 'Số thùng'}))
+  rows = []
+  for n in _sup_roster(d):
+    x = det[det['Tên NVBH'] == n] if not det.empty else det
+    t1 = float(x[x['Nhóm'] == 'Red Ruby / Sư Tử Trắng']['Số thùng'].sum()) if not x.empty else 0.0
+    t2 = float(x[x['Nhóm'] == 'Light / Maxwell']['Số thùng'].sum()) if not x.empty else 0.0
+    w1 = round(t1 * 4000) if t1 >= 20 else 0
+    w2 = round(t2 * 10000) if t2 >= 20 else 0
+    rows.append({'Tên NVBH': n, 'Thùng Red Ruby / STT': round(t1, 1), 'Thưởng Red Ruby / STT': w1,
+                 'Thùng Light / Maxwell': round(t2, 1), 'Thưởng Light / Maxwell': w2,
+                 'Thưởng': min(_SUP01_CAP, w1 + w2)})
+  return pd.DataFrame(rows), det
+
+
+def sup01_calc_tb(d):
+  """CV 021 (Sáng tạo Omachi Xuân: ≥1 CH đạt → 180.000đ/ĐDKD) · CV 023 (Tăng cường hình ảnh Vivant, Bupnon 20.000đ/CH
+  tối đa 400.000đ · Tủ mát NGK từ 5 CH 20.000đ/CH tối đa 300.000đ; 2 bộ ảnh đạt) — từ DanhSachXetBoHinhTrungBay."""
+  p = _sup_file('DanhSachXetBoHinhTrungBay.xlsx')
+  det = pd.DataFrame(columns=['Tên NVBH', 'Chương trình', 'Mã KH', 'Tên KH', 'Số bộ đạt', 'Kết quả CT'])
+  if p:
+    t = _sup_read_excel(p, os.path.getmtime(p), 2, ('tên ct', 'kết quả'))
+    c_ct, c_kq = find_col(t, ['Tên CT']), find_col(t, ['Kết quả'])
+    c_ma, c_ten, c_nv = find_col(t, ['Mã cửa hàng']), find_col(t, ['Tên cửa hàng']), find_col(t, ['NVBH'])
+    if c_ct and c_kq and c_ma and c_nv:
+      t = t[t[c_ct].notna()]
+      parts = []
+      for prog, pat, _per, _mn, _cap, bo, _fix in _SUP01_TB:
+        x = t[t[c_ct].astype(str).str.lower().str.contains(pat, regex=True, na=False)].copy()
+        if x.empty:
+          continue
+        x['_dat'] = x[c_kq].astype(str).str.strip().str.lower().eq('đạt')
+        g = x.groupby([x[c_nv].astype(str).str.strip(), x[c_ma].astype(str).str.replace(r'\.0$', '', regex=True),
+                       x[c_ten].astype(str) if c_ten else x[c_ma].astype(str)])['_dat'].sum().reset_index()
+        g.columns = ['Tên NVBH', 'Mã KH', 'Tên KH', 'Số bộ đạt']
+        g['Chương trình'] = prog
+        g['Kết quả CT'] = g['Số bộ đạt'].map(lambda v, b=bo: 'Đạt' if v >= b else 'Chưa đạt')
+        parts.append(g)
+      if parts:
+        det = pd.concat(parts)[['Tên NVBH', 'Chương trình', 'Mã KH', 'Tên KH', 'Số bộ đạt', 'Kết quả CT']]
+        if nv_selected(filter_nv):
+          vals = [str(v).strip() for v in (filter_nv if isinstance(filter_nv, list) else [filter_nv])]
+          det = det[det['Tên NVBH'].isin(vals)]
+  rows = []
+  for n in sorted(set(_sup_roster(d)) | (set(det['Tên NVBH']) if not det.empty else set())):
+    r = {'Tên NVBH': n}
+    tot = 0
+    for prog, _pat, per, mn, cap, _bo, fix in _SUP01_TB:
+      c = int(det[(det['Tên NVBH'] == n) & (det['Chương trình'] == prog) & (det['Kết quả CT'] == 'Đạt')]['Mã KH'].nunique()) if not det.empty else 0
+      th = (fix if fix else min(cap, c * per)) if c >= mn else 0
+      short = prog.split(' (')[0].replace('TBTL ', '').replace('TBTN ', '')
+      r[f'CH đạt · {short}'] = c
+      r[f'Thưởng · {short}'] = th
+      tot += th
+    r['Thưởng'] = tot
+    rows.append(r)
+  return pd.DataFrame(rows), det
+
+
+def render_sup01(_prog, _d, _d_all):
+  """Tab 🎁 TRACKING THƯỞNG tháng 01/2027."""
+  fmt = format_number_vn
+  if _prog == SUP01_TONG:
+    parts = {'Mì': sup01_calc_mi(_d_all)[0], 'ASO Nam Ngư': sup01_calc_nn(_d)[0], 'Vivant': sup01_calc_vv(_d)[0],
+             'Meat': sup01_calc_meat(_d)[0], 'Vinacafe Chất': sup01_calc_vcf(_d)[0], 'HPC': sup01_calc_hpc(_d, _d_all)[0],
+             'Bia': sup01_calc_bia(_d)[0], 'Trưng bày': sup01_calc_tb(_d)[0]}
+    names = sorted({n for p in parts.values() if not p.empty for n in p['Tên NVBH']})
+    rows = []
+    for n in names:
+      r = {'Tên NVBH': n}
+      tot = 0.0
+      for k, p in parts.items():
+        val = float(p[p['Tên NVBH'] == n]['Thưởng'].sum()) if not p.empty else 0.0
+        r[f'Thưởng {k}'] = val
+        tot += val
+      r['Thưởng'] = tot
+      rows.append(r)
+    _t = pd.DataFrame(rows)
+    _sup_note('Tổng hợp các chương trình thưởng ĐDKD tháng 01/2027 (CV 020 · 021 · 023 MSC · CV 002 MBD)',
+              'Theo từng công văn — xem từng báo cáo trong tab',
+              f'{_sup01_done(_t)}/{len(_t)} ĐDKD có thưởng → tổng {fmt(_t["Thưởng"].sum() if not _t.empty else 0)}đ',
+              luu_y='Trần 2.340.000đ/ĐDKD/ngành hàng/tháng. Chưa gồm thưởng TOP Nam Ngư (1 thùng NN Nhãn Vàng, xét TOP khu vực '
+                    'ASM) và giải thi đua Sáng tạo Omachi Xuân CV 022 (hội đồng chấm). ĐDKD vào làm sau 15/01 không xét '
+                    'thưởng Mì / Omachi / Vivant. NPP đóng đơn trước 22h 02/02/2027.')
+    _sup_summary(_t, sum_cols=[c for c in _t.columns if c.startswith('Thưởng')], kq_key='sup01_tong_kq',
+                 groups=[('THÔNG TIN ĐDKD', 2), ('THƯỞNG DỰ KIẾN THEO CHƯƠNG TRÌNH', len(parts)), ('TỔNG', 1)])
+
+  elif _prog == SUP01_MI:
+    _t, i = sup01_calc_mi(_d_all)
+    _sup_note('Doanh số ngành Mì (Convenience Foods) & Mì Omachi Tô / Ly / Ly thịt — NPP đạt chỉ tiêu lương đầu tháng (CV 020 · Mục 1-2)',
+              'Ngành Mì: NPP ≥100% → 500.000đ/ĐDKD · Omachi Tô/Ly/Ly thịt: NPP 100–<120% → 150.000đ · ≥120% → 300.000đ/ĐDKD',
+              f'Ngành Mì {fmt(i["a_mi"])}đ / {fmt(i["t_mi"])}đ ({i["p_mi"]}%) → {fmt(i["m_mi"])}đ · '
+              f'Omachi Tô/Ly {fmt(i["a_om"])}đ / {fmt(i["t_om"])}đ ({i["p_om"]}%) → {fmt(i["m_om"])}đ mỗi ĐDKD',
+              luu_y='Công văn xét theo cả NPP; ở đây tính theo data của team. Chỉ tiêu = TARGET SO tháng 01 file TARGETACTUAL '
+                    '(bản Retailer - E). ĐDKD vào làm sau 15/01 không xét thưởng.')
+    _sup_summary(_t, sum_cols=['Thưởng ngành Mì', 'Thưởng Omachi Tô/Ly', 'Thưởng'], kq_key='sup01_mi_kq')
+
+  elif _prog == SUP01_NN:
+    _t, _det = sup01_calc_nn(_d)
+    _sup_note('ASO Nước mắm Nam Ngư Nhãn Vàng 650ml & Nước mắm CHIN-SU Cá Cơm Biển Đông 720ml (CV 020 · Mục 3)',
+              'ASO = CH có đơn 2 SP áp dụng ≥270.000đ · ĐDKD đạt từ 10 ASO → 10.000đ/ASO — tối đa 2.340.000đ',
+              f'team {int(_t["ASO đạt"].sum()) if not _t.empty else 0} ASO, {_sup01_done(_t)}/{len(_t)} ĐDKD có thưởng → '
+              f'{fmt(_t["Thưởng"].sum() if not _t.empty else 0)}đ')
+    _sup_summary(_t, sum_cols=['ASO đạt', 'Thưởng'], kq_key='sup01_nn_kq')
+    _sup_detail('CHI TIẾT CỬA HÀNG MUA NM NAM NGƯ NHÃN VÀNG / CHIN-SU CCBĐ', _det, 'sup01_nn_d',
+                extra=[('Đạt ASO', 'Đạt ASO')], money=('DS ĐH lớn nhất',))
+
+  elif _prog == SUP01_TOP:
+    _t = sup01_calc_top(_d)
+    _ok = int((_t['Đủ ĐK 1'] == 'Đạt').sum()) if not _t.empty else 0
+    _sup_note('TOP Nước mắm Nam Ngư Nhãn Vàng 650ml & CHIN-SU Cá Cơm Biển Đông 720ml — khu vực ASM (CV 020 · Mục 4)',
+              'ĐK1: ≥100% chỉ tiêu lương (đầu tháng) nhóm 2 SP · ĐK2: Giá trị xét hạng (Hệ số % vượt chỉ tiêu × DS vượt) '
+              'nằm trong TOP khu vực ASM → thưởng 1 thùng NM Nam Ngư Nhãn Vàng/ĐDKD',
+              f'{_ok}/{len(_t)} ĐDKD đủ ĐK 1 · suất TOP ASM Trương Minh Vũ: 39 ĐDKD (Đỗ Phước Thiện 33 · Trần Hoàng Quang Bách 42 · '
+              'Trần Văn Nam 15)',
+              luu_y='Xếp hạng TOP xét trên cả khu vực ASM (nhiều NPP) — bảng dưới chỉ xếp hạng trong team. '
+                    'Hệ số % vượt = Thực đạt ÷ Chỉ tiêu − 1; DS vượt = Thực đạt − Chỉ tiêu.')
+    if not _t.empty:
+      _t = _t[['Hạng team'] + [c for c in _t.columns if c != 'Hạng team']]
+    _sup_summary(_t, sum_cols=['Chỉ tiêu NN NV + CCBĐ', 'Thực đạt', 'Còn thiếu đến 100%', 'DS vượt'],
+                 pct={'% đạt': ('Thực đạt', 'Chỉ tiêu NN NV + CCBĐ')})
+
+  elif _prog == SUP01_VV:
+    _t, _det = sup01_calc_vv(_d)
+    _sup_note('ASO Nước khoáng Vivant chứa khoáng 490ml (CV 020 · Mục 5)',
+              'ASO = CH có đơn ≥1 thùng · Mức 1: 45–<50 ASO → 300.000đ · Mức 2: ≥50 ASO → 500.000đ/ĐDKD',
+              f'team {int(_t["ASO Vivant 490ml"].sum()) if not _t.empty else 0} ASO, {_sup01_done(_t)}/{len(_t)} ĐDKD có thưởng → '
+              f'{fmt(_t["Thưởng"].sum() if not _t.empty else 0)}đ',
+              luu_y='ĐDKD vào làm sau 15/01 không xét thưởng. Thùng = 24 chai (Tổng chẵn + lẻ ÷ 24).')
+    _sup_summary(_t, sum_cols=['ASO Vivant 490ml', 'Thưởng'], kq_key='sup01_vv_kq')
+    _sup_detail('CHI TIẾT CỬA HÀNG MUA VIVANT 490ML', _det, 'sup01_vv_d', extra=[('Đạt ASO', 'Đạt ASO')])
+
+  elif _prog == SUP01_MEAT:
+    _t, _det = sup01_calc_meat(_d)
+    _sup_note('Thưởng trên số đơn hàng thỏa điều kiện — ngành Thịt chế biến (CV 020 · Mục 6)',
+              'ĐDKD ≥100% chỉ tiêu lương Meat (đầu tháng) → đơn có 4–5 Standard SKU đạt MOQ: 5.000đ · 6–7: 10.000đ · '
+              '≥8: 25.000đ/đơn — MOQ = ≥50.000đ/Standard SKU/đơn — tối đa 2.340.000đ',
+              f'team {fmt(_t["Thực đạt Meat"].sum())}đ / {fmt(_t["Chỉ tiêu Meat"].sum())}đ '
+              f'({_sup_pct(_t["Thực đạt Meat"].sum(), _t["Chỉ tiêu Meat"].sum())}%) · {_sup01_done(_t)}/{len(_t)} ĐDKD có thưởng → '
+              f'{fmt(_t["Thưởng"].sum())}đ' if not _t.empty else 'chưa có data',
+              luu_y='"Thưởng dự kiến nếu đạt CT" = tiền theo đơn hiện có, chỉ được nhận khi đạt ≥100% chỉ tiêu Meat.')
+    _sup_summary(_t, sum_cols=['Chỉ tiêu Meat', 'Thực đạt Meat', 'Còn thiếu đến 100%', 'ĐH Mức 1 (4-5 SKU)',
+                               'ĐH Mức 2 (6-7 SKU)', 'ĐH Mức 3 (≥8 SKU)', 'Thưởng dự kiến nếu đạt CT', 'Thưởng'],
+                 pct={'% đạt': ('Thực đạt Meat', 'Chỉ tiêu Meat')}, kq_key='sup01_meat_kq')
+    _sup_detail('CHI TIẾT ĐƠN HÀNG THỊT CHẾ BIẾN', _det, 'sup01_meat_d', extra=[('Mức', 'Mức')], money=('DS Meat', 'Thưởng/ĐH'))
+
+  elif _prog == SUP01_VCF:
+    _t, _det, _full = sup01_calc_vcf(_d)
+    _sup_note('ASO mở mới Café Vinacafe 3in1 Chất Sài Gòn 29gr (hộp) & dây 29gr (CV 020 · Mục 7)',
+              'ASO mở mới = CH chưa phát sinh DS SP áp dụng tháng 06–11/2026 và có đơn T01 ≥378.000đ SP áp dụng · '
+              'ĐDKD đạt từ 5 ASO mở mới → 10.000đ/ASO — tối đa 500.000đ',
+              f'team {int(_t["ASO mở mới"].sum()) if not _t.empty else 0} ASO mở mới, {_sup01_done(_t)}/{len(_t)} ĐDKD có thưởng → '
+              f'{fmt(_t["Thưởng"].sum() if not _t.empty else 0)}đ',
+              luu_y='Lịch sử T06–T11 lấy từ file data-2 các tháng' + ('' if _full else ' — ⚠️ thiếu data 1 số tháng T06–T11, CH '
+                    'mua trong tháng thiếu data có thể bị tính nhầm là mở mới') + '.')
+    _sup_summary(_t, sum_cols=['ASO mở mới', 'Thưởng'], kq_key='sup01_vcf_kq')
+    _sup_detail('CHI TIẾT CỬA HÀNG MUA VINACAFE CHẤT SG', _det, 'sup01_vcf_d',
+                extra=[('Đạt ASO mở mới', 'Đạt ASO mở mới'), ('Đã mua T06–T11', 'Đã mua T06–T11')], money=('DS ĐH lớn nhất',))
+
+  elif _prog == SUP01_HPC:
+    _t, info = sup01_calc_hpc(_d, _d_all)
+    _sup_note('Thưởng đầu thùng Hóa mỹ phẩm (trừ NET) — Joins, Homey, Chanté (CV 020 · Mục 8)',
+              'NPP ≥90% và ĐDKD ≥100% chỉ tiêu lương (đầu tháng) SP áp dụng → 7.000đ/thùng bất kỳ — tối đa 2.340.000đ',
+              f'NPP {fmt(info["act"])}đ / {fmt(info["tg"])}đ ({info["pct"]}%{" ✅ ≥90%" if info["pct"] >= 90 else " ❌ chưa đủ 90%"}), '
+              f'{_sup01_done(_t)}/{len(_t)} ĐDKD có thưởng → {fmt(_t["Thưởng"].sum() if not _t.empty else 0)}đ',
+              luu_y='Công văn xét NPP ≥90%; ở đây tính theo data của team. Thùng = Tổng chẵn trên đơn.')
+    _sup_summary(_t, sum_cols=['Chỉ tiêu HPC', 'Thực đạt HPC', 'Còn thiếu đến 100%', 'Số thùng', 'Thưởng'],
+                 pct={'% đạt': ('Thực đạt HPC', 'Chỉ tiêu HPC')}, kq_key='sup01_hpc_kq')
+
+  elif _prog == SUP01_BIA:
+    _t, _det = sup01_calc_bia(_d)
+    _sup_note('Thưởng đầu thùng Bia — Red Ruby (Cao cấp / Regular) & Sư Tử Trắng các loại · Red Ruby Light / Maxwell (CV 002 MBD)',
+              'Từ 20 thùng → Red Ruby / Sư Tử Trắng 4.000đ/thùng · Light / Maxwell 10.000đ/thùng (theo số thực đạt) — '
+              'tối đa 2.340.000đ/ĐDKD',
+              (f'team Red Ruby / STT {_t["Thùng Red Ruby / STT"].sum():g} thùng · Light / Maxwell '
+               f'{_t["Thùng Light / Maxwell"].sum():g} thùng → {fmt(_t["Thưởng"].sum())}đ') if not _t.empty else 'chưa có data')
+    _sup_summary(_t, sum_cols=[c for c in _t.columns if c != 'Tên NVBH'], kq_key='sup01_bia_kq')
+    _sup_detail('CHI TIẾT CỬA HÀNG MUA BIA', _det, 'sup01_bia_d', extra=[('Nhóm', 'Nhóm bia')])
+
+  elif _prog == SUP01_TB:
+    _t, _det = sup01_calc_tb(_d)
+    _cd = [c for c in _t.columns if c.startswith('CH đạt')]
+    _sup_note('Trưng bày — TBTL Sáng tạo Omachi Xuân (CV 021) · TBTL Tăng cường hình ảnh Vivant, Bupnon · TBTN Tủ mát NGK (CV 023)',
+              'Sáng tạo Omachi Xuân: có ≥1 CH đạt → 180.000đ/ĐDKD · Vivant, Bupnon 20.000đ/CH (2 bộ ảnh, tối đa 400.000đ) · '
+              'Tủ mát NGK từ 5 CH đạt → 20.000đ/CH (2 bộ ảnh, tối đa 300.000đ)',
+              ('team ' + ' · '.join(f'{c.split(" · ")[1]} {int(_t[c].sum())} CH' for c in _cd)
+               + f' → {fmt(_t["Thưởng"].sum())}đ') if not _t.empty else 'chưa có data',
+              luu_y='Từ file DanhSachXetBoHinhTrungBay; mỗi CH chỉ tính 1 lần. Thi đua Sáng tạo Omachi Xuân (CV 022, hội đồng chấm, '
+                    'nộp hình 02/02–14/02/2027): Giải Toàn quốc 5tr/CH + 2tr/ĐDKD · Giải Miền 3tr/CH + 1tr/ĐDKD · '
+                    'Giải Khu vực ASM 1tr/CH + 200k/ĐDKD — chưa có kết quả nên chưa tính.')
+    _sup_summary(_t, sum_cols=[c for c in _t.columns if c != 'Tên NVBH'], kq_key='sup01_tb_kq')
+    _sup_detail('CHI TIẾT CỬA HÀNG THEO CHƯƠNG TRÌNH TRƯNG BÀY', _det, 'sup01_tb_d',
+                extra=[('Chương trình', 'Chương trình'), ('Kết quả CT', 'Kết quả')])
+
+
+# ---------- T01/2027: thưởng Sup (GSBH) · Vùng ASM · Miền — CV 001–009 INC-SUP-KD-MSC (30/12/2026) ----------
+SUP01_GS = '🎯 Sup · Thưởng Sup (GSBH) T01 (CV Sup 001–009)'
+SUP01_ASM = '🗺️ Vùng ASM · Thưởng Vùng ASM T01 (CV Sup 002 · 004 · 008 · 009)'
+SUP01_MIEN = '🏁 Miền · Thưởng Miền T01 (CV Sup 003 · 004)'
+_SUP01_NV650 = ['03NM00601', '03NM00942', '03NM00984']  # NM Nam Ngư Nhãn Vàng 650ml
+if get_month_cfg().get('sup') == 't01':
+  SUP_PROGRAMS = SUP_PROGRAMS + [('SUP_GS', SUP01_GS), ('SUP_ASM', SUP01_ASM), ('SUP_MIEN', SUP01_MIEN)]
+
+
+@st.cache_data(ttl=900, show_spinner=False)
+def _sup01_other_team(repo, folder, rd_iso):
+  """Data team Sup còn lại (repo GitHub kia): (đơn hàng dạng _sup_orders mọi NV, bảng STD SKU bản E) — để xét
+  chỉ tiêu cấp NPP / Vùng ASM. Lỗi → (DataFrame rỗng, DataFrame rỗng, ghi chú)."""
+  import io, json, urllib.request, urllib.parse
+
+  def _get(url):
+    req = urllib.request.Request(url, headers={'User-Agent': 'kpi-dashboard'})
+    with urllib.request.urlopen(req, timeout=40) as r:
+      return r.read()
+  base = f'https://raw.githubusercontent.com/{repo}/HEAD/data/{folder}/'
+  try:
+    lst = json.loads(_get(f'https://api.github.com/repos/{repo}/contents/data/{urllib.parse.quote(folder)}'))
+    names = [i['name'] for i in lst if isinstance(i, dict) and i.get('type') == 'file']
+  except Exception:
+    names = ['DanhSachChiTietDonHang.xlsx', 'DanhSachChiTietDonHang (1).xlsx', 'DanhSachChiTietDonHang (2).xlsx',
+             'TARGETACTUAL BY STD SKU -BY SM - Retailer - E.xlsx', 'TARGETACTUAL BY STD SKU -BY SM.xlsx']
+  parts, tgt = [], pd.DataFrame()
+  for n in names:
+    try:
+      if _is_sales_filename(n):
+        parts.append(_read_sales_excel(io.BytesIO(_get(base + urllib.parse.quote(n)))))
+      elif n in ('TARGETACTUAL BY STD SKU -BY SM - Retailer - E.xlsx', 'TARGETACTUAL BY STD SKU -BY SM.xlsx') and tgt.empty:
+        tgt = pd.read_excel(io.BytesIO(_get(base + urllib.parse.quote(n))), header=2)
+    except Exception:
+      continue
+  if not parts:
+    return pd.DataFrame(), tgt, f'chưa đọc được data {repo.split("/")[-1]}/{folder}'
+  df_o = pd.concat(parts, ignore_index=True)
+  dd = [c for c in ['Mã đơn hàng', 'Mã CH', 'Mã sản phẩm', 'Tên sản phẩm', 'Ngày tạo đơn hàng', 'Tổng tiền',
+                    'Giá trị sau CK'] if c in df_o.columns]
+  if dd:
+    df_o = df_o.drop_duplicates(subset=dd, keep='first')
+  df_o['date'] = pd.to_datetime(df_o.get('Ngày tạo đơn hàng'), dayfirst=True, errors='coerce').dt.date
+  df_o = df_o[df_o['date'].notna()]
+  return _sup_orders(df_o, date.fromisoformat(rd_iso), all_nv=True), tgt, ''
+
+
+def _sup01_tg_sum(t, sub_div=None, cat_rx=None, cats=None):
+  """Tổng TARGET SO tháng đang xem từ bảng STD SKU (bản E): lọc SUB DIV / KPI_OBJ_CATLOG (regex hoặc danh sách)."""
+  if t is None or t.empty:
+    return 0.0
+  c_m, c_sub, c_cat, c_tg = find_col(t, ['MONTH']), find_col(t, ['SUB DIV']), find_col(t, ['KPI_OBJ_CATLOG']), find_col(t, ['TARGET SO'])
+  if not (c_m and c_tg):
+    return 0.0
+  cfg = get_month_cfg()
+  x = t[t[c_m].astype(str).str.strip() == f"{int(cfg['month']):02d}/{int(cfg['year'])}"]
+  if sub_div and c_sub:
+    x = x[x[c_sub].astype(str).str.strip() == sub_div]
+  if (cat_rx or cats) and c_cat:
+    cc = x[c_cat].astype(str).str.strip()
+    x = x[cc.str.contains(cat_rx, case=False, regex=True, na=False)] if cat_rx else x[cc.str.lower().isin({c.lower() for c in cats})]
+  return float(pd.to_numeric(x[c_tg], errors='coerce').fillna(0).sum())
+
+
+def _sup01_my_std():
+  p = _sup_file('TARGETACTUAL BY STD SKU -BY SM.xlsx', 'TARGETACTUAL BY STD SKU -BY SM - Retailer - E.xlsx')
+  return _sup_read_excel(p, os.path.getmtime(p), 2, ('month', 'target so')) if p else pd.DataFrame()
+
+
+def _sup01_levels(d_all):
+  """Số liệu 3 cấp: team (GSBH) · NPP / Vùng ASM (team này + team Sup còn lại). Trả dict các chỉ số."""
+  me = _ss_name_m(get_month_key())
+  teams = [(me, d_all, _sup01_my_std())]
+  note = ''
+  if '&' not in me:
+    rd = report_date.date() if hasattr(report_date, 'date') else report_date
+    for nm, repo in _PL_TEAM_REPOS.items():
+      if nm == me:
+        continue
+      try:
+        o, t, nt = _sup01_other_team(repo, get_month_cfg().get('folder', 'Thang01'), rd.isoformat())
+      except Exception as e:
+        o, t, nt = pd.DataFrame(), pd.DataFrame(), f'lỗi tải data team {nm}: {e}'
+      note = nt or note
+      teams.append((nm, o, t))
+
+  def _m(d, f):
+    return float(d[f(d)]['_v'].sum()) if d is not None and not d.empty else 0.0
+  nn = lambda d: d['_grp'].str.contains(r'nam\s*ng[uư]', case=False, regex=True, na=False)  # noqa: E731
+  om = lambda d: d['_grp'].str.lower().isin({c.lower() for c in _SUP01_OMC})  # noqa: E731
+  vv = lambda d: d['_code'].eq('08VH00111')  # noqa: E731
+  tea = lambda d: d['_grp'].str.lower().eq('trà búp non tea 365')  # noqa: E731
+  sub = lambda s: (lambda d: d['_sub'] == s)  # noqa: E731
+  out = []
+  for nm, d, t in teams:
+    out.append({
+        'team': nm,
+        'cvf_t': _sup01_tg_sum(t, 'Convenience Foods'), 'cvf_a': _m(d, sub('Convenience Foods')),
+        'om_t': _sup01_tg_sum(t, 'Convenience Foods', cats=_SUP01_OMC), 'om_a': _m(d, om),
+        'cf_t': _sup01_tg_sum(t, 'Coffee'), 'cf_a': _m(d, sub('Coffee')),
+        'nu_t': _sup01_tg_sum(t, 'Nutrition'), 'nu_a': _m(d, sub('Nutrition')),
+        'me_t': _sup01_tg_sum(t, 'Processed Meats'), 'me_a': _m(d, sub('Processed Meats')),
+        'nn_t': _sup01_tg_sum(t, 'Seasoning', cat_rx=r'nam\s*ng[uư]'), 'nn_a': _m(d, nn),
+        'vv_a': _m(d, vv), 'tea_a': _m(d, tea),
+        'ok': d is not None and not d.empty,
+    })
+  return out, note
+
+
+def _sup01_row(doi, cv, ct, dk, tg, act, thuong, note=''):
+  return {'Đối tượng nhận': doi, 'CV': cv, 'Chương trình': ct, 'Điều kiện': dk,
+          'Chỉ tiêu': tg if tg else None, 'Thực đạt': act, '% đạt': (f'{_sup_pct(act, tg)}%' if tg else '—'),
+          'Thưởng dự kiến': thuong, 'Ghi chú': note}
+
+
+def _sup01_muc(p, steps):
+  """steps: [(ngưỡng %, tiền)] tăng dần → tiền của mức cao nhất đạt."""
+  v = 0
+  for th, money in steps:
+    if p >= th:
+      v = money
+  return v
+
+
+def sup01_calc_levels(d, d_all):
+  lv, note = _sup01_levels(d_all)
+  me = lv[0]
+  npp = {k: sum(x[k] for x in lv) for k in me if k not in ('team', 'ok')}
+  fmt = format_number_vn
+  aso_me = int(d[(d['_sub'] == 'Processed Meats')].groupby(['_ma', '_ord'])['_v'].sum().reset_index()
+               .query('_v >= 100000')['_ma'].nunique()) if not d.empty else 0
+  nv650 = aso_focus_codes_moq(d, _SUP01_NV650) if not d.empty else pd.DataFrame()  # dòng NV 650ml đạt MOQ
+  aso_nv = int(nv650['_ma'].nunique()) if nv650 is not None and not nv650.empty else 0
+  gs, asm, mien = [], [], []
+  # ---- Sup (GSBH) ----
+  gs.append(_sup01_row('Sup (GSBH)', '001', 'TB Sáng tạo Omachi Xuân — GSBH có CH đạt giải',
+                       'CH do GSBH phụ trách đạt giải MKT chấm: Toàn quốc 3.000.000đ · TOP2 Miền 2.000.000đ · TOP2 vùng ASM 500.000đ/GSBH',
+                       0, 0, 0, 'Chưa có kết quả chấm — theo dõi tay'))
+  gs.append(_sup01_row('Sup (GSBH)', '002', 'GSBH đạt chỉ tiêu DS Vivant chứa khoáng 490ml',
+                       'Đạt 100% CT DS Mức 1 → 1.000.000đ · Mức 2 → 1.500.000đ/GSBH', 0, me['vv_a'], 0,
+                       '⚠️ Chưa có file chỉ tiêu thưởng Mức 1 / Mức 2 Vivant của GSBH'))
+  p = _sup_pct(me['me_a'], me['me_t'])
+  gs.append(_sup01_row('Sup (GSBH)', '005', 'GSBH đạt CT lương & CT ASO ngành Thịt chế biến',
+                       'CT lương Meat ≥100% VÀ CT ASO Meat ≥100% (ASO = CH có đơn Meat ≥100.000đ) → 2.000.000đ/GSBH',
+                       me['me_t'], me['me_a'], 0 if p < 100 else 2000000,
+                       f'ASO Meat hiện {aso_me} CH · ⚠️ chưa có CT ASO Meat của GSBH → chỉ xét được phần CT lương'))
+  pn = _sup_pct(npp['nu_a'], npp['nu_t'])
+  gs.append(_sup01_row('Sup (GSBH)', '006', 'Thưởng GSBH khi NPP đạt CT lương Nutrition (Ngũ cốc)',
+                       'NPP ≥100% CT lương Nutrition → 2.000.000đ · ≥110% → 3.000.000đ/GSBH',
+                       npp['nu_t'], npp['nu_a'], _sup01_muc(pn, [(100, 2000000), (110, 3000000)]) if npp['nu_t'] else 0,
+                       'Xét theo NPP = ' + ' + '.join(f'team {x["team"]}' for x in lv)))
+  p8 = _sup_pct(me['nn_a'], me['nn_t'])
+  gs.append(_sup01_row('Sup (GSBH)', '008', 'GSBH đạt CT lương & CT ASO Nam Ngư',
+                       'CT lương (đầu tháng) SP Nam Ngư ≥100% VÀ CT ASO NM Nam Ngư Nhãn Vàng 650ml ≥100% → 1.500.000đ/GSBH',
+                       me['nn_t'], me['nn_a'], 0 if p8 < 100 else 1500000,
+                       f'ASO NN Nhãn Vàng 650ml (đạt MOQ) hiện {aso_nv} CH · ⚠️ chưa có CT ASO 650ml của GSBH'))
+  gs.append(_sup01_row('Sup (GSBH)', '009', 'Thưởng đội GSBH khi vùng ASM đạt CT DS thưởng Trà Búp Non Tea 365',
+                       'Vùng ASM đạt 100% CT Mức 1 → 1.000.000đ · Mức 2 → 1.500.000đ/GSBH', 0, npp['tea_a'], 0,
+                       '⚠️ Chưa có file CT thưởng Mức 1 / Mức 2 Tea 365 của vùng ASM · Thực đạt = cả NPP'))
+  # ---- Vùng ASM ----
+  asm.append(_sup01_row('Vùng ASM', '002', 'Vùng ASM đạt CT DS Vivant chứa khoáng 490ml',
+                        'Đạt 100% CT Mức 1 → 10.000.000đ · Mức 2 → 20.000.000đ/vùng ASM (quy về trục GSBH)', 0, npp['vv_a'], 0,
+                        '⚠️ Chưa có file CT thưởng Mức 1 / Mức 2 Vivant của vùng ASM'))
+  po = _sup_pct(npp['om_a'], npp['om_t'])
+  asm.append(_sup01_row('Vùng ASM', '004', 'Vùng ASM đạt CT lương đầu tháng Mì Omachi Tô / Ly / Ly thịt',
+                        '≥100% → 5.000.000đ · ≥120% → 10.000.000đ/vùng ASM (GSBH được xét)', npp['om_t'], npp['om_a'],
+                        _sup01_muc(po, [(100, 5000000), (120, 10000000)]) if npp['om_t'] else 0, ''))
+  pv = _sup_pct(npp['nn_a'], npp['nn_t'])
+  _tl = (npp['nn_a'] / npp['nn_t'] - 1) * max(0.0, npp['nn_a'] - npp['nn_t']) if npp['nn_t'] and pv >= 100 else 0
+  asm.append(_sup01_row('Vùng ASM', '008', 'TOP1 ASM Toàn quốc / TOP1 ASM theo Miền — Nam Ngư',
+                        'Banker: vùng ASM ≥100% CT lương SP Nam Ngư · xếp hạng Tỷ lệ vượt = % vượt × DS vượt → '
+                        'TOP1 toàn quốc: 1 iPhone Duo 256GB · TOP1 Miền: 1 iPhone 18 Pro 256GB', npp['nn_t'], npp['nn_a'], 0,
+                        ('✅ Đủ banker' if pv >= 100 else '❌ Chưa đủ banker') + f' · Tỷ lệ vượt hiện {fmt(round(_tl))} · '
+                        'xếp hạng cả nước / miền nên không tính được ở đây'))
+  asm.append(_sup01_row('Vùng ASM', '009', 'TOP2 vùng ASM theo Miền đạt % DS thưởng Mức 2 Tea 365 cao nhất',
+                        'Banker: ASM đạt 100% CT DS thưởng Mức 2 · TOP1: 1 iPhone 18 Pro Max 256GB · TOP2: 1 iPad/ASM', 0,
+                        npp['tea_a'], 0, '⚠️ Chưa có file CT thưởng Mức 2 Tea 365 · xếp hạng theo Miền'))
+  # ---- Miền ----
+  mien.append(_sup01_row('Miền (HCM + Đông)', '003', 'Miền đạt CT tất cả SP Café',
+                         'Miền CD - Hồ Chí Minh + CD - Đông ≥100% CT → 50.000.000đ/Miền (quy về trục GSBH)', npp['cf_t'],
+                         npp['cf_a'], 0, 'Chỉ tiêu & thực đạt ở đây là phần đóng góp của NPP, không phải cả Miền'))
+  mien.append(_sup01_row('Miền (HCM + Đông)', '004', 'Miền đạt CT lương đầu tháng Convenience Foods',
+                         '≥100% → 100.000.000đ · ≥105% → 120.000.000đ/Miền', npp['cvf_t'], npp['cvf_a'], 0,
+                         'Chỉ tiêu & thực đạt ở đây là phần đóng góp của NPP, không phải cả Miền'))
+  return pd.DataFrame(gs), pd.DataFrame(asm), pd.DataFrame(mien), lv, note
+
+
+def render_sup01_levels(_prog, _d, _d_all):
+  gs, asm, mien, lv, note = sup01_calc_levels(_d, _d_all)
+  fmt = format_number_vn
+  who = {SUP01_GS: ('Sup (GSBH)', gs), SUP01_ASM: ('Vùng ASM', asm), SUP01_MIEN: ('Miền', mien)}[_prog]
+  t = who[1]
+  _teams = ' + '.join(f'team {x["team"]}' + ('' if x['ok'] else ' (⚠️ chưa có data)') for x in lv)
+  _sup_note(f'Thưởng {who[0]} tháng 01/2027 — CV 001–009/INC-SUP-KD-MSC ngày 30/12/2026',
+            'Theo từng chương trình trong bảng (cột "Điều kiện")',
+            f'{int((pd.to_numeric(t["Thưởng dự kiến"], errors="coerce").fillna(0) > 0).sum())}/{len(t)} chương trình đang đạt → '
+            f'dự kiến {fmt(pd.to_numeric(t["Thưởng dự kiến"], errors="coerce").fillna(0).sum())}đ',
+            luu_y=('GSBH = team đang xem · Vùng ASM Trương Minh Vũ chỉ có NPP Minh Phát Thành → xét theo cả NPP = ' + _teams
+                   + ' · Chỉ tiêu lương = TARGET SO tháng 01 (file TARGETACTUAL bản Retailer - E) · '
+                   'GSBH/ASM vào làm giữa tháng không được xét · thưởng Miền / vùng ASM quy về trục GSBH, chi cùng kỳ lương.'
+                   + (f' ⚠️ {note}' if note else '')))
+  v = t.copy()
+  v.insert(0, 'STT', range(1, len(v) + 1))
+  st.markdown(_sup_table_html(v, money=['Chỉ tiêu', 'Thực đạt', 'Thưởng dự kiến']), unsafe_allow_html=True)
+  if _prog == SUP01_ASM or _prog == SUP01_GS:
+    rows = []
+    for x in lv:
+      rows.append({'Team (Sup)': x['team'], 'CT Omachi Tô/Ly': x['om_t'], 'TH Omachi Tô/Ly': x['om_a'],
+                   'CT Nam Ngư': x['nn_t'], 'TH Nam Ngư': x['nn_a'], 'CT Nutrition': x['nu_t'], 'TH Nutrition': x['nu_a'],
+                   'TH Vivant 490ml': x['vv_a'], 'TH Tea 365': x['tea_a']})
+    st.markdown('<p style="font-weight:800;color:#034ea2;margin:14px 0 4px;">SỐ LIỆU TỪNG TEAM TRONG NPP / VÙNG ASM</p>',
+                unsafe_allow_html=True)
+    st.markdown(_sup_table_html(pd.DataFrame(rows), money=[c for c in rows[0] if c != 'Team (Sup)']), unsafe_allow_html=True)
+
+
 if _nav == SEARCH_NAV:
   render_search_tab(df, mcp, report_date)
 
@@ -35592,6 +36246,11 @@ if _nav == SUP_NAV:
 
   if get_month_cfg().get('sup') == 't12':
     render_sup12(_prog, _d, _d_all)
+  elif get_month_cfg().get('sup') == 't01':
+    if _prog in (SUP01_GS, SUP01_ASM, SUP01_MIEN):
+      render_sup01_levels(_prog, _d, _d_all)
+    else:
+      render_sup01(_prog, _d, _d_all)
   elif _prog == SUP_PROG_TONG:
     parts = {
         'Mì': sup_calc_mi(_d)[0], 'Combo Xốt': sup_calc_xot(_d)[0], 'Homey': sup_calc_homey(_d)[0],
