@@ -1671,6 +1671,24 @@ def _get_turnover_targets_m(month_key):
     return {}
 
 
+@st.cache_data(ttl=600)
+def _get_turnover_targets_level_m(month_key, level):
+  """T01/2027 (CV 01): chỉ tiêu Turnover theo mức E / HE / O (Target_KPI KPI type Turnover_E/HE/O) → {SM code: target}."""
+  if not os.path.exists(_get_kpi_path()):
+    return {}
+  try:
+    kpi = pd.read_excel(_get_kpi_path(), header=None).iloc[2:, :16]
+    kpi = kpi.dropna(subset=[6])
+    want = f'turnover_{str(level).strip().lower()}'
+    out = {}
+    for sm, kt, tgt in zip(kpi[6], kpi[9], pd.to_numeric(kpi[11], errors='coerce')):
+      if str(kt).strip().lower() == want and pd.notna(tgt):
+        out[str(sm).strip()] = float(tgt)
+    return out
+  except Exception:
+    return {}
+
+
 def _kpi_path_for_month(month_label):
   """'MM/YYYY' → data/<folder tháng đó>/Target_KPI.xlsx (None nếu tháng không có trong MONTH_OPTIONS / chưa có file)."""
   try:
@@ -14474,7 +14492,7 @@ def build_new_outlet_on_report(mcp_df, report_date, filter_nv=None):
         nv_all.add(nv)
       # MCP ON (L2/L3 đủ ĐK)
       mcp_f = mcp_on.copy()
-      if c_l3 is not None or c_l2 is not None:
+      if (c_l3 is not None or c_l2 is not None) and not mcp_f.empty:  # bảng rỗng (vd lọc vị trí SMVL) → apply trả DataFrame, mất cột
         mcp_f = mcp_f[mcp_f.apply(
             lambda r: _pass_on_l2_l3(
                 r[c_l2] if c_l2 else None,
@@ -14562,7 +14580,7 @@ def build_new_outlet_on_report(mcp_df, report_date, filter_nv=None):
           d = d[d[c_l1x].astype(str).str.contains(
               r'\bON\b|On Premise|On-Premise', case=False, na=False, regex=True)]
         # L2 / L3 đủ ĐK danh mục Chuyên BEV
-        if c_l3x is not None or c_l2x is not None:
+        if (c_l3x is not None or c_l2x is not None) and not d.empty:  # bảng rỗng → apply trả DataFrame, mất cột
           d = d[d.apply(
               lambda r: _pass_on_l2_l3(
                   r[c_l2x] if c_l2x else None,
@@ -29964,8 +29982,20 @@ if _nav == '📊 BÁO CÁO KPI':
 
   elif selected_kpi == 'TURNOVER':
     set_color_moc_for_kpi('TURNOVER')
+    # T01/2027 (CV 01): 3 mức chỉ tiêu E / HE / O — chọn mức để xem CT, % MTD, GAP theo mức đó (mặc định E)
+    _to_levels = get_month_cfg().get('turnover_levels') or ()
+    _to_lv, _to_amt = None, None
+    _to_tg_view = turnover_targets
+    if _to_levels:
+      _lv_opts = [f'Chỉ tiêu {k}' for k, _ in _to_levels]
+      _lv_sel = st.radio('Xem theo mức chỉ tiêu', options=_lv_opts, index=0, horizontal=True, key='to_level')
+      _to_lv = str(_lv_sel or _lv_opts[0]).replace('Chỉ tiêu ', '').strip()
+      _to_amt = dict(_to_levels).get(_to_lv)
+      _lvt = _get_turnover_targets_level_m(get_month_key(), _to_lv)
+      if _lvt:
+        _to_tg_view = _lvt
     df_r, team_tgt, title = build_turnover_report(
-        df, report_date, turnover_targets, filter_nv
+        df, report_date, _to_tg_view, filter_nv
     )
     if df_r is None or df_r.empty:
       st.warning('Không có dữ liệu TURNOVER.')
@@ -29984,15 +30014,20 @@ if _nav == '📊 BÁO CÁO KPI':
     st.caption(
         f"⚡ Ngày: {report_date.strftime('%d/%m/%Y')} | Lọc: {nv_label(filter_nv)}"
     )
+    _sal_to = KPI_SALARY_LABEL.get("TURNOVER", "")
+    if _to_lv:
+      _sal_to = (f'Đang xem Chỉ tiêu {_to_lv} · đạt 100% CT {_to_lv}: {_to_amt:,.0f}đ'.replace(',', '.')
+                 + ' · ' + ' | '.join(f'CT {k}: {v:,.0f}đ'.replace(',', '.') for k, v in _to_levels)
+                 + ' (đạt 100% mức nào thưởng mức đó)')
     st.markdown(
-        f'<div style="text-align:center; font-size:12px; color:#7a1f1f; font-weight:700; margin:2px 0 8px;">💰 Mức lương KPI: {KPI_SALARY_LABEL.get("TURNOVER", "")}</div>',
+        f'<div style="text-align:center; font-size:12px; color:#7a1f1f; font-weight:700; margin:2px 0 8px;">💰 Mức lương KPI: {_sal_to}</div>',
         unsafe_allow_html=True,
     )
 
     c1, c2, c3, c4 = st.columns(4)
     with c1:
       render_metric_card(
-          '🎯 Chỉ Tiêu DS', f"{team_tgt:,.0f}".replace(',', '.')
+          f'🎯 Chỉ Tiêu DS{" " + _to_lv if _to_lv else ""}', f"{team_tgt:,.0f}".replace(',', '.')
       )
     with c2:
       render_metric_card(
@@ -30031,8 +30066,9 @@ if _nav == '📊 BÁO CÁO KPI':
           help='Tắt: MTD = ngày BC | Bật: MTD = luỹ kế 01 → ngày BC',
       )
       df_vip_ds = build_turnover_vip_ds(
-          kpi_drop_phuclong(df), mcp, report_date,  # T11/T12: trừ Trà Phúc Long như bảng Turnover filter_nv=filter_nv, full_month=bool(_fm_to),
-          turnover_targets=turnover_targets,
+          kpi_drop_phuclong(df), mcp, report_date,  # T11/T12: trừ Trà Phúc Long như bảng Turnover
+          filter_nv=filter_nv, full_month=bool(_fm_to),
+          turnover_targets=_to_tg_view,
       )
       if df_vip_ds is not None and not df_vip_ds.empty:
         _mode = 'Full Tháng (01→ngày BC)' if _fm_to else f'Ngày {report_date.strftime("%d/%m/%Y")}'
